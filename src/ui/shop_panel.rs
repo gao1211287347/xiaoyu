@@ -28,6 +28,16 @@ use crate::game::{shop, Game};
 /// 行数 = 商店强化条数（`shop::SHOP_SLOTS`；数据层变了这里跟着变，单测会红）
 pub const ROWS: usize = shop::SHOP_SLOTS;
 
+/// 装备铺行数 = 三个装备位（`shop::GEAR_SLOTS`）
+pub const GEAR_ROWS: usize = shop::GEAR_SLOTS;
+
+/// 面板顶部两个页签（**顺序 = `UiCmd::ShopTab` 的取值**：0 强化 / 1 装备铺）
+pub const TABS: [&str; 2] = ["强化", "装备铺"];
+
+/// 页签 0 是魂晶强化（默认页），1 是装备铺
+pub const TAB_ENHANCE: u8 = 0;
+pub const TAB_GEAR: u8 = 1;
+
 /// 底边永久留空（技能栏顶边在 sh-78s；面板底绝不越过 sh-47 —— 与技能/关卡/村庄面板同一口径）
 const BOTTOM_RESERVE: f32 = 47.0;
 /// 顶边下限（不压角色面板/小地图那条带）
@@ -36,6 +46,13 @@ const TOP_MIN: f32 = 26.0;
 const CLICK_THROUGH_GUARD: f64 = 0.15;
 /// 购买按钮宽度（ps 单位）：`差 40 晶` / `已满级` 这两条最长文案要放得下
 pub const BUY_W: f32 = 64.0;
+/// 标题带高度（ps）：标题 + 右上角魂晶余额那一行
+pub const HEAD_H: f32 = 28.0;
+/// 页签条高度（ps）。行区从 `HEAD_H + TAB_H` 开始 —— 两页共用同一份行区几何，
+/// 切页签时行高/行位置**一个像素都不跳**（否则玩家会有"面板在抖"的错觉）。
+pub const TAB_H: f32 = 30.0;
+/// 页签之间的横向间距（ps）
+const TAB_GAP: f32 = 6.0;
 
 /// 行 `i`（0..4）→ 商店定义：**顺序 = `shop::SHOP` 顺序 = id 顺序**（不另抄一份名字表）。
 pub fn row_def(i: usize) -> Option<&'static shop::ShopDef> {
@@ -69,24 +86,45 @@ pub fn row_cmd(state: shop::RowState, id: u8) -> Option<UiCmd> {
     }
 }
 
-/// 面板点击的**唯一判定**（纯函数）：`(面板几何, 魂晶, 强化等级, 点)` → 做什么。
+/// 面板点击的**唯一判定**（纯函数）：`(面板几何, 页签, 魂晶, 强化等级, 玩家等级, 点)` → 做什么。
 ///
 /// `Hud::input` 只负责"读一次点击 + 按这个结果办"，所以整条
 /// 「点哪个点 → 发哪条 `UiCmd`」都能在单测里喂坐标验完。
+///
+/// 判定顺序：面板外 → 页签 → 当前页的行（强化页只认 `shop::row_state`，
+/// 装备铺只认 `shop::gear_row_state`，两页的"能不能买"都不在 UI 里算）。
+#[allow(clippy::too_many_arguments)]
 pub fn point_action(
     lay: &ShopLayout,
+    tab: u8,
     shards: u32,
     levels: &[u8; shop::SHOP_SLOTS],
+    player_level: u8,
     px: f32,
     py: f32,
 ) -> Outcome {
     if !lay.covers(px, py) {
         return Outcome::Close;
     }
-    // 只有按在**购买按钮**上才算（魂晶是高价值资源，行内空白不触发购买）
+    // ① 页签永远可点（不管当前哪一页、钱够不够）
+    if let Some(t) = lay.hit_tab(px, py) {
+        return Outcome::Cmd(UiCmd::ShopTab(t as u8));
+    }
+    // ② 只有按在**购买按钮**上才算（魂晶是高价值资源，行内空白不触发购买）
     let Some(i) = lay.hit_buy(px, py) else {
         return Outcome::None;
     };
+    if tab == TAB_GEAR {
+        // 装备铺：第 i 行 = 第 i 个装备位；第 4 行几何存在但那页只有 3 行（点它什么都不发）
+        if i >= GEAR_ROWS {
+            return Outcome::None;
+        }
+        let slot = i as u8;
+        return match shop::gear_row_state(shards, slot, player_level) {
+            shop::RowState::Ready => Outcome::Cmd(UiCmd::ShopBuyGear(slot)),
+            shop::RowState::Poor | shop::RowState::Max => Outcome::None,
+        };
+    }
     let Some(def) = row_def(i) else {
         return Outcome::None;
     };
@@ -101,6 +139,32 @@ pub fn buy_text(state: shop::RowState) -> &'static str {
     match state {
         shop::RowState::Ready | shop::RowState::Poor => "购买",
         shop::RowState::Max => "已满级",
+    }
+}
+
+/// 装备铺一行能不能买（**只信 `shop::gear_row_state`**，UI 不自己算价）
+pub fn gear_row_cmd(state: shop::RowState, slot: u8) -> Option<UiCmd> {
+    match state {
+        shop::RowState::Ready => Some(UiCmd::ShopBuyGear(slot)),
+        shop::RowState::Poor | shop::RowState::Max => None,
+    }
+}
+
+/// 装备铺的价格/缺口文字（纯函数；价格来自 `shop::gear_offers`，这里只排版）
+pub fn gear_price_text(state: shop::RowState, price: u32, shards: u32) -> String {
+    match state {
+        shop::RowState::Ready => format!("{price}晶"),
+        shop::RowState::Poor => format!("差 {} 晶", price.saturating_sub(shards)),
+        shop::RowState::Max => "不可买".to_string(),
+    }
+}
+
+/// 装备铺购买按钮上的文案
+pub fn gear_buy_text(state: shop::RowState) -> &'static str {
+    match state {
+        shop::RowState::Ready => "购买",
+        shop::RowState::Poor => "缺晶",
+        shop::RowState::Max => "不可买",
     }
 }
 
@@ -141,8 +205,8 @@ pub fn layout(sw: f32, sh: f32, s: f32) -> ShopLayout {
     }
     .max(260.0 * ps);
     let h_avail = (bottom - top).max(160.0 * ps);
-    // 4 行 + 标题 28ps + 页脚 28ps；行距按可用高度压缩，但**下限 28ps**（手指能按）
-    let chrome = 56.0 * ps;
+    // 4 行 + 标题带 28ps + 页签条 30ps + 页脚 28ps；行距按可用高度压缩，但**下限 28ps**（手指能按）
+    let chrome = (HEAD_H + TAB_H + 28.0) * ps;
     let row_h = ((h_avail - chrome) / ROWS as f32).clamp(28.0 * ps, 40.0 * ps);
     let h = (row_h * ROWS as f32 + chrome).min(h_avail);
     let x = (sw - w) * 0.5;
@@ -156,16 +220,44 @@ pub fn layout(sw: f32, sh: f32, s: f32) -> ShopLayout {
 }
 
 impl ShopLayout {
-    /// 第 `i` 行（0..4）矩形。
+    /// 行区顶边（标题带 + 页签条之下）。两页共用，切页签行位置不跳。
+    pub fn rows_top(&self) -> f32 {
+        self.rect.1 + (HEAD_H + TAB_H) * self.ps
+    }
+    /// 第 `i` 行（0..4）矩形。**两页共用同一份几何**（装备铺只有前 3 行）。
     pub fn row_rect(&self, i: usize) -> (f32, f32, f32, f32) {
-        let (x, y, w, _) = self.rect;
+        let (x, _, w, _) = self.rect;
         let pad = 8.0 * self.ps;
         (
             x + pad,
-            y + 28.0 * self.ps + i as f32 * self.row_h,
+            self.rows_top() + i as f32 * self.row_h,
             w - pad * 2.0,
             self.row_h - 2.0 * self.ps,
         )
+    }
+    /// 第 `i` 个页签（0 强化 / 1 装备铺）的矩形（命中与绘制同一份几何）。
+    pub fn tab_rect(&self, i: usize) -> (f32, f32, f32, f32) {
+        let (x, y, w, _) = self.rect;
+        let pad = 8.0 * self.ps;
+        let gap = TAB_GAP * self.ps;
+        let tw = ((w - pad * 2.0 - gap) * 0.5).min(120.0 * self.ps);
+        (
+            x + pad + i as f32 * (tw + gap),
+            y + HEAD_H * self.ps + 3.0 * self.ps,
+            tw,
+            TAB_H * self.ps - 6.0 * self.ps,
+        )
+    }
+    /// 这个点落在第几个页签上
+    pub fn hit_tab(&self, px: f32, py: f32) -> Option<usize> {
+        (0..TABS.len()).find(|i| {
+            let (tx, ty, tw, th) = self.tab_rect(*i);
+            px >= tx && px <= tx + tw && py >= ty && py <= ty + th
+        })
+    }
+    pub fn tab_center(&self, i: usize) -> (f32, f32) {
+        let (tx, ty, tw, th) = self.tab_rect(i);
+        (tx + tw * 0.5, ty + th * 0.5)
     }
     /// 第 `i` 行右侧那颗购买按钮的矩形（命中与绘制同一份几何）。
     pub fn buy_rect(&self, i: usize) -> (f32, f32, f32, f32) {
@@ -205,12 +297,14 @@ impl ShopLayout {
     }
 }
 
-/// 面板状态（UI 自己的开关，不进存档）。
+/// 面板状态（UI 自己的开关 + 页签，**都不进存档**）。
 pub struct ShopHud {
     open: bool,
     /// 打开的时刻（秒）。用来吃掉"开面板那一次点击"（与技能/关卡面板同一个实测 bug：
     /// 点按钮开面板时同一次 LMB 会被面板当成"点了第一行"→ 一键既开面板又买东西）。
     opened_at: f64,
+    /// 当前页签：0 强化 / 1 装备铺（`TABS` 下标）。**纯会话内状态**，不写存档。
+    tab: u8,
 }
 
 impl Default for ShopHud {
@@ -218,6 +312,7 @@ impl Default for ShopHud {
         Self {
             open: false,
             opened_at: 0.0,
+            tab: TAB_ENHANCE,
         }
     }
 }
@@ -226,10 +321,28 @@ impl ShopHud {
     pub fn is_open(&self) -> bool {
         self.open
     }
+    /// 当前页签（0 强化 / 1 装备铺）
+    pub fn tab(&self) -> u8 {
+        self.tab
+    }
+    /// 切页签（**只翻页签，不动 `open`/`opened_at`**）：越界值夹到 0..=1，绝不 panic。
+    ///
+    /// 「切页签不重置面板开合」是单测 `tab_switch_keeps_state` 钉的硬约束：
+    /// 以前有人把 `set_tab` 写成顺手 `opened_at = get_time()`，结果每切一次页签
+    /// 就白送一次 0.15s 的点击穿透保护（手感像"点了没反应"）。
+    pub fn set_tab(&mut self, tab: u8) {
+        self.tab = tab.min(TABS.len() as u8 - 1);
+    }
+    /// `Tab` 键：在强化 / 装备铺之间来回切
+    pub fn toggle_tab(&mut self) {
+        self.set_tab(if self.tab == TAB_ENHANCE { TAB_GEAR } else { TAB_ENHANCE });
+    }
     pub fn toggle(&mut self) {
         self.open = !self.open;
         if self.open {
             self.opened_at = get_time();
+            // 每次开面板都从"强化"页开始（页签是会话内小状态，不该跨开关记忆）
+            self.tab = TAB_ENHANCE;
         }
     }
     pub fn close(&mut self) {
@@ -253,13 +366,16 @@ impl ShopHud {
         !(x + w <= rx || x >= rx + rw || y + h <= ry || y >= ry + rh)
     }
 
-    /// 处理点击：点「购买」且买得起 → `ShopBuy(id)`；钱不够/已满级 → **什么都不发**；
-    /// 点面板外 → 关（触屏上唯一的退出口）。
+    /// 处理点击：点页签 → `ShopTab`；点「购买」且买得起 → `ShopBuy(id)` / `ShopBuyGear(slot)`；
+    /// 钱不够/已满级/坏货位 → **什么都不发**；点面板外 → 关（触屏上唯一的退出口）。
+    ///
+    /// `player_level` 只给装备铺的报价用（`shop::gear_row_state`），**不改任何状态**。
     pub fn input(
         &mut self,
         lay: &ShopLayout,
         shards: u32,
         levels: &[u8; shop::SHOP_SLOTS],
+        player_level: u8,
         cmd: &mut UiCmd,
     ) {
         if !self.open {
@@ -274,7 +390,7 @@ impl ShopHud {
             return;
         }
         let Some(p) = click_point() else { return };
-        let act = point_action(lay, shards, levels, p.x, p.y);
+        let act = point_action(lay, self.tab, shards, levels, player_level, p.x, p.y);
         // 验收探针（native only）：`XSJ_SHOP_UI_DBG=1` 时每次拿到点击都打一行，
         // 用来证明"面板内点击 → 判定 → UiCmd"这条链路真的被走到（而不是只有单测绿）。
         #[cfg(not(target_arch = "wasm32"))]
@@ -316,34 +432,26 @@ fn fsz(size: f32) -> f32 {
     size.round().max(8.0)
 }
 
-/// 画面板（只在打开时调用）。
-pub fn draw(ui: &mut Ui, hud: &ShopHud, g: &Game, lay: &ShopLayout) {
-    if !hud.is_open() {
-        return;
-    }
+/// 页签上的两个按钮（纯绘制；点击判定在 [`ShopLayout::hit_tab`]）。
+fn draw_tabs(ui: &mut Ui, lay: &ShopLayout, cur: u8, f10: f32) {
     let ps = lay.ps;
-    let (x, y, w, h) = lay.rect;
-    let f11 = fsz(11.0 * ps);
-    let f10 = fsz(10.0 * ps);
-    let f9 = fsz(9.0 * ps);
+    for i in 0..TABS.len() {
+        let (tx, ty, tw, th) = lay.tab_rect(i);
+        let on = i as u8 == cur;
+        let (fill, edge, fg) = if on {
+            (theme::gold_dark(), theme::gold(), theme::paper())
+        } else {
+            (theme::night_soft(), theme::ink(), theme::paper_dim())
+        };
+        widgets::pixel_frame(tx, ty, tw, th, fill, edge, 1.0 * ps);
+        let lw = pwid(ui, TABS[i], f10);
+        ptext(ui, TABS[i], tx + (tw - lw) * 0.5, ty + th * 0.74, f10, fg);
+    }
+}
 
-    // 遮罩 + 底框（模态，与技能/村庄/关卡面板同一套硬像素骨架）
-    draw_rectangle(
-        0.0,
-        0.0,
-        screen_width(),
-        screen_height(),
-        Color::new(0.03, 0.02, 0.05, 0.55),
-    );
-    widgets::pixel_frame(x, y, w, h, theme::night_solid(), theme::ink(), 2.0 * ui.s());
-    widgets::corner_marks(x, y, w, h, theme::gold(), 12.0 * ps);
-
-    let title = "魂晶商店 · SHOP";
-    ptext(ui, title, x + 10.0 * ps, y + 18.0 * ps, f11, theme::gold());
-    let cnt = format!("魂晶 {}", g.player.shards);
-    let cw = pwid(ui, &cnt, f9);
-    ptext(ui, &cnt, x + w - cw - 10.0 * ps, y + 18.0 * ps, f9, theme::paper());
-
+/// 画「强化」页（4 行：名字/等级 · 效果 · 当前加成 · 价格 + 购买）。
+fn draw_enhance_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
+    let ps = lay.ps;
     for i in 0..ROWS {
         let Some(def) = row_def(i) else { continue };
         let lv = g.shop.get(i).copied().unwrap_or(0);
@@ -402,7 +510,114 @@ pub fn draw(ui: &mut Ui, hud: &ShopHud, g: &Game, lay: &ShopLayout) {
         let lw = pwid(ui, label, f9);
         ptext(ui, label, bx + (bw - lw) * 0.5, by + bh * 0.72, f9, bfg);
     }
+}
 
+/// 画「装备铺」页（3 行：货位 · 品质 · 说明 · 价格 + 购买）。
+///
+/// 品质色走 `Item::quality_color`（与背包/掉落的装备颜色**同一处**配色），
+/// 这样"商店里紫色 = 史诗 = 背包里紫色"不会跑偏。
+fn draw_gear_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
+    let ps = lay.ps;
+    let lv8 = g.player.level.min(u8::MAX as u32) as u8;
+    let offers = shop::gear_offers(lv8);
+    for i in 0..GEAR_ROWS {
+        let o = offers[i];
+        let st = shop::gear_row_state(g.player.shards, o.slot, lv8);
+        let (rx, ry, rw, rh) = lay.row_rect(i);
+        let bg = match st {
+            shop::RowState::Ready => theme::night(),
+            _ => theme::night_soft(),
+        };
+        draw_rectangle(rx, ry, rw, rh, bg);
+
+        let base = ry + rh * 0.72;
+        let (bx, by, bw, bh) = lay.buy_rect(i);
+        let ptxt = gear_price_text(st, o.price, g.player.shards);
+        let chip_w = pwid(ui, &ptxt, f9);
+        let right_edge = bx - chip_w - 8.0 * ps;
+
+        // ① 货位 · 品质（品质色）
+        let head = format!("{} · {}", o.label, crate::game::Item::quality_name_of(o.quality));
+        ptext(
+            ui,
+            &head,
+            rx + 6.0 * ps,
+            base,
+            f10,
+            crate::game::Item::quality_color(o.quality),
+        );
+        let head_w = pwid(ui, &head, f10);
+        // ② 一句话说明（塞不下就整段省掉，绝不与价格叠字）
+        let hint = "随机词条";
+        let hw = pwid(ui, hint, f9);
+        let tx = rx + 6.0 * ps + head_w + 8.0 * ps;
+        if tx + hw < right_edge - 4.0 * ps {
+            ptext(ui, hint, tx, base, f9, theme::paper_dim());
+        }
+
+        // ③ 价格/缺口 + 购买按钮（灰/亮由 `shop::gear_row_state` 决定）
+        ptext(
+            ui,
+            &ptxt,
+            right_edge,
+            base,
+            f9,
+            match st {
+                shop::RowState::Ready => theme::gold(),
+                _ => theme::paper_dim(),
+            },
+        );
+        let (fill, edge, bfg) = match st {
+            shop::RowState::Ready => (theme::gold_dark(), theme::gold(), theme::paper()),
+            _ => (theme::night_soft(), theme::gold_dark(), theme::paper_dim()),
+        };
+        widgets::pixel_frame(bx, by, bw, bh, fill, edge, 1.0 * ps);
+        let label = gear_buy_text(st);
+        let lw = pwid(ui, label, f9);
+        ptext(ui, label, bx + (bw - lw) * 0.5, by + bh * 0.72, f9, bfg);
+    }
+}
+
+/// 画面板（只在打开时调用）。
+pub fn draw(ui: &mut Ui, hud: &ShopHud, g: &Game, lay: &ShopLayout) {
+    if !hud.is_open() {
+        return;
+    }
+    let ps = lay.ps;
+    let (x, y, w, h) = lay.rect;
+    let f11 = fsz(11.0 * ps);
+    let f10 = fsz(10.0 * ps);
+    let f9 = fsz(9.0 * ps);
+
+    // 遮罩 + 底框（模态，与技能/村庄/关卡面板同一套硬像素骨架）
+    draw_rectangle(
+        0.0,
+        0.0,
+        screen_width(),
+        screen_height(),
+        Color::new(0.03, 0.02, 0.05, 0.55),
+    );
+    widgets::pixel_frame(x, y, w, h, theme::night_solid(), theme::ink(), 2.0 * ui.s());
+    widgets::corner_marks(x, y, w, h, theme::gold(), 12.0 * ps);
+
+    let title = "魂晶商店 · SHOP";
+    ptext(ui, title, x + 10.0 * ps, y + 18.0 * ps, f11, theme::gold());
+    let cnt = format!("魂晶 {}", g.player.shards);
+    let cw = pwid(ui, &cnt, f9);
+    ptext(ui, &cnt, x + w - cw - 10.0 * ps, y + 18.0 * ps, f9, theme::paper());
+
+    // 页签条：两页**共用同一份行区几何**，切页签只换内容不换位置
+    let cur = hud.tab();
+    draw_tabs(ui, lay, cur, f10);
+
+    if cur == TAB_GEAR {
+        draw_gear_rows(ui, g, lay, f10, f9);
+        let foot = format!("魂晶 {} · 买到即入包（更强的自动换上）", g.player.shards);
+        ptext(ui, &foot, x + 10.0 * ps, y + h - 8.0 * ps, f9, theme::paper_dim());
+        return;
+    }
+
+    draw_enhance_rows(ui, g, lay, f10, f9);
     let foot = format!(
         "魂晶 {} · 下一级共需 {} 晶",
         g.player.shards,
@@ -558,11 +773,12 @@ mod shop_panel_tests {
         // 开着：面板内任何一点都被吞（模态），且点到非按钮区不发指令
         let open = ShopHud {
             open: true,
-            opened_at: 0.0,
+            opened_at: f64::NEG_INFINITY,
+            tab: TAB_ENHANCE,
         };
         assert!(open.covers(&lay, in_row_text.0, in_row_text.1), "开着要吞面板内点击");
         assert_eq!(
-            point_action(&lay, shards, &lv, in_row_text.0, in_row_text.1),
+            point_action(&lay, TAB_ENHANCE, shards, &lv, 1, in_row_text.0, in_row_text.1),
             Outcome::None,
             "行内文字区不该触发购买"
         );
@@ -575,7 +791,7 @@ mod shop_panel_tests {
             (px + pw - 1.0, py + ph - 1.0),
         ] {
             assert!(open.covers(&lay, x, y), "({x},{y}) 在面板内却没被吞");
-            assert_ne!(point_action(&lay, shards, &lv, x, y), Outcome::Close);
+            assert_ne!(point_action(&lay, TAB_ENHANCE, shards, &lv, 1, x, y), Outcome::Close);
         }
         // 面板外：不吞 + 判 Close（触屏唯一退出口）
         for (x, y) in [
@@ -586,7 +802,7 @@ mod shop_panel_tests {
             (2.0, 894.0), // 左下角摇杆那块
         ] {
             assert!(!open.covers(&lay, x, y), "({x},{y}) 在面板外不该被吞");
-            assert_eq!(point_action(&lay, shards, &lv, x, y), Outcome::Close, "({x},{y}) 应判关面板");
+            assert_eq!(point_action(&lay, TAB_ENHANCE, shards, &lv, 1, x, y), Outcome::Close, "({x},{y}) 应判关面板");
         }
     }
 
@@ -601,7 +817,7 @@ mod shop_panel_tests {
         let lay = layout(414.0, 896.0, 0.6);
         let (bx, by) = lay.buy_center(i);
         assert_eq!(
-            point_action(&lay, shards, &lv, bx, by),
+            point_action(&lay, TAB_ENHANCE, shards, &lv, 1, bx, by),
             Outcome::None,
             "钱不够时点购买按钮**什么都不许发**（不是发一条注定失败的指令）"
         );
@@ -610,7 +826,7 @@ mod shop_panel_tests {
         // 已满级的行同样一条都不发
         let full = [shop::SHOP_MAX_LV; shop::SHOP_SLOTS];
         assert_eq!(shop::row_state(shards, &full, id), shop::RowState::Max);
-        assert_eq!(point_action(&lay, shards, &full, bx, by), Outcome::None, "满级行不许发 ShopBuy");
+        assert_eq!(point_action(&lay, TAB_ENHANCE, shards, &full, 1, bx, by), Outcome::None, "满级行不许发 ShopBuy");
         assert_eq!(row_cmd(shop::RowState::Max, id), None);
         assert!(price_text(shop::RowState::Max, shards, &full, id).contains("已满级"));
     }
@@ -627,7 +843,7 @@ mod shop_panel_tests {
             assert_eq!(shop::row_state(rich, &lv, id), shop::RowState::Ready);
             let (bx, by) = lay.buy_center(i);
             assert_eq!(
-                point_action(&lay, rich, &lv, bx, by),
+                point_action(&lay, TAB_ENHANCE, rich, &lv, 1, bx, by),
                 Outcome::Cmd(UiCmd::ShopBuy(id)),
                 "点买得起的「购买」必须发 ShopBuy({id})"
             );
@@ -636,13 +852,13 @@ mod shop_panel_tests {
         let i0 = row_of(0).unwrap();
         let (bx, by) = lay.buy_center(i0);
         assert_eq!(
-            point_action(&lay, shards, &lv, bx, by),
+            point_action(&lay, TAB_ENHANCE, shards, &lv, 1, bx, by),
             Outcome::Cmd(UiCmd::ShopBuy(0)),
             "60 晶必须买得起力量"
         );
         let i2 = row_of(2).unwrap();
         let (bx2, by2) = lay.buy_center(i2);
-        assert_eq!(point_action(&lay, shards, &lv, bx2, by2), Outcome::None, "60 晶买不起锐目（80）");
+        assert_eq!(point_action(&lay, TAB_ENHANCE, shards, &lv, 1, bx2, by2), Outcome::None, "60 晶买不起锐目（80）");
     }
 
     #[test]
@@ -654,7 +870,8 @@ mod shop_panel_tests {
         assert!(!closed.zone_blocked(sw, sh, s, zone.0, zone.1, zone.2, zone.3), "关着不许挡摇杆热区");
         let open = ShopHud {
             open: true,
-            opened_at: 0.0,
+            opened_at: f64::NEG_INFINITY,
+            tab: TAB_ENHANCE,
         };
         // 面板底边走进热区 → 必须挡住（否则手机上点最后两行会被摇杆热区吃掉）
         assert!(
@@ -663,6 +880,118 @@ mod shop_panel_tests {
         );
         // 完全不重叠的一块（右上角）不该被误伤
         assert!(!open.zone_blocked(sw, sh, s, sw - 60.0, 0.0, 60.0, 40.0), "右上角不该被挡");
+    }
+
+    /// 页签名与数据层口径一致，且**切页签不动面板开合/开合时刻**。
+    #[test]
+    fn tab_switch_keeps_state() {
+        assert_eq!(TABS.len(), 2, "只有两个页签：强化 / 装备铺");
+        assert_eq!(TABS[0], "强化");
+        assert_eq!(TABS[1], "装备铺");
+        assert_eq!(TAB_ENHANCE, 0);
+        assert_eq!(TAB_GEAR, 1);
+        assert_eq!(GEAR_ROWS, shop::GEAR_SLOTS, "装备铺行数 = 数据层货位数");
+
+        // 开着的面板切页签：**还开着**、`opened_at` 一个字节不动（不白送点击穿透保护）
+        let mut hud = ShopHud {
+            open: true,
+            opened_at: 1234.5,
+            tab: TAB_ENHANCE,
+        };
+        assert_eq!(hud.tab(), TAB_ENHANCE, "默认页是强化");
+        hud.set_tab(TAB_GEAR);
+        assert!(hud.is_open(), "切页签不许把面板关掉");
+        assert_eq!(hud.opened_at, 1234.5, "切页签不许重置 opened_at（否则 0.15s 点击白穿透）");
+        assert_eq!(hud.tab(), TAB_GEAR);
+        // 脏值夹住，不 panic、不越界
+        hud.set_tab(9);
+        assert_eq!(hud.tab(), TAB_GEAR, "越界页签必须夹到最后一页");
+        hud.set_tab(0);
+        assert_eq!(hud.tab(), TAB_ENHANCE);
+        // `Tab` 键来回切，开合仍然不变
+        hud.toggle_tab();
+        assert_eq!(hud.tab(), TAB_GEAR);
+        hud.toggle_tab();
+        assert_eq!(hud.tab(), TAB_ENHANCE);
+        assert!(hud.is_open(), "来回切页签也不许关面板");
+        assert_eq!(hud.opened_at, 1234.5);
+
+        // 关掉再打开 → 回到强化页（页签是会话内小状态，不跨开关记忆）
+        hud.close();
+        assert!(!hud.is_open());
+
+        // 两个页签共用的行区几何完全相同：同一份 `row_rect`，切页签行位置不跳
+        let lay = layout(414.0, 896.0, 0.6);
+        for i in 0..ROWS {
+            assert_eq!(lay.row_rect(i).1, lay.rows_top() + i as f32 * lay.row_h);
+        }
+    }
+
+    /// 页签几何 + 装备铺点击：都在面板内、不压行区、买得起的发 `ShopBuyGear`，买不起的一条不发。
+    #[test]
+    fn gear_tab_geometry_and_click() {
+        for (sw, sh, s) in [(414.0, 896.0, 0.6), (896.0, 414.0, 0.6), (1280.0, 813.0, 0.8)] {
+            let lay = layout(sw, sh, s);
+            let (px, py, pw, ph) = lay.rect;
+            // 两个页签：在面板内、互不重叠、整个落在行区之上（绝不盖住第一行的购买按钮）
+            let (t0x, t0y, t0w, t0h) = lay.tab_rect(0);
+            let (t1x, t1y, t1w, t1h) = lay.tab_rect(1);
+            assert!(t0x >= px && t0x + t0w <= px + pw + 0.5, "{sw}x{sh} 页签0 横向出界");
+            assert!(t1x >= t0x + t0w, "{sw}x{sh} 页面签重叠");
+            assert!(t1x + t1w <= px + pw + 0.5, "{sw}x{sh} 页签1 横向出界");
+            assert!(t0y >= py && t0y + t0h <= py + ph + 0.5, "{sw}x{sh} 页签纵向出界");
+            assert!(t1y + t1h <= py + ph + 0.5);
+            assert!(t0h >= 20.0 * lay.ps, "{sw}x{sh} 页签太扁，手指按不到：{}", t0h);
+            let (r0x, r0y, _, _) = lay.row_rect(0);
+            assert!(t0y + t0h <= r0y + 0.01, "{sw}x{sh} 页签压住第一行（{t0y}+{t0h} vs {r0y}）");
+            assert!(t1y + t1h <= r0y + 0.01);
+            // 页签中心必须命中自己
+            for i in 0..TABS.len() {
+                let (cx, cy) = lay.tab_center(i);
+                assert_eq!(lay.hit_tab(cx, cy), Some(i), "{sw}x{sh} 页签 {i} 中心没命中");
+                assert_eq!(
+                    point_action(&lay, TAB_ENHANCE, 9999, &[0u8; shop::SHOP_SLOTS], 1, cx, cy),
+                    Outcome::Cmd(UiCmd::ShopTab(i as u8)),
+                    "{sw}x{sh} 点页签 {i} 必须发 ShopTab({i})"
+                );
+            }
+            // 装备铺三行：买得起 → ShopBuyGear(槽位)；买不起 → 什么都不发
+            let rich = 99_999u32;
+            for slot in 0..GEAR_ROWS as u8 {
+                let (bx, by) = lay.buy_center(slot as usize);
+                assert_eq!(
+                    point_action(&lay, TAB_GEAR, rich, &[0u8; shop::SHOP_SLOTS], 1, bx, by),
+                    Outcome::Cmd(UiCmd::ShopBuyGear(slot)),
+                    "{sw}x{sh} 装备铺第 {slot} 行点购买必须发 ShopBuyGear({slot})"
+                );
+                // 同一颗按钮在**强化页**上绝不是装备指令（页签隔离）
+                assert!(
+                    !matches!(
+                        point_action(&lay, TAB_ENHANCE, rich, &[0u8; shop::SHOP_SLOTS], 1, bx, by),
+                        Outcome::Cmd(UiCmd::ShopBuyGear(_))
+                    ),
+                    "{sw}x{sh} 强化页不许发装备指令"
+                );
+            }
+            // 装备铺只有 3 行：几何上存在的第 4 行必须点不出东西
+            let (b3x, b3y) = lay.buy_center(GEAR_ROWS);
+            assert_eq!(
+                point_action(&lay, TAB_GEAR, rich, &[0u8; shop::SHOP_SLOTS], 1, b3x, b3y),
+                Outcome::None,
+                "{sw}x{sh} 装备铺第 4 行（无货位）不许发指令"
+            );
+            // 钱不够：一条都不发（不是发注定失败的指令）
+            let poor = 1u32;
+            let (bx, by) = lay.buy_center(0);
+            assert_eq!(
+                point_action(&lay, TAB_GEAR, poor, &[0u8; shop::SHOP_SLOTS], 1, bx, by),
+                Outcome::None,
+                "{sw}x{sh} 魂晶不够时装备铺不许发 ShopBuyGear"
+            );
+            assert_eq!(gear_row_cmd(shop::RowState::Poor, 0), None);
+            assert!(gear_price_text(shop::RowState::Poor, 80, 30).contains("差"));
+            assert_eq!(gear_buy_text(shop::RowState::Poor), "缺晶");
+        }
     }
 
     #[test]

@@ -647,6 +647,15 @@ define_ui_cmds! {
     /// **钱不够 / 已满级不会发这条**（`shop_panel::row_cmd` 判定，与 `shop::row_state` 同源）；
     /// main 侧只调 `Game::buy_shop(id)`（唯一入口，内部 `sync_shop_bonus`）。
     ShopBuy(u8 = 0),
+    /// 商店面板**页签**：0 = 魂晶强化 / 1 = 装备铺（点页签或按 `Tab`）—— 纯 UI 状态，
+    /// 只翻 `ui::shop_panel::ShopHud::set_tab`，**不动面板开合**（切页签不许把面板关掉，
+    /// 单测 `tab_switch_keeps_state` 钉的就是这条）。
+    ShopTab(u8 = 0),
+    /// 装备铺：买第 slot 个装备位（0 武器 / 1 护甲 / 2 饰品，顺序 = `shop::GEAR_LABELS`）
+    /// → `Game::buy_gear(slot)`（判定/扣费在 `shop::buy_gear`，造件走 `combat::roll_gear_item`，
+    /// 入包走 `Game::acquire_item` —— 一条现成路径都没有被绕过）。
+    /// **钱不够 / 坏货位不会发这条**（`shop_panel::point_action` 只看 `shop::gear_row_state`）。
+    ShopBuyGear(u8 = 1),
 }
 
 /// toast 存活秒数（读档截断这种"我少东西了"要看得清，又不该赖着不走）
@@ -2064,11 +2073,22 @@ impl Ui {
         if key || btn_hit {
             *cmd = UiCmd::ToggleShop;
         }
+        // `Tab` 在「强化 / 装备铺」两页之间切（页签按钮是触屏入口，这条是键盘入口）。
+        // **只在面板开着时**吃这个键：否则 Tab 会在别处被当成"下一个控件"。
+        if open && was_open && is_key_pressed(KeyCode::Tab) {
+            *cmd = UiCmd::ShopTab(if self.shop_panel.tab() == shop_panel::TAB_ENHANCE {
+                shop_panel::TAB_GEAR
+            } else {
+                shop_panel::TAB_ENHANCE
+            });
+        }
 
         let lay = shop_panel::layout(sw, screen_height(), s);
         let mut hud = std::mem::take(&mut self.shop_panel);
         if was_open {
-            hud.input(&lay, g.player.shards, &g.shop, cmd);
+            // 玩家等级只给装备铺报价用（`shop::gear_row_state`），面板不写任何存档字段
+            let lv8 = g.player.level.min(u8::MAX as u32) as u8;
+            hud.input(&lay, g.player.shards, &g.shop, lv8, cmd);
         }
         if hud.is_open() {
             shop_panel::draw(self, &hud, g, &lay);

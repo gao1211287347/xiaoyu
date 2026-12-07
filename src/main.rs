@@ -458,6 +458,10 @@ enum CmdAction {
     /// 商店面板：买第 id 条强化的下一级 → `Game::buy_shop(id)`（唯一入口）
     /// 失败码翻人话挂 toast（`ui::shop_panel` 那边只负责集合与显示，翻译在 `shop::reason_text`）
     ShopBuy(u8),
+    /// 商店面板页签：0 强化 / 1 装备铺 → `Ui::shop_panel.set_tab`（纯 UI 状态）
+    ShopTab(u8),
+    /// 装备铺：买第 slot 个装备位的一件 → `Game::buy_gear(slot)`
+    ShopBuyGear(u8),
 }
 
 /// **穷尽映射**：`UiCmd` → `CmdAction`。
@@ -501,6 +505,11 @@ fn ui_cmd_action(cmd: UiCmd) -> CmdAction {
         //    `Game::buy_shop` 内部再 `sync_shop_bonus` —— UI **绝不**直接写 `g.shop`）
         UiCmd::ToggleShop => CmdAction::ToggleShop,
         UiCmd::ShopBuy(id) => CmdAction::ShopBuy(id),
+        // ⑥ 商店页签 + 装备铺（E4）：页签是纯 UI 状态；买装备走 `Game::buy_gear`，
+        //    里面的扣费/造件/入包全是现成路径（`shop::buy_gear` + `combat::roll_gear_item`
+        //    + `Game::acquire_item`），这里不重新实现任何一条
+        UiCmd::ShopTab(t) => CmdAction::ShopTab(t),
+        UiCmd::ShopBuyGear(slot) => CmdAction::ShopBuyGear(slot),
     }
 }
 
@@ -531,6 +540,8 @@ fn cmd_receiver(action: CmdAction) -> &'static str {
         CmdAction::UnlockSkill(_) => "Game::skills.unlock_if",
         CmdAction::ToggleShop => "Ui::shop_panel.toggle",
         CmdAction::ShopBuy(_) => "Game::buy_shop",
+        CmdAction::ShopTab(_) => "Ui::shop_panel.set_tab",
+        CmdAction::ShopBuyGear(_) => "Game::buy_gear",
     }
 }
 
@@ -1894,6 +1905,26 @@ impl App {
                     }
                 }
             }
+            CmdAction::ShopTab(t) => {
+                // 纯 UI 状态：只翻页签，**不动面板开合**（切页签不许把面板关掉）
+                self.ui.shop_panel.set_tab(t);
+            }
+            CmdAction::ShopBuyGear(slot) => {
+                // 唯一入口：判定/扣费在 `shop::buy_gear`；造件走 `combat::roll_gear_item`，
+                // 入包走 `Game::acquire_item`（包满回旧件/丢件提示都在那里，不重造）
+                match self.game.buy_gear(slot) {
+                    Ok(item) => {
+                        self.ui.toast(&format!(
+                            "买到 {} {}",
+                            item.quality_name(),
+                            item.name
+                        ));
+                    }
+                    Err(code) => {
+                        self.ui.toast(&format!("装备铺: {}", game::shop::reason_text(code)));
+                    }
+                }
+            }
             CmdAction::EquipSkill(id) => {
                 // UI 不做第二套判定：这颗技能属于哪个槽、能不能装，全由 `game::skills` 回答
                 let name = game::skills::def(id).map(|d| d.name).unwrap_or("?");
@@ -2052,6 +2083,15 @@ async fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_SHOP_OPEN").is_ok() {
         app.ui.shop_panel.toggle();
+    }
+    // `XSJ_SHOP_TAB=1` 开局停在「装备铺」页（**native only**，只为截图/验收，
+    // 走的仍是 `ShopHud::set_tab` 那条真接口，不直接改私有字段）
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(v) = std::env::var("XSJ_SHOP_TAB") {
+        if let Ok(t) = v.trim().parse::<u8>() {
+            app.ui.shop_panel.set_tab(t);
+            println!("[shop-ui] inject tab => {}", app.ui.shop_panel.tab());
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(v) = std::env::var("XSJ_SHARDS") {

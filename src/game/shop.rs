@@ -135,6 +135,7 @@ pub fn reason_text(code: &str) -> &'static str {
         "BAD_ID" => "没有这个强化",
         "MAX" => "已经满级了",
         "NO_SHARDS" => "魂晶不够：再打几关",
+        "BAD_SLOT" => "没有这个装备位",
         _ => "购买失败",
     }
 }
@@ -199,6 +200,115 @@ pub fn bonus_text(levels: &[u8; SHOP_SLOTS], id: u8) -> String {
     }
     // 2%/级 这类小数用一位小数就够（0.06 → 6.0%）
     format!("+{:.1}%", p * 100.0)
+}
+
+// ------------------------------------------------------------------ 装备铺（E4）
+//
+// `docs/PLAN-亡灵杀手.md` §4 的第三类商店：**用魂晶直接买装备**。
+//
+// 本模块只做「报价」与「扣费」两件事：
+//   · [`gear_offers`]：三个货位（武器/护甲/饰品）各自品质 + 价格（随玩家等级涨）；
+//   · [`buy_gear`]：唯一扣费处，两个失败码 `"BAD_SLOT"` / `"NO_SHARDS"`，成功返回扣掉的魂晶。
+//
+// **故意不在这里生成 `Item`**：装备的数值/词条是真随机（`fastrand`），
+// 而且「进背包还是直接穿上」要读背包容量（`Game::bag_cap`）。
+// 所以本模块只交出 `slot`（→ `ItemKind`）与 `quality`，
+// 真正造件走现有的 [`crate::game::combat::roll_gear_item`]，
+// 入包走现有的 [`crate::game::Game::acquire_item`]（包满回旧件/丢件提示已经在那里）。
+// 一句话：**不新造一套 Item 路径**。
+
+/// 装备铺货位数 = 三个装备位（0 武器 / 1 护甲 / 2 饰品，顺序 = `item_kind_index`，不许重排）
+pub const GEAR_SLOTS: usize = 3;
+
+/// 货位名（顺序 = `item_kind_index`）
+pub const GEAR_LABELS: [&str; GEAR_SLOTS] = ["武器", "护甲", "饰品"];
+
+/// 一个货位（纯数据，UI 直接画；能不能买仍只由 [`gear_row_state`] / [`buy_gear`] 回答）
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct GearOffer {
+    /// 装备位（0 武器 / 1 护甲 / 2 饰品）
+    pub slot: u8,
+    /// 品质（1 稀有 / 2 传说 / 3 史诗；**不卖普通**）
+    pub quality: u8,
+    /// 价格（魂晶）
+    pub price: u32,
+    /// 货位名（"武器"/"护甲"/"饰品"）
+    pub label: &'static str,
+}
+
+/// 品质公式：`1 + 玩家等级/5`，夹在 `1..=3`。
+///
+/// 即 Lv 1-4 → 稀有、Lv 5-9 → 传说、Lv 10+ → 史诗。
+/// 下限是 1 而不是 0：花魂晶买到的**不该是普通**（普通满地掉，白花钱）。
+pub fn gear_quality(player_level: u8) -> u8 {
+    (1 + player_level / 5).min(3)
+}
+
+/// 价格公式：`60 + 20 * 玩家等级`（等级先夹到 0..=60 防溢出：`20*255` 也放得下 u32，
+/// 但报价表不该被脏档刷出天文数字）。
+///
+/// ⚠️ **数字待实测魂晶收入后调**：60/20 现在只按「一关掉 ~40-80 晶、3 关够一件」粗估，
+/// 不是平衡结论。等 `[shop]` 探针/实机跑出魂晶产出速率再改这里**一处**即可。
+pub fn gear_price(player_level: u8) -> u32 {
+    60 + 20 * player_level.min(60) as u32
+}
+
+/// 货位 → 装备位类型（越界给 `None`，不 panic）。生成装备时直接用这个，避免 UI/main 各抄一份。
+pub fn gear_kind(slot: u8) -> Option<crate::game::ItemKind> {
+    if slot as usize >= GEAR_SLOTS {
+        return None;
+    }
+    Some(crate::game::item_kind_from_index(slot))
+}
+
+/// 三个货位的当前报价（纯函数；同一等级下三件同品质同价，差别在"买哪个位"）。
+pub fn gear_offers(player_level: u8) -> [GearOffer; GEAR_SLOTS] {
+    let quality = gear_quality(player_level);
+    let price = gear_price(player_level);
+    let mut out = [GearOffer {
+        slot: 0,
+        quality,
+        price,
+        label: GEAR_LABELS[0],
+    }; GEAR_SLOTS];
+    for i in 0..GEAR_SLOTS {
+        out[i] = GearOffer {
+            slot: i as u8,
+            quality,
+            price,
+            label: GEAR_LABELS[i],
+        };
+    }
+    out
+}
+
+/// 买一件装备的**唯一扣费处**。成功返回**扣掉的魂晶**（= 当时报价），失败返回机器可读码：
+/// `"BAD_SLOT"`（没有这个装备位）/ `"NO_SHARDS"`（魂晶不够）。
+///
+/// 失败时 `shards` 一个字节都不动（与 [`buy`] 同一条纪律，单测断言）。
+pub fn buy_gear(shards: &mut u32, slot: u8, player_level: u8) -> Result<u32, &'static str> {
+    if slot as usize >= GEAR_SLOTS {
+        return Err("BAD_SLOT");
+    }
+    let price = gear_price(player_level);
+    if *shards < price {
+        return Err("NO_SHARDS");
+    }
+    *shards -= price;
+    Ok(price)
+}
+
+/// 装备铺一行能不能买（与 [`buy_gear`] 同源；UI 只信这一条，不自己算价格）。
+pub fn gear_row_state(shards: u32, slot: u8, player_level: u8) -> RowState {
+    if slot as usize >= GEAR_SLOTS {
+        // 没有这个货位 = 永远不可买（借用 `Max` 表达"灰着"，UI 文案另判）
+        return RowState::Max;
+    }
+    if shards < gear_price(player_level) {
+        RowState::Poor
+    } else {
+        RowState::Ready
+    }
 }
 
 #[cfg(test)]
@@ -345,5 +455,162 @@ mod shop_tests {
     /// 小锚点：槽数不许被谁偷偷改成 3 或 5（存档段字段数是硬约束）
     fn reaseg_guard() -> usize {
         SHOP.len()
+    }
+
+    // ------------------------------------------------ 装备铺（E4）
+
+    /// 报价随等级涨：价格严格递增、品质单调不降且夹在 1..=3、三行货位名/序号固定。
+    #[test]
+    fn gear_offers_scale_with_level() {
+        assert_eq!(GEAR_SLOTS, 3, "三个装备位：武器/护甲/饰品");
+        assert_eq!(GEAR_LABELS, ["武器", "护甲", "饰品"], "货位顺序 = item_kind_index");
+        let mut prev_price = 0u32;
+        let mut prev_q = 0u8;
+        for lv in 0..=60u8 {
+            let offs = gear_offers(lv);
+            for (i, o) in offs.iter().enumerate() {
+                assert_eq!(o.slot, i as u8, "第 {i} 个货位 slot 自述必须等于下标");
+                assert_eq!(o.label, GEAR_LABELS[i], "第 {i} 个货位名字不许错位");
+            }
+            let price = offs[0].price;
+            assert_eq!(price, 60 + 20 * lv as u32, "Lv{lv} 价格必须严格按 60+20*lv");
+            assert_eq!(offs[1].price, price, "同等级三件同价");
+            assert_eq!(offs[2].price, price, "同等级三件同价");
+            if lv > 0 {
+                assert!(price > prev_price, "Lv{lv} 价格必须比上一级贵");
+            }
+            prev_price = price;
+            let q = offs[0].quality;
+            assert!((1..=3).contains(&q), "Lv{lv} 品质 {q} 越界（不卖普通、不超过史诗）");
+            assert!(q >= prev_q, "Lv{lv} 品质 {q} 不许比上一级的 {prev_q} 低");
+            assert_eq!(gear_quality(lv), q, "报价里的品质必须来自 `gear_quality`");
+            prev_q = q;
+        }
+        // 三档品质的落点写死在这条边界上（改公式必须改这条断言，别悄悄漂）
+        assert_eq!(gear_quality(0), 1, "0 级也是稀有起步");
+        assert_eq!(gear_quality(4), 1, "Lv4 仍然稀有");
+        assert_eq!(gear_quality(5), 2, "Lv5 升传说");
+        assert_eq!(gear_quality(9), 2, "Lv9 仍然传说");
+        assert_eq!(gear_quality(10), 3, "Lv10 史诗");
+        assert_eq!(gear_quality(255), 3, "封顶史诗");
+        // 货位 → ItemKind 必须与存档索引同一口径（买错位的装备是致命 bug）
+        for slot in 0..GEAR_SLOTS as u8 {
+            let k = gear_kind(slot).expect("0..2 必须有 ItemKind");
+            assert_eq!(crate::game::item_kind_index(k), slot, "slot {slot} 与 ItemKind 反查不一致");
+        }
+        assert_eq!(gear_kind(3), None, "越界货位不许给类型");
+    }
+
+    /// 扣费精确：扣的就是报价，一次一分不多一分不少。
+    #[test]
+    fn buy_gear_deducts_exact_price() {
+        for lv in [0u8, 1, 4, 5, 9, 10, 20] {
+            let price = gear_price(lv);
+            let mut shards = price + 7;
+            assert_eq!(buy_gear(&mut shards, 1, lv), Ok(price), "Lv{lv} 返回值必须是实扣数");
+            assert_eq!(shards, 7, "Lv{lv} 必须只扣 {price}");
+        }
+        // 恰好够 / 差 1 的边界
+        let mut s = 80u32;
+        assert_eq!(buy_gear(&mut s, 2, 1), Ok(80), "Lv1 价 80，刚好够就要买得成");
+        assert_eq!(s, 0);
+        // 三个货位同价：买哪件扣的数字一样
+        let mut s2 = 1000u32;
+        let mut paid = Vec::new();
+        for slot in 0..GEAR_SLOTS as u8 {
+            paid.push(buy_gear(&mut s2, slot, 3).expect("钱够就得成"));
+        }
+        assert_eq!(paid, vec![120, 120, 120], "Lv3 三件都是 120");
+        assert_eq!(s2, 1000 - 360);
+    }
+
+    /// 钱不够：魂晶一个字节不动，且**不成功**（引擎侧不会因此白送一件装备）。
+    #[test]
+    fn buy_gear_rejects_poor() {
+        let price = gear_price(2); // 100
+        for slot in 0..GEAR_SLOTS as u8 {
+            let mut shards = price - 1;
+            assert_eq!(buy_gear(&mut shards, slot, 2), Err("NO_SHARDS"), "slot {slot}");
+            assert_eq!(shards, price - 1, "钱不够时一分都不许扣");
+            assert_eq!(gear_row_state(shards, slot, 2), RowState::Poor, "UI 也要看到 Poor");
+        }
+        let mut zero = 0u32;
+        assert_eq!(buy_gear(&mut zero, 0, 0), Err("NO_SHARDS"));
+        assert_eq!(zero, 0);
+        assert_eq!(gear_row_state(price, 0, 2), RowState::Ready, "钱刚好够就是 Ready");
+    }
+
+    /// 没有这个货位：`BAD_SLOT`，且不扣钱。
+    #[test]
+    fn buy_gear_rejects_bad_slot() {
+        let mut shards = 9999u32;
+        for bad in [3u8, 4, 9, 255] {
+            assert_eq!(buy_gear(&mut shards, bad, 1), Err("BAD_SLOT"), "slot {bad}");
+            assert_eq!(shards, 9999, "坏货位不许扣钱");
+            assert_eq!(gear_row_state(shards, bad, 1), RowState::Max, "坏货位永不可买");
+            assert_eq!(gear_kind(bad), None);
+        }
+    }
+
+    /// 端到端：`Game::buy_gear` 走现有的 roll + `acquire_item`，包满/比身上的弱都走原路径。
+    #[test]
+    fn buy_gear_item_lands_in_bag() {
+        use crate::game::{Game, ItemKind};
+        let mut g = Game::new(0x5EED_E4);
+        g.player.items.clear();
+        g.player.eq_weapon = None;
+        g.player.eq_armor = None;
+        g.player.eq_trinket = None;
+        g.player.level = 1;
+        g.player.shards = 10_000;
+        let cap = g.bag_cap();
+
+        // ① 空槽：买到的武器**直接穿上**（`acquire_item` 原有的"更强就换"语义）
+        let bought = g.buy_gear(0).expect("钱够必须买得成");
+        assert_eq!(bought.kind, ItemKind::Weapon);
+        assert_eq!(bought.quality, shop_quality_at(1), "品质必须按玩家等级给");
+        assert_eq!(g.player.shards, 10_000 - gear_price(1), "扣费精确一次");
+        assert_eq!(
+            g.player.eq_weapon.as_ref().map(|i| i.name.clone()),
+            Some(bought.name.clone()),
+            "空槽时买到的手里就该是它"
+        );
+
+        // ② 身上已有一件**强得多**的武器 → 买到的进背包，背包真的多一件
+        g.player.eq_weapon = Some(crate::game::Item {
+            kind: ItemKind::Weapon,
+            quality: 3,
+            power: 9_999.0,
+            name: "测试巨剑".to_string(),
+            affixes: [None; crate::game::MAX_AFFIX],
+        });
+        let before = g.player.items.len();
+        let two = g.buy_gear(0).expect("钱够必须买得成");
+        assert_eq!(g.player.items.len(), before + 1, "比身上的弱 → 必须落进背包");
+        assert_eq!(
+            g.player.items.last().map(|i| i.name.clone()),
+            Some(two.name),
+            "进包的就是刚买到的那件"
+        );
+        assert!(g.player.items.len() <= cap, "背包不许越过容量");
+
+        // ③ 魂晶不够：报错、钱与背包都不动（引擎侧不许"先斩后奏"）
+        g.player.shards = 1;
+        let items_before = g.player.items.len();
+        assert_eq!(g.buy_gear(1).err(), Some("NO_SHARDS"));
+        assert_eq!(g.player.shards, 1, "钱不够时一分都不许扣");
+        assert_eq!(g.player.items.len(), items_before, "钱不够时背包不许变");
+
+        // ④ 坏货位：同样不动任何状态
+        g.player.shards = 10_000;
+        assert_eq!(g.buy_gear(9).err(), Some("BAD_SLOT"));
+        assert_eq!(g.player.shards, 10_000);
+        assert_eq!(g.player.items.len(), items_before);
+        assert_eq!(gear_kind(9), None);
+    }
+
+    /// 测试用：把"玩家等级 → 品质"从 `GearOffer` 里读出来（避免单测自己再抄一遍公式）
+    fn shop_quality_at(level: u8) -> u8 {
+        gear_offers(level)[0].quality
     }
 }

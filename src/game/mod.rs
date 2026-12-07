@@ -887,21 +887,29 @@ pub struct Item {
 }
 
 impl Item {
-    pub fn color(&self) -> Color {
-        match self.quality {
+    /// 品质 → 颜色（**唯一一处配色**：`color()` 与商店面板的报价行共用，两处不许跑偏）
+    pub fn quality_color(quality: u8) -> Color {
+        match quality {
             3 => Color::new(0.80, 0.45, 1.0, 1.0),  // 史诗·紫
             2 => Color::new(1.0, 0.72, 0.20, 1.0),  // 传说·金
             1 => Color::new(0.55, 0.72, 1.0, 1.0),  // 稀有·蓝
             _ => Color::new(0.74, 0.70, 0.62, 1.0), // 普通·灰
         }
     }
-    pub fn quality_name(&self) -> &'static str {
-        match self.quality {
+    /// 品质 → 名字（同上：面板不另抄一份"稀有/传说/史诗"）
+    pub fn quality_name_of(quality: u8) -> &'static str {
+        match quality {
             3 => "史诗",
             2 => "传说",
             1 => "稀有",
             _ => "普通",
         }
+    }
+    pub fn color(&self) -> Color {
+        Self::quality_color(self.quality)
+    }
+    pub fn quality_name(&self) -> &'static str {
+        Self::quality_name_of(self.quality)
     }
 
     /// 运行时装备 → 存档结构（三件已穿装备进 blob 用）
@@ -3390,6 +3398,32 @@ impl Game {
         let pct = shop::total_pct(&self.shop, id);
         self.log(format!("{name} Lv.{lv}（{}+{:.1}%）", name, pct * 100.0));
         Ok(lv)
+    }
+
+    /// 装备铺：花魂晶买一件指定装备位的装备（**唯一入口**，UI 只发 slot）。
+    ///
+    /// 职责切分（与 [`Game::buy_shop`] 同款）：
+    ///   · 判定/扣费 → [`shop::buy_gear`]（失败码 `"BAD_SLOT"` / `"NO_SHARDS"`，失败一个字节都不动）；
+    ///   · 造件 → 现有的 `combat::roll_gear_item`（品质由 `shop::gear_quality` 给，**不新造 Item**）；
+    ///   · 入包 → 现有的 [`Game::acquire_item`]（更强的直接穿、包满时回旧件/丢件提示已实现）。
+    ///
+    /// 返回买到的那件（`Ok` 一定已经入包或上手，`Err` 时魂晶与背包都没变）。
+    pub fn buy_gear(&mut self, slot: u8) -> Result<Item, &'static str> {
+        // 玩家等级是 u32（角色等级），商店报价按 u8 算：脏档先夹住
+        let lv = self.player.level.min(u8::MAX as u32) as u8;
+        let kind = shop::gear_kind(slot).ok_or("BAD_SLOT")?;
+        // 先扣费再看结果：`buy_gear` 失败会原样返回，扣费一分不发生
+        let paid = shop::buy_gear(&mut self.player.shards, slot, lv)?;
+        let quality = shop::gear_quality(lv);
+        let item = combat::roll_gear_item(kind, quality, 0.0);
+        self.acquire_item(item.clone());
+        self.log(format!(
+            "买到 {} {}（−{} 晶）",
+            item.quality_name(),
+            item.name,
+            paid
+        ));
+        Ok(item)
     }
 
     /// `[shop]` 探针的一行文本（**纯函数**，单测直接断言；native/wasm 都能编译）。
