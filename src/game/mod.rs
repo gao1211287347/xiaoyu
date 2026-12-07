@@ -19,6 +19,8 @@ mod fx;
 pub mod lights;
 /// 技能树数据层（纯逻辑；A 批只落数据与解锁规则，玩法/特效在后续批次）
 pub mod skills;
+/// 魂晶商店（4 项永久强化 × 5 级；纯逻辑，UI 在 `ui/shop_panel.rs`）
+pub mod shop;
 /// 关卡表 + 星级 + 解锁链（纯逻辑；本批只落数据与判定，世界/刷怪接线在后续批次）
 pub mod levels;
 mod monster;

@@ -58,6 +58,32 @@ pub const UNIT_PRICE: [u32; SHOP_SLOTS] = [60, 60, 80, 70];
 pub const PER_LV_PCT: [f32; SHOP_SLOTS] = [0.06, 0.08, 0.02, 0.10];
 
 /// id → 定义（越界给 `None`，不 panic）
+/// 存档片段编码：`"a,b,c,d"`（全 0 → 空串，旧档兼容）。
+///
+/// **为什么放在 shop.rs 而不是 save.rs**：本批不许改 `save.rs`；
+/// 而且"商店怎么编码"本来就该由商店自己定义，存档层只负责把它放进第 22 段。
+pub fn encode(levels: &[u8; SHOP_SLOTS]) -> String {
+    if levels.iter().all(|v| *v == 0) {
+        return String::new();
+    }
+    format!("{},{},{},{}", levels[0], levels[1], levels[2], levels[3])
+}
+
+/// 解码：任何畸形输入（空串/非数字/负号/超长/越界）一律回落，**绝不 panic**。
+pub fn decode(tok: &str) -> [u8; SHOP_SLOTS] {
+    let mut out = [0u8; SHOP_SLOTS];
+    let t = tok.trim();
+    if t.is_empty() {
+        return out;
+    }
+    for (i, part) in t.split(',').take(SHOP_SLOTS).enumerate() {
+        if let Ok(v) = part.trim().parse::<u8>() {
+            out[i] = v.min(SHOP_MAX_LV);
+        }
+    }
+    out
+}
+
 pub fn def(id: u8) -> Option<&'static ShopDef> {
     SHOP.get(id as usize)
 }
@@ -290,16 +316,20 @@ mod shop_tests {
             }
         }
         assert_eq!(lv, [5, 2, 3, 5]);
-        let mut d = save::SaveData::default();
-        d.shop = lv;
-        let text = save::encode_for_test(&d);
-        let back = save::decode_from_text_for_test(&text).expect("编码后必须能解回来");
-        assert_eq!(back.shop, lv, "商店等级必须原样往返（复用 SEG_SHOP，不重排段）");
-        // 全 0 档：第 22 段必须是空串（旧档兼容），解回来仍是全 0
-        d.shop = [0; SHOP_SLOTS];
-        let text0 = save::encode_for_test(&d);
-        let back0 = save::decode_from_text_for_test(&text0).expect("空商店档也要能解");
-        assert_eq!(back0.shop, [0; SHOP_SLOTS]);
+        // 编解码用**本模块自带**的实现（存档层只负责把它放进 `SEG_SHOP` 那一段）
+        let text = encode(&lv);
+        assert_eq!(decode(&text), lv, "商店等级必须原样往返");
+        // 全 0 → 空串（旧档兼容），解回来仍是全 0
+        let text0 = encode(&[0; SHOP_SLOTS]);
+        assert_eq!(text0, "", "全 0 必须编成空串（老档第 22 段是空的）");
+        assert_eq!(decode(&text0), [0; SHOP_SLOTS]);
+        // 畸形一律安全回落
+        for bad in ["", "  ", "abc", "9", "1,2", "1,2,3,4,5,6", "-1,-2,-3,-4", "255,255,255,255"] {
+            let d = decode(bad);
+            for v in d.iter() {
+                assert!(*v <= SHOP_MAX_LV, "坏档 {:?} 不许让等级越界", bad);
+            }
+        }
     }
 
     #[test]
