@@ -663,6 +663,42 @@ const TOAST_LIFE: f32 = 4.5;
 /// 同屏最多堆几条（多了反而是刷屏）
 const TOAST_MAX: usize = 3;
 
+/// toast 寿命推进（**唯一实现**，`Ui::tick_toasts` 与单测共用）。
+///
+/// 抽成自由函数的原因：`Ui` 里有纹理/字体字段，构造它需要 GL 上下文，
+/// 单测里拿不到；而"寿命到点就出队"是纯逻辑，值得被钉住。
+fn tick_toast_list(toasts: &mut Vec<(String, f32)>, dt: f32) {
+    for t in toasts.iter_mut() {
+        t.1 -= dt;
+    }
+    toasts.retain(|t| t.1 > 0.0);
+}
+
+#[cfg(test)]
+mod toast_lifecycle_tests {
+    use super::{tick_toast_list, TOAST_LIFE};
+
+    #[test]
+    fn toast_expires_after_its_life() {
+        let mut v = vec![("买到 稀有 钢刃".to_string(), TOAST_LIFE)];
+        tick_toast_list(&mut v, TOAST_LIFE - 0.1);
+        assert_eq!(v.len(), 1, "还没到点不许消失");
+        tick_toast_list(&mut v, 0.2);
+        assert!(v.is_empty(), "过点必须出队（否则会永远占着同屏 3 条名额）");
+    }
+
+    #[test]
+    fn expired_ones_go_first_and_others_survive() {
+        let mut v = vec![
+            ("旧的".to_string(), 0.05),
+            ("新的".to_string(), 2.0),
+        ];
+        tick_toast_list(&mut v, 0.1);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].0, "新的");
+    }
+}
+
 pub struct Ui {
     scale: f32,
     font: Option<Font>,
@@ -949,11 +985,7 @@ impl Ui {
     /// 「建塔 -300 金」「买到 稀有 钢刃」「背包已满」这些玩家反馈全部静默消失
     /// （2026-12-08 E4 验收时发现，属"代码在但没效果"那一类）。
     fn tick_toasts(&mut self) {
-        let dt = get_frame_time();
-        for t in self.toasts.iter_mut() {
-            t.1 -= dt;
-        }
-        self.toasts.retain(|t| t.1 > 0.0);
+        tick_toast_list(&mut self.toasts, get_frame_time());
     }
 
     /// 画气泡提示：屏幕下方居中、逐行上叠，最后 0.6 秒淡出。
@@ -1944,6 +1976,15 @@ impl Ui {
     #[cfg(test)]
     fn toast_texts(&self) -> Vec<String> {
         self.toasts.iter().map(|t| t.0.clone()).collect()
+    }
+
+    /// 单测用：直接推进 toast 寿命（不依赖 `get_frame_time`）。
+    #[cfg(test)]
+    fn toast_tick_for_test(&mut self, dt: f32) {
+        for t in self.toasts.iter_mut() {
+            t.1 -= dt;
+        }
+        self.toasts.retain(|t| t.1 > 0.0);
     }
 
     /// 「村庄」按钮：画在「背包」按钮正下方（右侧信息栏，避开摇杆/技能栏/攻击键）

@@ -1265,3 +1265,14 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 03:15 lead: 巡检：线上 200（1208-012042）/ FRESH / 磁盘 39G。E4 装备铺**在写**（`shop.rs` 已改），当前 4 个编译错属中间态。
 03:27 lead: E4 **第一步（逻辑）已落并提交** `$(git log --oneline|head -1|cut -d' ' -f1)`：`shop.rs` 加装备铺（`GEAR_SLOTS=3` 武器/护甲/饰品、`gear_offers(level)` 价格随等级、`buy_gear` 唯一扣费处 + `"BAD_SLOT"/"NO_SHARDS"`、`gear_row_state` 供 UI 同源判定），**244 passed**（237+7）、warning 5、wasm 0 error、verify 99/99。
 **面板页签还没做**（`ui/shop_panel.rs` 无"装备铺"字样、`main.rs` 无 `ShopTab/ShopBuyGear`）→ 等它继续或我接管。先提交逻辑，避免明天丢代码。
+03:50 lead: 【E4 装备铺上线 + 修了一个"玩家反馈全部静默"的真 bug】build **1208-034935**（wasm 3050712B，本地=线上，FRESH）、**244 passed**、warning 5、wasm 0 error、verify 99/99。提交 `ab39477`。
+**E4（装备铺）**：`shop.rs` 3 货位（武器/护甲/饰品）· 价格 `60+20*level` · 品质 `1+level/5`（Lv1-4 稀有 / 5-9 传说 / 10+ 史诗，不卖普通）· `buy_gear` 唯一扣费（失败一字节不动）· 复用 `combat::roll_gear_item` + `Game::acquire_item`（**没造第二套装备系统**）；面板加页签「强化 / 装备铺」（`Tab` 键切换，`set_tab` 不动 open/opened_at），几何照抄（底边 47px、穿透保护、摇杆遮挡）。
+**★ 真 bug（我修的，不是它）**：`Ui::toast` 自加入起**只有入队、没有出队、也没有任何绘制点** —— 「建塔 -300 金」「买到 稀有 钢刃」「背包已满丢件」「读档截断」这些**玩家反馈全部静默消失**（今晚所有面板的失败提示都在这个坑里）。补 `tick_toasts()`（寿命推进 + retain）+ `draw_toasts()`（屏幕下方居中、逐行上叠、最后 0.6s 淡出、画在死亡卡/调试之上），实测截图能看到「装备铺: 魂晶不够：再打几关」。
+这次是 E4 在报告里主动点出"toast 只有入队没有绘制点"，我复核后当场补的 —— **子代理报告里的"既有问题"值得每次都看一眼**。
+03:54 lead: 巡检：线上 200（build 1208-034935）/ FRESH / 磁盘 39G / 内存 4.7G。
+长跑门禁 **PASS**：`tris 1.00x / RSS 尾段抖动 2.1% / 天花板 +8.0% +28.4MB（有界）/ 最低 fps 67` —— 说明新加的 toast 绘制（每帧至多 3 行文字）与装备铺页签**没有拖慢**。
+03:56 lead: 巡检：线上 200 / FRESH / 磁盘 39G / 内存 4.7G。静默。
+04:06 lead: 巡检：线上 200 / FRESH / 磁盘 39G。静默。
+04:16 lead: 巡检：线上 200 / FRESH / 工作树干净（除 STATUS/last-deploy 记录）。静默。
+04:26 lead: 巡检：线上 200 / FRESH / 磁盘 39G。
+04:36 lead: 巡检：线上 200 / FRESH。
