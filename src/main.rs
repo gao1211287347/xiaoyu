@@ -453,6 +453,11 @@ enum CmdAction {
     EquipSkill(u8),
     /// 技能面板：解锁 id → `Game::skills.unlock_if`（失败码翻人话 toast）
     UnlockSkill(u8),
+    /// 开/关魂晶商店面板（纯 UI 状态）
+    ToggleShop,
+    /// 商店面板：买第 id 条强化的下一级 → `Game::buy_shop(id)`（唯一入口）
+    /// 失败码翻人话挂 toast（`ui::shop_panel` 那边只负责集合与显示，翻译在 `shop::reason_text`）
+    ShopBuy(u8),
 }
 
 /// **穷尽映射**：`UiCmd` → `CmdAction`。
@@ -492,6 +497,10 @@ fn ui_cmd_action(cmd: UiCmd) -> CmdAction {
         UiCmd::ToggleSkills => CmdAction::ToggleSkills,
         UiCmd::EquipSkill(id) => CmdAction::EquipSkill(id),
         UiCmd::UnlockSkill(id) => CmdAction::UnlockSkill(id),
+        // ⑤ 魂晶商店面板：开合只是翻转 UI 状态；购买走引擎（`shop::buy` 是唯一扣费处，
+        //    `Game::buy_shop` 内部再 `sync_shop_bonus` —— UI **绝不**直接写 `g.shop`）
+        UiCmd::ToggleShop => CmdAction::ToggleShop,
+        UiCmd::ShopBuy(id) => CmdAction::ShopBuy(id),
     }
 }
 
@@ -520,6 +529,8 @@ fn cmd_receiver(action: CmdAction) -> &'static str {
         CmdAction::ToggleSkills => "Ui::skills_panel.toggle",
         CmdAction::EquipSkill(_) => "Game::skills.equip",
         CmdAction::UnlockSkill(_) => "Game::skills.unlock_if",
+        CmdAction::ToggleShop => "Ui::shop_panel.toggle",
+        CmdAction::ShopBuy(_) => "Game::buy_shop",
     }
 }
 
@@ -1865,6 +1876,24 @@ impl App {
                 // 纯 UI 状态：面板开合，不碰 game
                 self.ui.skills_panel.toggle();
             }
+            CmdAction::ToggleShop => {
+                // 纯 UI 状态：面板开合，不碰 game
+                self.ui.shop_panel.toggle();
+            }
+            CmdAction::ShopBuy(id) => {
+                // 唯一入口：判定/扣费在 `game::shop::buy`，加成同步在 `Game::buy_shop`
+                // 内部调 `sync_shop_bonus`（所以面板/属性当帧就一致）。
+                // 失败码 → 人话：翻译只有一处（`shop::reason_text`）。
+                let name = game::shop::def(id).map(|d| d.name).unwrap_or("强化");
+                match self.game.buy_shop(id) {
+                    Ok(n) => {
+                        self.ui.toast(&format!("买到 {name} Lv.{n}"));
+                    }
+                    Err(code) => {
+                        self.ui.toast(&format!("{name}: {}", game::shop::reason_text(code)));
+                    }
+                }
+            }
             CmdAction::EquipSkill(id) => {
                 // UI 不做第二套判定：这颗技能属于哪个槽、能不能装，全由 `game::skills` 回答
                 let name = game::skills::def(id).map(|d| d.name).unwrap_or("?");
@@ -2014,6 +2043,40 @@ async fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_SKILLS_OPEN").is_ok() {
         app.ui.skills_panel.toggle();
+    }
+    // 商店面板验收（native only，与上面 `XSJ_SKILLS_OPEN` 同款）：
+    //   `XSJ_SHOP_OPEN=1`      启动即打开商店面板（截图取证用）
+    //   `XSJ_SHARDS=5000`      开局一次性补魂晶（真玩家靠打怪掉；截图里要能看到"买得起"那几行）
+    //   `XSJ_SHOP_BUY="0:2,2:5"` 开局按 (id:次数) 走 **`Game::buy_shop`** 真实购买路径，
+    //      只为把"Lv.2/5"与"已满级"两行都摆进同一张图（绝不直接写 `game.shop` 那个镜像）
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("XSJ_SHOP_OPEN").is_ok() {
+        app.ui.shop_panel.toggle();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(v) = std::env::var("XSJ_SHARDS") {
+        if let Ok(n) = v.trim().parse::<u32>() {
+            app.game.player.shards = n;
+            println!("[shop-ui] inject shards => {}", app.game.player.shards);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(v) = std::env::var("XSJ_SHOP_BUY") {
+        for part in v.split(',') {
+            let mut it = part.split(':');
+            let id: u8 = it.next().and_then(|t| t.trim().parse().ok()).unwrap_or(255);
+            let times: u32 = it.next().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+            for _ in 0..times {
+                if let Err(code) = app.game.buy_shop(id) {
+                    println!("[shop-ui] buy id={} stopped: {}", id, code);
+                    break;
+                }
+            }
+        }
+        println!(
+            "[shop-ui] after buys lv={:?} shards={}",
+            app.game.shop, app.game.player.shards
+        );
     }
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_PROBE").is_ok() {

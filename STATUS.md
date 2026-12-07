@@ -1194,3 +1194,19 @@ wasm 请求带 ?v=<戳>（浏览器 resource timing 实测，上一轮抓到 xsj
 这条 brief 我特意强调"每落一步跑一次 cargo test 并贴结果" —— 本项目有两次"agent 自称完成、其实测试红着 / 文件没接线"的记录。
 22:47 lead: 巡检：线上 200 / STALE_LOCAL（等 E2）/ 219 tests / 磁盘 40G。E2（19ac5c2a）刚起步：`mod.rs` 22:26 是我加的 `pub mod shop;`，`player.rs` 仍 13:15，`hp_max_eff/sync_shop_bonus` 命中 0。
 22:56 lead: 巡检：线上 200 / STALE_LOCAL（等 E2）/ 磁盘 40G。E2 **正在落**：`mod.rs` 22:54（`hp_max_eff` 命中 13）、`player.rs` 22:55；当前测试红（它的中间态），不碰。
+
+---
+## 23:11 恢复（用户已连 WiFi，定时任务已 resume，可跑到明早 7 点）
+
+**E1/E2 已落地并上线 build 1207-231154**（wasm 3036255B，FRESH，**226 passed**，warning 5，wasm 0 error，verify 99/99）：
+- `138a999` **E1 魂晶商店纯逻辑**（4 项 × 5 级：力量+6%攻 / 坚韧+8%血 / 锐目+2%暴击 / 灵泉+10%灵力；价格 60~80×(n+1)；7 条单测）—— **由子代理 5f946c72 落盘**（它事后报 failed，但工作是真的落盘了；并且它**擅自 git commit 了一次**，违反我的"不许 commit"——记档，不追究，但这条纪律以后要在 brief 里加粗）。
+- `3fd8769` **E2 加成真正生效**：新增 `hp_max_eff()` / `mp_max_eff()`，把**所有** `.min(hp_max)` / `.min(mp_max)` 站点（回血、回蓝、药水、商人补满、技能治疗）全换成 `_eff()`；**`hp_max` 本体不动** → 切槽不串装备那条 P0 测试仍绿（`switching_slot_does_not_carry_equipment`）。这是"加成生效"与"不破坏装备逻辑"的正确切法。
+**一个子代理的判断被否掉（值得记）**：041a2f06 看到基线是 219 条且有 1 红，判定"环境不对"就停手了 —— 实际那是**并发批的中间态**（几分钟后自己绿了）。所以"基线不符就停手"这条过于保守：**应该先看 `git log`/`git status` 判断是否有并发改动，再决定停不停**。
+**下一步**：E3 = 商店面板（HUD 第七颗按钮 + 4 行 + 购物按钮 + `ToggleShop/ShopBuy`），基线改为 **226**。
+23:14 lead: 【E2 商店加成已上线 build 1207-231352】wasm **3036255B**（本地=线上，FRESH）、**226 passed**（219+7）、warning 5、wasm 0 error、verify 99/99。提交 `ed05758`。
+**四个加成是真的生效**（不是面板数字）：力量 `atk_power()×1.30` / 锐目 `crit_chance+0.10` / 坚韧 `hp_max_eff()×1.40` / 灵泉 `mp_max_eff()×1.50`；探针 `[shop] lv=5,5,5,5 atk=1.30 hp=1.40 crit=+0.10 mp=1.50`（单测 `--nocapture` 打印）。
+**它做对的三件事**：①`hp_max` 保持基础值、另加派生 `_eff()`，只裁不加（买东西血量不跳）②把 combat.rs/npc.rs 里 5 处"上限用途"也改了（否则坚韧抬的 40% 回血会被老上限砍掉 = 实际不可达，这个我 brief 里没写，它自己想到的）③改了一条**陈旧断言**（`hp == hp_max` → `hp == hp_max_eff()`，因为测试存档自带 `shop=[1,2,0,0]`）。
+**两条风险记档**：①`Player.shop` 是镜像，**谁绕过 `sync_shop_bonus` 直接写 `Game.shop` 就会不同步**（E3 面板必须走 `Game::buy_shop`）②买完只裁不加。
+**E 线只差最后一块：商店面板**（HUD 第六颗「商店 B · 魂晶」+ 4 行购买）。
+23:26 lead: 巡检：线上 200（1207-231352）/ FRESH / 226 tests / 磁盘 39G。E3 商店面板（17210bb8）刚起步（`shop_panel.rs` 未创建）。
+23:36 lead: 巡检：线上 200（1207-231352）/ FRESH / 226 tests / 磁盘 39G / 内存 3.8G。E3 **在写**：`shop_panel.rs` 已建 26.5KB（23:36），测试仍 226（面板单测还没并进来）。

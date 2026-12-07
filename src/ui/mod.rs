@@ -16,6 +16,7 @@ pub mod levels_panel;
 pub mod run;
 pub mod siege_build;
 pub mod siege_hud;
+pub mod shop_panel;
 pub mod skill_panel;
 pub mod theme;
 pub mod village_panel;
@@ -638,6 +639,14 @@ define_ui_cmds! {
     /// 技能面板：解锁 id —— `Game::skills.unlock_if(...)`；失败码翻人话挂 toast
     /// （`skill_panel::unlock_reason_text` 是唯一一处翻译）
     UnlockSkill(u8 = 1),
+    /// 开/关魂晶商店面板（HUD「商店」按钮 / `O` 键）—— `Ui::shop_update_and_draw`。
+    /// ⚠️ `B` 已被背包占用（`bag_update_and_draw` 里 `KeyCode::B || KeyCode::I`），
+    /// 两颗面板共用一个键会在**同一帧双开**，所以商店改用 `O`（按钮文字也是 `O`）。
+    ToggleShop,
+    /// 商店面板：买第 id 条强化的下一级（0..3，顺序 = `shop::SHOP`）。
+    /// **钱不够 / 已满级不会发这条**（`shop_panel::row_cmd` 判定，与 `shop::row_state` 同源）；
+    /// main 侧只调 `Game::buy_shop(id)`（唯一入口，内部 `sync_shop_bonus`）。
+    ShopBuy(u8 = 0),
 }
 
 /// toast 存活秒数（读档截断这种"我少东西了"要看得清，又不该赖着不走）
@@ -679,6 +688,8 @@ pub struct Ui {
     pub levels: levels_panel::LevelsHud,
     /// 技能换装面板（`UiCmd::ToggleSkills` / `EquipSkill` / `UnlockSkill` 的开合状态）
     pub skills_panel: skill_panel::SkillsHud,
+    /// 魂晶商店面板（`UiCmd::ToggleShop` / `ShopBuy` 的开合状态）
+    pub shop_panel: shop_panel::ShopHud,
     /// 守村建塔（4 个按钮的命中矩形 + 塔位旁那条短提示）
     pub build: siege_build::BuildHud,
     /// 本帧的 2D 世界相机（`set_world_cam` 每帧塞一次）：世界塔位标记要靠它投影到屏幕。
@@ -728,6 +739,7 @@ impl Ui {
             village: village_panel::VillageHud::default(),
             levels: levels_panel::LevelsHud::default(),
             skills_panel: skill_panel::SkillsHud::default(),
+            shop_panel: shop_panel::ShopHud::default(),
             build: siege_build::BuildHud::default(),
             wcam: None,
             rects: [(0.0, 0.0, 0.0, 0.0); 7],
@@ -854,7 +866,8 @@ impl Ui {
             // 这里是**只读一次纯函数几何**，不改 `village_panel::stick_start_allowed`
             // 的签名（那个函数的单测不用跟着动）。
             let in_zone = village_panel::stick_start_allowed(p, sw, sh, &self.run, &self.bag, &self.village)
-                && !self.skills_panel.covers(&skill_panel::layout(sw, sh, self.scale), p.x, p.y);
+                && !self.skills_panel.covers(&skill_panel::layout(sw, sh, self.scale), p.x, p.y)
+                && !self.shop_panel.covers(&shop_panel::layout(sw, sh, self.scale), p.x, p.y);
             match self.touch_id {
                 None => {
                     if in_zone && t.phase == TouchPhase::Started {
@@ -981,6 +994,9 @@ impl Ui {
         // 技能换装面板：按钮在「关卡」正下方；模态层压在关卡面板之上（同一批 HUD 面板）
         probe::sec("skills");
         self.skills_update_and_draw(g, &mut cmd);
+        // 魂晶商店面板：按钮在「技能」正下方（第七颗）；模态层压在技能面板之上
+        probe::sec("shop");
+        self.shop_update_and_draw(g, &mut cmd);
         // 守村入口 + 守村 HUD：按钮在「村庄」正下方；信息条占一局进度条那条空带
         // （守村期间 `run.phase == 0`，进度条本来就不画，两者永不重叠）
         probe::sec("siege");
@@ -2010,6 +2026,53 @@ impl Ui {
             skill_panel::draw(self, &hud, g, &lay);
         }
         self.skills_panel = hud;
+    }
+
+    /// 魂晶商店面板：按钮/`O` 开合 + 4 行购买 + 绘制。
+    ///
+    /// 与技能面板逐条同款（那里的三个坑这里都抄了补丁）：
+    ///   · `mem::take` 绕开 "&mut self.shop_panel + &mut self" 的双借用
+    ///   · `was_open` —— **只有"上一帧就已经开着"才处理面板内点击**，否则点按钮开面板的
+    ///     同一次点击会被面板当成"点了第一行"（一键开面板+直接花魂晶，关卡/技能面板都踩过）
+    ///   · 面板内 `CLICK_THROUGH_GUARD` 0.15s 再兜一道
+    ///   · 判定只读 `g.shop`（镜像）+ `g.player.shards`，**绝不写 `g.shop`**（唯一写入口是
+    ///     `Game::buy_shop`，它内部才调 `sync_shop_bonus`）
+    fn shop_update_and_draw(&mut self, g: &Game, cmd: &mut UiCmd) {
+        let s = self.s();
+        let sw = screen_width();
+        let was_open = self.shop_panel.is_open();
+        let (bx, by, bw, bh) = shop_panel::shop_button_rect(s, sw);
+        let open = self.shop_panel.is_open();
+        let ps = s.max(0.95);
+        let (fill, edge, fg) = if open {
+            (theme::gold_dark(), theme::gold(), theme::paper())
+        } else {
+            (theme::night(), theme::gold_dark(), theme::paper_dim())
+        };
+        widgets::pixel_frame(bx, by, bw, bh, fill, edge, 1.5 * s);
+        // 按钮自带魂晶余额：不点面板也知道"现在买不买得起"
+        let label = format!("商店 O · {}", g.player.shards);
+        let lw = self.text_w(&label, 9.0 * ps);
+        self.text(&label, bx + (bw - lw) * 0.5, by + bh - 7.0 * ps, 9.0 * ps, fg);
+
+        let key = is_key_pressed(KeyCode::O);
+        let btn_hit = !open
+            && run::click_point()
+                .map(|p| p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh)
+                .unwrap_or(false);
+        if key || btn_hit {
+            *cmd = UiCmd::ToggleShop;
+        }
+
+        let lay = shop_panel::layout(sw, screen_height(), s);
+        let mut hud = std::mem::take(&mut self.shop_panel);
+        if was_open {
+            hud.input(&lay, g.player.shards, &g.shop, cmd);
+        }
+        if hud.is_open() {
+            shop_panel::draw(self, &hud, g, &lay);
+        }
+        self.shop_panel = hud;
     }
 
     /// 角色属性面板（点左上角头像开/关）
