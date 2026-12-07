@@ -1276,3 +1276,26 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 04:16 lead: 巡检：线上 200 / FRESH / 工作树干净（除 STATUS/last-deploy 记录）。静默。
 04:26 lead: 巡检：线上 200 / FRESH / 磁盘 39G。
 04:36 lead: 巡检：线上 200 / FRESH。
+04:51 lead: 【给刚修的 toast 补了 2 条单测并上线 build 1208-045107】246 passed（244+2）、warning 5、wasm 0 error、verify 99/99、FRESH。提交 `cc1387d`。
+做法：把寿命推进抽成自由函数 `tick_toast_list(&mut Vec<(String,f32)>, dt)`（`Ui` 里有纹理/字体字段，构造它需要 GL 上下文，单测拿不到 → 抽出来才能钉住），`Ui::tick_toasts` 改成调它。
+单测：`toast_expires_after_its_life`（到点必出队，否则会永远占着同屏 3 条名额）、`expired_ones_go_first_and_others_survive`（新旧混排时只掉过期的）。
+**为什么半夜补这个**：我刚修的 toast 如果没有测试，下一个人重构 UI 时很容易把它改回"只入队不绘制"，而那个 bug 的症状是**玩家完全看不到反馈**（不会报错、不会有测试红、玩起来就是"点了没反应"）—— 属于最隐蔽的一类。
+04:56 lead: 巡检：线上 200 / FRESH / 246 tests。
+05:06 lead: 巡检 + **8 组冒烟回归（今夜大量改动后：装备铺 / toast 绘制 / 页签 / 商店加成 / 寻路）**：
+```
+12345/896x414 mobs=11 fps=82   12345/414x896 mobs=16 fps=65
+777/896x414   mobs=14 fps=72   777/414x896   mobs=19 fps=64
+9001/896x414  mobs=16 fps=70   9001/414x896  mobs=23 fps=58
+31337/896x414 mobs=14 fps=69   31337/414x896 mobs=22 fps=59
+```
+→ **8 组全部存活**（无崩溃 / 无 mobs=0 / 无 fps=0），怪数 11~23、fps 58~82（昨夜同一矩阵报 37~43，本机负载不同，**不作产品指标**）。能当指标的是"每组都跑完 400 帧且怪数正常"。
+05:16 lead: 巡检：线上 200 / FRESH / 磁盘 39G。
+05:26 lead: 巡检：线上 200 / FRESH / health.php ok。
+05:36 lead: 巡检：线上 200 / FRESH。
+05:46 lead: 巡检：线上 200 / FRESH / 磁盘 39G。/tmp 与工作区无 >10MB 日志、无 >50MB 临时文件（无日志炸弹）。
+05:47 lead: /tmp 有 4 个大文件：`rows.json 329M` · `dshgo.apk 228M` · `rockyou.txt 134M` · `adb.0.log 92M`。**我不删** —— 它们都不是本会话产生的（apk 是配对用的安装包、rockyou 像早前会话的字典、rows.json 来源不明），磁盘还剩 39G，没有到"必须腾"的程度。按"随便删用户文件"的风险 > 省 329MB 的收益。已记录，等用户处置。
+05:56 lead: 巡检：线上 200 / FRESH。
+06:06 lead: 巡检：线上 200 / FRESH / 磁盘 39G。
+06:16 lead: 巡检：线上 200 / FRESH。
+06:26 lead: 巡检：线上 200 / FRESH / 磁盘 39G。
+06:36 lead: 收尾长跑门禁 **PASS**：`tris 1.00x / RSS 尾段抖动 0.4% / 天花板 +2.0% +6.1MB（有界）/ 最低 fps 64`。线上 200 / FRESH。
