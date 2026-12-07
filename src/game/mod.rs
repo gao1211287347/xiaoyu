@@ -164,6 +164,12 @@ pub struct Player {
     pub in_age: f32,
     /// 狂战士「击中回怒」：每次命中叠一层，缓慢衰减（最多 +30% 攻击）
     pub rage: f32,
+    /// 技能**持续效果**计时器（D 批：血刃风暴 / 吸血领域 / 亡骨仆从 共用）。
+    ///
+    /// 为什么放 `Player` 而不是新造实体：这三个都是"以玩家为原点的定时伤害"，
+    /// 用一份计时器 + 现有 `monsters`/`particles` 就能表达；造 aura / summon 实体系统
+    /// 等于再造一份生成、寻路、生命周期与存档兼容。
+    pub skill_fx: player::SkillFx,
 }
 
 impl Player {
@@ -212,6 +218,7 @@ impl Player {
             in_axis: Vec2::ZERO,
             in_age: 9.0,
             rage: 0.0,
+            skill_fx: player::SkillFx::default(),
         }
     }
 
@@ -2280,15 +2287,32 @@ impl Game {
         }
     }
 
+    /// 槽位（1..=4）当前装备的技能 id（越界一律按 1 号，绝不 panic）。
+    ///
+    /// 技能分发是**按 id** 的（`player::try_cast`），槽位只是键位；
+    /// UI 要显示"这个键放的是哪个技能"也读这里。
+    pub fn equipped_id_at(&self, slot: u8) -> u8 {
+        let i = (slot.clamp(1, 4) - 1) as usize;
+        skills::SkillSlot::from_index(i)
+            .map(|s| self.skills.equipped_id(s))
+            .unwrap_or(1)
+    }
+
+    /// 技能冷却秒数（**按技能 id**）：基数按 id 取，折扣（永久强化 × 词条）与老逻辑一致。
+    pub fn skill_cd_len_for_id(&self, id: u8) -> f32 {
+        player::cd_len_for_id(id, &self.player)
+    }
+
     /// 槽位冷却比例 0..=1（0 = 可用）
     pub fn skill_cd_frac_at(&self, slot: u8) -> f32 {
-        let cls = self.player.class;
+        // 分母必须是**这个槽当前装备的技能的冷却**（换装后 HUD 的扇形长度才对得上）
+        let len = |s: u8| self.skill_cd_len_for_id(self.equipped_id_at(s)).max(0.01);
         let cd = match slot {
             0 => self.player.skill_cd / SKILL_CDS[0],
-            1 => self.player.skill_cd / stats::skill_cd_for(1, cls).max(0.01),
-            2 => self.player.skill_cds[0] / stats::skill_cd_for(2, cls).max(0.01),
-            3 => self.player.skill_cds[1] / stats::skill_cd_for(3, cls).max(0.01),
-            _ => self.player.skill_cds[2] / stats::skill_cd_for(4, cls).max(0.01),
+            1 => self.player.skill_cd / len(1),
+            2 => self.player.skill_cds[0] / len(2),
+            3 => self.player.skill_cds[1] / len(3),
+            _ => self.player.skill_cds[2] / len(4),
         };
         cd.clamp(0.0, 1.0)
     }
@@ -2298,8 +2322,7 @@ impl Game {
         if self.player.dead {
             return false;
         }
-        let i = slot.min(4) as usize;
-        self.skill_cd_frac_at(slot) <= 0.0 && self.player.mp >= stats::skill_cost_for(i, self.player.class)
+        self.skill_cd_frac_at(slot) <= 0.0 && self.player.mp >= self.skill_cost_at(slot)
     }
 
     /// 导出可持久化的成长数据
@@ -3587,7 +3610,7 @@ impl Game {
     }
 
     pub fn skill_ready(&self) -> bool {
-        self.player.skill_cd <= 0.0 && self.player.mp >= stats::skill_cost_for(1, self.player.class)
+        self.player.skill_cd <= 0.0 && self.player.mp >= self.skill_cost_at(1)
     }
 
     pub fn skill_cd_frac(&self) -> f32 {
@@ -3599,9 +3622,12 @@ impl Game {
         (self.player.atk_cd / stats::attack_cd_for(self.player.class).max(0.01)).clamp(0.0, 1.0)
     }
 
-    /// 某槽位的实际蓝耗（含职业倍率，UI 显示用）
+    /// 某槽位的实际蓝耗（含职业倍率 + 该槽**已装备技能**的权重，UI 显示用）。
+    ///
+    /// 与 `player::try_cast` 扣的是同一个函数（`player::skill_cost_for_id`），
+    /// 否则 HUD 显示 25 而实际扣 29，玩家会觉得"蓝条吞了"。
     pub fn skill_cost_at(&self, slot: u8) -> f32 {
-        stats::skill_cost_for(slot.min(4) as usize, self.player.class)
+        player::skill_cost_for_id(self.equipped_id_at(slot), slot.min(4) as usize, self.player.class)
     }
 
     // ------------------------------------------------------ 内部工具
