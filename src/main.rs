@@ -447,6 +447,12 @@ enum CmdAction {
     PickLevel(u8),
     /// 守村：建/升第 idx 个塔位（0..3）→ `Game::siege_build`
     SiegeBuild(u8),
+    /// 开/关技能换装面板（纯 UI 状态）
+    ToggleSkills,
+    /// 技能面板：把 id 装到它所属的槽 → `Game::skills.equip`
+    EquipSkill(u8),
+    /// 技能面板：解锁 id → `Game::skills.unlock_if`（失败码翻人话 toast）
+    UnlockSkill(u8),
 }
 
 /// **穷尽映射**：`UiCmd` → `CmdAction`。
@@ -481,6 +487,11 @@ fn ui_cmd_action(cmd: UiCmd) -> CmdAction {
         UiCmd::ToggleLevels => CmdAction::ToggleLevels,
         UiCmd::PickLevel(n) => CmdAction::PickLevel(n),
         UiCmd::SiegeBuild(k) => CmdAction::SiegeBuild(k),
+        // ④ 技能换装面板：开合只是翻转 UI 状态；装/解锁走引擎数据层
+        //    （`game::skills` 是唯一判定的地方，UI 只发 id）
+        UiCmd::ToggleSkills => CmdAction::ToggleSkills,
+        UiCmd::EquipSkill(id) => CmdAction::EquipSkill(id),
+        UiCmd::UnlockSkill(id) => CmdAction::UnlockSkill(id),
     }
 }
 
@@ -506,6 +517,9 @@ fn cmd_receiver(action: CmdAction) -> &'static str {
         CmdAction::ToggleLevels => "Ui::levels.toggle",
         CmdAction::PickLevel(_) => "Game::set_level + Game::start_run",
         CmdAction::SiegeBuild(_) => "Game::siege_build/siege_upgrade",
+        CmdAction::ToggleSkills => "Ui::skills_panel.toggle",
+        CmdAction::EquipSkill(_) => "Game::skills.equip",
+        CmdAction::UnlockSkill(_) => "Game::skills.unlock_if",
     }
 }
 
@@ -1718,6 +1732,9 @@ impl App {
         // 穷尽分发（`ui_cmd_action` 里没有 `_`）：新增 `UiCmd` 变体 → 编译失败，
         // 不可能再出现"按钮点了没反应"却编译通过、测试全绿的情况。
         self.apply_cmd(cmd);
+        // 验收探针（native only）：`XSJ_SKILLS_TEST=<id>` 走一遍"解锁 → 装到槽"真实链路
+        #[cfg(not(target_arch = "wasm32"))]
+        self.skills_probe();
         if gp_on {
             gpu_timer(3, 1);
             // 滑动均值（每帧 0.1 权重），避免单帧噪声让读数乱跳
@@ -1731,6 +1748,61 @@ impl App {
             self.gp_hud += (ms(t_hud1, t_blit1) - self.gp_hud) * a;
             self.gp_n = self.gp_n.saturating_add(1);
         }
+    }
+
+    /// 验收探针：`XSJ_SKILLS_TEST=<id>`（native only）在开局后按**真实链路**跑一遍
+    /// 「解锁 → 装到槽」：先把星/魂晶/等级垫到该技能的解锁条件上（探针专有，只改内存，
+    /// 不进存档格式），再发 `UiCmd::UnlockSkill` / `UiCmd::EquipSkill` ——
+    /// 与面板点击走的是同一个 `apply_cmd`（省掉的只有"鼠标命中矩形"那一步，
+    /// 那一步由 `ui::skill_panel` 的纯函数单测覆盖）。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn skills_probe(&mut self) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static DONE: AtomicBool = AtomicBool::new(false);
+        if DONE.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(spec) = std::env::var("XSJ_SKILLS_TEST") else { return };
+        let Ok(id) = spec.trim().parse::<u8>() else { return };
+        // 让读档/开局先跑完（否则 star/shards 被覆盖、toast 被清）
+        if get_time() < 0.4 {
+            return;
+        }
+        DONE.store(true, Ordering::Relaxed);
+        let Some(d) = game::skills::def(id) else {
+            println!("[skills-probe] BAD id={id}");
+            return;
+        };
+        println!(
+            "[skills-probe] before id={} unlocked={}/{} equipped={:?} stars={} shards={} lv={}",
+            id,
+            self.game.skills.unlocked_count(),
+            game::skills::SKILLS.len(),
+            self.game.skills.equipped,
+            self.game.stars.iter().map(|v| *v as u32).sum::<u32>(),
+            self.game.player.shards,
+            self.game.player.level
+        );
+        // 垫资源：三条门槛都满足才能验"成功解锁"那条分支
+        self.game.stars = [3u8; 8];
+        self.game.player.shards = self.game.player.shards.max(d.unlock.shards);
+        self.game.player.level = self.game.player.level.max(d.unlock.level as u32);
+        self.apply_cmd(UiCmd::UnlockSkill(id));
+        self.apply_cmd(UiCmd::EquipSkill(id));
+        println!(
+            "[skills-probe] after id={} unlocked={}/{} equipped={:?} bar={:?} toast={:?}",
+            id,
+            self.game.skills.unlocked_count(),
+            game::skills::SKILLS.len(),
+            self.game.skills.equipped,
+            [
+                self.game.equipped_id_at(1),
+                self.game.equipped_id_at(2),
+                self.game.equipped_id_at(3),
+                self.game.equipped_id_at(4)
+            ],
+            self.ui.toasts_last()
+        );
     }
 
     fn draw_title(&self) {
@@ -1788,6 +1860,67 @@ impl App {
                 // 它内部只调 game 侧的公开方法：end_run / start_run / start_siege / end_siege。
                 let on = crate::ui::siege_hud::toggle_siege(&mut self.game);
                 self.ui.toast(if on { "守村开始 · 撑过 5 波" } else { "收兵 · 回到普通模式" });
+            }
+            CmdAction::ToggleSkills => {
+                // 纯 UI 状态：面板开合，不碰 game
+                self.ui.skills_panel.toggle();
+            }
+            CmdAction::EquipSkill(id) => {
+                // UI 不做第二套判定：这颗技能属于哪个槽、能不能装，全由 `game::skills` 回答
+                let name = game::skills::def(id).map(|d| d.name).unwrap_or("?");
+                let ok = game::skills::def(id)
+                    .map(|d| self.game.skills.equip(d.slot, id))
+                    .unwrap_or(false);
+                self.ui.toast(if ok {
+                    format!("已装上 · {} · {name}", game::skills::def(id).map(|d| d.slot.label()).unwrap_or("?"))
+                } else {
+                    format!("{name} 装不上（未解锁或槽位不符）")
+                });
+                #[cfg(not(target_arch = "wasm32"))]
+                if std::env::var("XSJ_SKILLS_PROBE").is_ok() {
+                    println!(
+                        "[skills] equip id={} ok={} equipped={:?} unlocked={}/{}",
+                        id,
+                        ok,
+                        self.game.skills.equipped,
+                        self.game.skills.unlocked_count(),
+                        game::skills::SKILLS.len()
+                    );
+                }
+            }
+            CmdAction::UnlockSkill(id) => {
+                // 三条门槛（星/魂晶/等级）全在 `game::skills::unlock_if`；失败码原样翻人话。
+                // 星数用**总星数**（8 关星级求和），与数据层的 `UnlockRule.stars` 同一口径。
+                let stars_u32: u32 = self.game.stars.iter().map(|v| *v as u32).sum();
+                let stars = stars_u32.min(255) as u8;
+                let res = self.game.skills.unlock_if(
+                    id,
+                    stars,
+                    self.game.player.shards,
+                    self.game.player.level.min(255) as u8,
+                );
+                let name = game::skills::def(id).map(|d| d.name).unwrap_or("?");
+                let msg = match res {
+                    Ok(()) => format!("解锁成功 · {name} · 点一下装到槽里"),
+                    // 失败码 → 人话（唯一一处翻译在 ui::skill_panel）
+                    Err(code) => format!("{name}: {}", ui::skill_panel::unlock_reason_text(code)),
+                };
+                self.ui.toast(&msg);
+                // 落盘：本批**不碰 save.rs**。解锁只改内存态，随 main 每 10 秒的
+                // `Game::autosave()`（快照里本来就带 `skills`）写进当前槽。
+                #[cfg(not(target_arch = "wasm32"))]
+                if std::env::var("XSJ_SKILLS_PROBE").is_ok() {
+                    println!(
+                        "[skills] unlock id={} res={:?} stars={} shards={} lv={} unlocked={}/{}",
+                        id,
+                        res,
+                        stars,
+                        self.game.player.shards,
+                        self.game.player.level,
+                        self.game.skills.unlocked_count(),
+                        game::skills::SKILLS.len()
+                    );
+                }
             }
             CmdAction::SiegeBuild(slot) => {
                 // 建 vs 升的判定在 `ui::siege_build::act`（那里只调 game 的公开 API，
@@ -1875,6 +2008,12 @@ async fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     if autoshot > 0 {
         app.started = true;
+    }
+    // 验收探针：`XSJ_SKILLS_OPEN=1` 启动即打开技能换装面板（截图取证用；之后的开合
+    // 走「技能」按钮 / `K` 键 / 面板内点击，全是真实路径）
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("XSJ_SKILLS_OPEN").is_ok() {
+        app.ui.skills_panel.toggle();
     }
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_PROBE").is_ok() {

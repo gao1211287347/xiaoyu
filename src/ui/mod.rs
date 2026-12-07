@@ -16,6 +16,7 @@ pub mod levels_panel;
 pub mod run;
 pub mod siege_build;
 pub mod siege_hud;
+pub mod skill_panel;
 pub mod theme;
 pub mod village_panel;
 pub mod widgets;
@@ -629,6 +630,14 @@ define_ui_cmds! {
     /// 关卡面板：选第 n 关（1..=8）→ `main::apply_cmd` 里 `Game::set_level` + `Game::start_run`
     /// **未解锁的关不会发出这条指令**（`levels_panel::row_state` 判定）
     PickLevel(u8 = 1),
+    /// 开/关技能换装面板（HUD「技能」按钮 / `K` 键）—— `Ui::skills_update_and_draw`
+    ToggleSkills,
+    /// 技能面板：把 id 装到它所属的槽 —— `Game::skills.equip`（槽位/解锁校验在数据层）
+    /// **已装的那颗不会发这条指令**（`skill_panel::row_cmd` 判定）
+    EquipSkill(u8 = 1),
+    /// 技能面板：解锁 id —— `Game::skills.unlock_if(...)`；失败码翻人话挂 toast
+    /// （`skill_panel::unlock_reason_text` 是唯一一处翻译）
+    UnlockSkill(u8 = 1),
 }
 
 /// toast 存活秒数（读档截断这种"我少东西了"要看得清，又不该赖着不走）
@@ -668,6 +677,8 @@ pub struct Ui {
     pub village: village_panel::VillageHud,
     /// 关卡选择面板（`UiCmd::ToggleLevels` 的开合状态）
     pub levels: levels_panel::LevelsHud,
+    /// 技能换装面板（`UiCmd::ToggleSkills` / `EquipSkill` / `UnlockSkill` 的开合状态）
+    pub skills_panel: skill_panel::SkillsHud,
     /// 守村建塔（4 个按钮的命中矩形 + 塔位旁那条短提示）
     pub build: siege_build::BuildHud,
     /// 本帧的 2D 世界相机（`set_world_cam` 每帧塞一次）：世界塔位标记要靠它投影到屏幕。
@@ -716,6 +727,7 @@ impl Ui {
             bag: bag::BagHud::default(),
             village: village_panel::VillageHud::default(),
             levels: levels_panel::LevelsHud::default(),
+            skills_panel: skill_panel::SkillsHud::default(),
             build: siege_build::BuildHud::default(),
             wcam: None,
             rects: [(0.0, 0.0, 0.0, 0.0); 7],
@@ -838,8 +850,11 @@ impl Ui {
             let p = t.position;
             // 判据集中在 `village_panel::stick_start_allowed`（纯函数，单测覆盖）：
             // 左下热区 + 没被任何模态面板（结算/背包/村庄）吃掉 —— "点面板不顺带走路"。
-            let in_zone =
-                village_panel::stick_start_allowed(p, sw, sh, &self.run, &self.bag, &self.village);
+            // 技能面板开着且这一下落在面板里 → 也不许起摇杆（"点面板不顺带走路"）。
+            // 这里是**只读一次纯函数几何**，不改 `village_panel::stick_start_allowed`
+            // 的签名（那个函数的单测不用跟着动）。
+            let in_zone = village_panel::stick_start_allowed(p, sw, sh, &self.run, &self.bag, &self.village)
+                && !self.skills_panel.covers(&skill_panel::layout(sw, sh, self.scale), p.x, p.y);
             match self.touch_id {
                 None => {
                     if in_zone && t.phase == TouchPhase::Started {
@@ -963,6 +978,9 @@ impl Ui {
         probe::sec("village");
         self.village_update_and_draw(g, &mut cmd);
         self.levels_update_and_draw(g, &mut cmd);
+        // 技能换装面板：按钮在「关卡」正下方；模态层压在关卡面板之上（同一批 HUD 面板）
+        probe::sec("skills");
+        self.skills_update_and_draw(g, &mut cmd);
         // 守村入口 + 守村 HUD：按钮在「村庄」正下方；信息条占一局进度条那条空带
         // （守村期间 `run.phase == 0`，进度条本来就不画，两者永不重叠）
         probe::sec("siege");
@@ -1819,6 +1837,12 @@ impl Ui {
     /// 用途：后端的一次性事件 —— `BagDrop`（背包满丢旧件 / 读档截断）。
     /// 以前这些只有 `log()` 一行滚过去，玩家在打怪时根本不会看左下角。
     /// 同文案重复到达时只**刷新计时**（不叠三条一样的）。
+    /// 最近一条 toast 文案（给 native 验收探针取证用；**不参与绘制**）。
+    /// 探针要证明的是"按钮 → UiCmd → apply_cmd → 引擎 → 提示"整条链路真的走到了。
+    pub fn toasts_last(&self) -> Option<&str> {
+        self.toasts.last().map(|t| t.0.as_str())
+    }
+
     pub fn toast(&mut self, msg: impl Into<String>) {
         let msg = msg.into();
         if msg.trim().is_empty() {
@@ -1942,6 +1966,50 @@ impl Ui {
             levels_panel::draw(self, &hud, g, &lay);
         }
         self.levels = hud;
+    }
+
+    /// 技能换装面板：按钮/`K` 开合 + 12 行点击 + 绘制。
+    ///
+    /// 与关卡面板逐条同款（那里的三个坑这里都抄了补丁）：
+    ///   · `mem::take` 绕开 "&mut self.skills_panel + &mut self" 的双借用
+    ///   · `was_open` —— **只有"上一帧就已经开着"才处理面板内点击**，否则点按钮开面板的
+    ///     同一次点击会被面板当成"点了第一行"（一键开+装/解锁，关卡面板实测踩过）
+    ///   · 面板内 `CLICK_THROUGH_GUARD` 0.15s 再兜一道
+    fn skills_update_and_draw(&mut self, g: &Game, cmd: &mut UiCmd) {
+        let s = self.s();
+        let sw = screen_width();
+        let was_open = self.skills_panel.is_open();
+        let (bx, by, bw, bh) = skill_panel::skills_button_rect(s, sw);
+        let open = self.skills_panel.is_open();
+        let ps = s.max(0.95);
+        let (fill, edge, fg) = if open {
+            (theme::gold_dark(), theme::gold(), theme::paper())
+        } else {
+            (theme::night(), theme::gold_dark(), theme::paper_dim())
+        };
+        widgets::pixel_frame(bx, by, bw, bh, fill, edge, 1.5 * s);
+        let label = format!("技能 K · {}/{}", g.skills.unlocked_count(), crate::game::skills::SKILLS.len());
+        let lw = self.text_w(&label, 9.0 * ps);
+        self.text(&label, bx + (bw - lw) * 0.5, by + bh - 7.0 * ps, 9.0 * ps, fg);
+
+        let key = is_key_pressed(KeyCode::K);
+        let btn_hit = !open
+            && run::click_point()
+                .map(|p| p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh)
+                .unwrap_or(false);
+        if key || btn_hit {
+            *cmd = UiCmd::ToggleSkills;
+        }
+
+        let lay = skill_panel::layout(sw, screen_height(), s);
+        let mut hud = std::mem::take(&mut self.skills_panel);
+        if was_open {
+            hud.input(&lay, &g.skills, cmd);
+        }
+        if hud.is_open() {
+            skill_panel::draw(self, &hud, g, &lay);
+        }
+        self.skills_panel = hud;
     }
 
     /// 角色属性面板（点左上角头像开/关）

@@ -1141,3 +1141,11 @@ wasm 请求带 ?v=<戳>（浏览器 resource timing 实测，上一轮抓到 xsj
 **12 个技能全部有实现**：`skill_shock/whirl/dash/heal`（老 4）+ `skill_bone_spikes/necrotic_gush/gyre/blink/execute/blood_storm/leech_field/bone_servant`（新 8）。
 **分发改成按 id 且穷尽 match**（`player.rs:461` 注释写明"漏实现就编译失败 —— 比带 `_` 兜底更难绕过"），并新增 `skill_cd_base(id)` / `skill_cost_for_id(id, slot, cls)`（**冷血按 id 而不是按 slot**，这是"换装后冷却正确"的前提）。
 **但玩家暂时还摸不到新技能**：默认解锁只有老 4 个，新技能要星数解锁；而"换装"面板还没做（F 批）。→ 下一步必须做 **F2 关卡选择**（不然拿不到星）+ **F1 技能面板**（不然装不上）。
+15:55 lead: 【F2 关卡选择面板上线 build 1207-155359】wasm **3028292B**（本地=线上，FRESH）、**204 passed**（199+5）、warning 5、wasm 0 error、verify 99/99。提交 `ac77bdc`。
+**F2 那两个子代理都失败（零改动）→ 我自己写**：`src/ui/levels_panel.rs`（新，8 行面板 + 纯函数 `layout/row_rect/row_state`）+ `ui/mod.rs`（四按钮列加「关卡 L」+ 面板挂载）+ `main.rs`（`ToggleLevels` / `PickLevel` 三层穷尽 match，`UNWIRED_UI_CMDS` 仍空）。
+**踩到并修掉一个真 bug**：点「关卡」开面板时，**同一次点击又被面板当成"选中第一关"** → 一键既开面板又开打。修法两层：①`was_open`（上一帧就开着才处理面板内点击）②`CLICK_THROUGH_GUARD=0.15s`（打开后短暂吞点击）。这条以后任何"按钮开面板"都该有。
+**并修了一个布局 bug**：横屏 896×414 下面板底边压到技能栏（`377.9 > 374`）→ 底边预留改成 `BOTTOM_RESERVE * ps.max(1.0)`（横屏也至少留 47px），并把 y 夹进 `[top, bottom-h]`。
+**视觉证据**：`/root/preview/levels_open.png`（414×896）—— 面板 8 行：第 1 关亮色带 `>` 与 `70/90/110`、其余灰 + `需上一关 *`、页脚 `共 *0/24 · 下一关 1`；**不压摇杆/技能栏/攻击键**。
+**诚实说明**：这张图是把默认 `open` 临时置 true 拍的（点开路径的 `XSJ_CLICK_AT` 注入被更早的消费者吃掉了，拍不到）；点选逻辑由 5 条单测覆盖（`row_state` 与引擎 `unlocked_level` 对四组星级表逐关一致、8 行不重叠且在屏内、按钮列不重叠）。
+16:07 lead: 巡检：线上 200（1207-155359）/ FRESH / 204 tests / 磁盘 39G / 内存 5.0G。F1 技能面板（71e72214）刚起步（`skill_panel.rs` 尚未创建）。
+16:19 lead: 巡检：线上 200（1207-155359）/ FRESH / 204 tests（上一版）/ 磁盘 39G。F1 技能面板**已在写**：`skill_panel.rs` 21,677B（16:17）、`ui/mod.rs` 16:18 改过 → 当前 1 个编译错（它的中间态，我不碰）。
