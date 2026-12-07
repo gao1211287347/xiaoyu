@@ -2030,6 +2030,26 @@ impl Game {
             hug,
             detour
         );
+        // 层 3 的诊断行（**纯只读**）：有怪在蹭墙但一个都没在绕行时，逼问两段搜索各自给了什么。
+        // 开法同 `XSJ_AI_PROBE`；只在 (`hug>0 && detour==0`) 时打，正常战斗一行都不会多。
+        if hug > 0 && detour == 0 {
+            let prey = self.ai_prey_point();
+            let ids = monster::hug_ids();
+            for m in self.monsters.iter().filter(|m| ids.contains(&m.id)).take(3) {
+                let st = self.mob_still.iter().find(|r| r.id == m.id);
+                println!(
+                    "[ai] route_where id={} pos=({:.1},{:.1}) wp_ok={} wp=({:.1},{:.1}) wp_t={:.2} {}",
+                    m.id,
+                    m.pos.x,
+                    m.pos.z,
+                    st.map(|r| r.wp_ok).unwrap_or(false),
+                    st.map(|r| r.wp.x).unwrap_or(0.0),
+                    st.map(|r| r.wp.z).unwrap_or(0.0),
+                    st.map(|r| r.wp_t).unwrap_or(0.0),
+                    monster::route_probe_line(&self.world, m.pos, prey)
+                );
+            }
+        }
         if stuck == 0 {
             return;
         }

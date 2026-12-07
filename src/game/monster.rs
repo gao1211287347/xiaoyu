@@ -1193,10 +1193,15 @@ const PATH_MIN_GAIN: f32 = 0.2;
 /// → 等价于"以猎物为中心 23 格半径内的**精确最短路**"，比旧的"以怪为中心 ±20 窗口
 /// + 32 次整段直线判定"省 4~5 倍（见 `local_step_in` 的说明）。
 const PATH_MAX_NODES: usize = 1200;
-/// **兜底搜索**（`fwd_step_in`，旧算法）的节点上限。只有"从猎物倒推 1200 节点还够不到
-/// 这只怪"（怪在 23 格外，且已经卡住）时才会付这笔钱，所以它是"最坏情况"的第二段。
-/// 600 = 旧上限的一半：这一层的输出本来就只是"朝猎物的贪心一格"，不值得给满预算。
-const PATH_FALLBACK_NODES: usize = 600;
+/// **兜底搜索**（`fwd_step_in`，旧算法）的节点上限。**故意与改动前逐字相同（1200）**：
+/// 倒推够不到时（见 `PATH_REV_MAX_DIST`）走到的就是这条老路，预算不能比老路少 ——
+/// 否则"远怪"会比改前更差，而这一轮的任务只是把"绕不过去"补上。
+const PATH_FALLBACK_NODES: usize = 1200;
+/// 倒推搜索的**启用半径**（格）。倒推的覆盖范围 = 从猎物铺 1200 节点的曼哈顿环
+/// ≈ 直径 47 格，即"绕行路长 ≤ 23 步"。而路长 ≥ 直线距离，所以直线距离 > 24 格的怪
+/// **一定**搜不到 —— 先用一次 `flat_dist` 挡掉，省下 4800 次 `walkable` 的白跑。
+/// 实测（`tmp` 数据在报告里）：9 格栅栏 + 猎物 16 格外仍解得出来（1085 节点）。
+const PATH_REV_MAX_DIST: f32 = 24.0;
 /// 倒推搜索的包围盒半径（格）。节点上限先咬住，这个盒子只是"数组别开太大"的护栏：
 /// 半径 24 → 49x49 = 2401 格 > 1200，上限一定先生效。
 const PATH_REV_WINDOW: i32 = 24;
@@ -1626,12 +1631,16 @@ fn local_step_in(
     want_clear: bool,
     side: i8,
 ) -> (Option<Vec3>, usize) {
-    let (a, n1) = rev_step_in(from, prey, free, side);
-    if a.is_some() {
-        return (a, n1);
+    // 一次距离判定挡掉"一定搜不到"的远怪：直线距离就是路长的下界
+    if flat_dist(from, prey) <= PATH_REV_MAX_DIST {
+        let (a, n1) = rev_step_in(from, prey, free, side);
+        if a.is_some() {
+            return (a, n1);
+        }
+        let (b, n2) = fwd_step_in(from, prey, free, want_clear, side);
+        return (b, n1 + n2);
     }
-    let (b, n2) = fwd_step_in(from, prey, free, want_clear, side);
-    (b, n1 + n2)
+    fwd_step_in(from, prey, free, want_clear, side)
 }
 
 /// 生产入口：地形谓词 = `World::walkable`。`side`（±1）来自 [`hug_side`]：
@@ -1639,6 +1648,32 @@ fn local_step_in(
 fn local_step(world: &crate::world::World, from: Vec3, prey: Vec3, side: i8) -> Option<Vec3> {
     let free = |x: f32, z: f32| world.walkable(x, z);
     local_step_in(from, prey, &free, true, side).0
+}
+
+/// 探针专用（只读）：把"这只怪的两段搜索各自算出什么"打成一行文本。
+///
+/// 存在的理由：`[ai] hug=N detour=0` 有两种完全不同的病因 ——
+/// ①距离门把它挡在倒推之外（`d>PATH_REV_MAX_DIST`）；②两段都没解（地形真的封死）。
+/// 没有这一行，验收时只能猜。**只在 `XSJ_AI_PROBE` 且确有怪在蹭墙时才被调用**，
+/// 不参与任何决策（`#[allow(dead_code)]` 见 wasm）。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn route_probe_line(world: &crate::world::World, pos: Vec3, prey: Vec3) -> String {
+    let free = |x: f32, z: f32| world.walkable(x, z);
+    let d = flat_dist(pos, prey);
+    let (rw, rn) = if d <= PATH_REV_MAX_DIST {
+        rev_step_in(pos, prey, &free, hug_side(0))
+    } else {
+        (None, 0)
+    };
+    let (fw, fn_) = fwd_step_in(pos, prey, &free, true, 1);
+    format!(
+        "d={:.1} rev={} revn={} fwd={} fwdn={}",
+        d,
+        if rw.is_some() { "ok" } else { "none" },
+        rn,
+        if fw.is_some() { "ok" } else { "none" },
+        fn_
+    )
 }
 
 /// 贴墙蹭检测（层 3 的重算触发器）。
@@ -1699,12 +1734,19 @@ fn hug_side(id: u32) -> i8 {
 /// 验收时根本没法用它判断"现在还在蹭墙吗"。
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn hug_active_count() -> u32 {
+    hug_ids().len() as u32
+}
+
+/// 同上，但给出 id 列表（探针要按 id 找"到底哪只在蹭"）。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn hug_ids() -> Vec<u32> {
     let now = HUG_SEQ.with(|c| c.get());
     HUG.with(|h| {
         h.borrow()
             .iter()
             .filter(|r| r.hit_seq != u32::MAX && now.wrapping_sub(r.hit_seq) <= HUG_ACTIVE_CALLS)
-            .count() as u32
+            .map(|r| r.id)
+            .collect()
     })
 }
 
@@ -2113,12 +2155,34 @@ mod ai_tests {
             nodes2, PATH_FALLBACK_NODES,
             "兜底搜索必须正好停在自己的上限 {PATH_FALLBACK_NODES}，实得 {nodes2}"
         );
-        // ③ 合成入口 = 两段之和（报告里的"单次最坏节点数"就是这个数）
+        // ③ 合成入口：200 格远超 `PATH_REV_MAX_DIST` → **倒推段必须被距离门挡掉**，
+        //    只剩兜底段的 1200（否则远怪要白跑 4800 次 walkable）
         let (_, total) = local_step_in(vec3(0.5, 0.0, 0.5), vec3(200.5, 0.0, 0.5), &free, false, 1);
         assert_eq!(
-            total,
+            total, PATH_FALLBACK_NODES,
+            "24 格外必须直接走兜底（不许多付倒推的钱），实得 {total}"
+        );
+        // ③b 真正的**单次最坏**：距离在 24 格内、但地形让倒推摸不到怪（用 9 格栅栏 +
+        //     20 格外当例子）→ 两段都要跑满，这就是报告里那个"最坏节点数"
+        let fence = |x: f32, z: f32| fence_free(x, z);
+        let (near, far) = (vec3(0.5, 0.0, 0.5), vec3(0.5, 0.0, 20.5));
+        assert!(
+            rev_step_in(near, far, &fence, 1).0.is_none(),
+            "20 格 + 9 格栅栏：倒推必须认输（否则测不到两段都跑）"
+        );
+        // 生产路径（`want_clear=true`）：兜底会尽早收工，实测总节点 ≈ 1246 —— 这就是常态最坏
+        let (wp_prod, total_prod) = local_step_in(near, far, &fence, true, 1);
+        assert!(wp_prod.is_some(), "两段一起必须给出航点");
+        assert!(
+            total_prod <= PATH_MAX_NODES + PATH_FALLBACK_NODES,
+            "生产路径最坏不许超过两段之和，实得 {total_prod}"
+        );
+        // 绝对天花板：兜底也被关掉提前收工时，两段都跑满 = 报告里的"最坏节点数"
+        let (_, ceiling) = local_step_in(near, far, &fence, false, 1);
+        assert_eq!(
+            ceiling,
             PATH_MAX_NODES + PATH_FALLBACK_NODES,
-            "最坏一次重算 = 两段上限之和，实得 {total}"
+            "两段跑满必须正好等于上限之和，实得 {ceiling}"
         );
         // ④ 两个上限都必须小于各自包围盒的格数，否则护栏永远不触发
         let rev_cap = (PATH_REV_WINDOW * 2 + 1).pow(2) as usize;
