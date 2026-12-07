@@ -12,6 +12,7 @@ use crate::game::{DropKind, Game, MonsterKind};
 use crate::world::CHUNK;
 
 pub mod bag;
+pub mod levels_panel;
 pub mod run;
 pub mod siege_build;
 pub mod siege_hud;
@@ -623,6 +624,11 @@ define_ui_cmds! {
     /// 由 main 转成 `Game::siege_build`（空地）或 `Game::siege_upgrade`（已有塔），
     /// 失败码回 UI 翻成塔位旁那条提示（`ui::siege_build::reason_text`）。
     SiegeBuild(u8 = 0),
+    /// 开/关关卡选择面板（HUD「关卡」按钮 / `L` 键）—— `Ui::levels_update_and_draw`
+    ToggleLevels,
+    /// 关卡面板：选第 n 关（1..=8）→ `main::apply_cmd` 里 `Game::set_level` + `Game::start_run`
+    /// **未解锁的关不会发出这条指令**（`levels_panel::row_state` 判定）
+    PickLevel(u8 = 1),
 }
 
 /// toast 存活秒数（读档截断这种"我少东西了"要看得清，又不该赖着不走）
@@ -660,6 +666,8 @@ pub struct Ui {
     pub bag: bag::BagHud,
     /// 村庄设施面板（`UiCmd::ToggleVillage` / `UpgradeFacility` 的开合状态 + 命中矩形）
     pub village: village_panel::VillageHud,
+    /// 关卡选择面板（`UiCmd::ToggleLevels` 的开合状态）
+    pub levels: levels_panel::LevelsHud,
     /// 守村建塔（4 个按钮的命中矩形 + 塔位旁那条短提示）
     pub build: siege_build::BuildHud,
     /// 本帧的 2D 世界相机（`set_world_cam` 每帧塞一次）：世界塔位标记要靠它投影到屏幕。
@@ -707,6 +715,7 @@ impl Ui {
             stats_open: false,
             bag: bag::BagHud::default(),
             village: village_panel::VillageHud::default(),
+            levels: levels_panel::LevelsHud::default(),
             build: siege_build::BuildHud::default(),
             wcam: None,
             rects: [(0.0, 0.0, 0.0, 0.0); 7],
@@ -953,6 +962,7 @@ impl Ui {
         // 村庄面板：按钮 + 模态（画在背包之上；死亡遮罩仍压它）
         probe::sec("village");
         self.village_update_and_draw(g, &mut cmd);
+        self.levels_update_and_draw(g, &mut cmd);
         // 守村入口 + 守村 HUD：按钮在「村庄」正下方；信息条占一局进度条那条空带
         // （守村期间 `run.phase == 0`，进度条本来就不画，两者永不重叠）
         probe::sec("siege");
@@ -1889,6 +1899,49 @@ impl Ui {
             village_panel::draw(self, &hud, &view, g, &lay);
         }
         self.village = hud;
+    }
+
+    /// 关卡选择面板：按钮/`L` 开合 + 8 行点击 + 绘制。
+    ///
+    /// 与村庄面板同款：`mem::take` 绕开双借用；点"可打的关"发 [`UiCmd::PickLevel`]，
+    /// 点"锁着的关"**什么都不发**（`levels_panel::row_state` 判定，单测覆盖）。
+    fn levels_update_and_draw(&mut self, g: &Game, cmd: &mut UiCmd) {
+        let s = self.s();
+        let sw = screen_width();
+        let was_open = self.levels.is_open();
+        let (bx, by, bw, bh) = levels_panel::levels_button_rect(s, sw);
+        let open = self.levels.is_open();
+        let ps = s.max(0.95);
+        let (fill, edge, fg) = if open {
+            (theme::gold_dark(), theme::gold(), theme::paper())
+        } else {
+            (theme::night(), theme::gold_dark(), theme::paper_dim())
+        };
+        widgets::pixel_frame(bx, by, bw, bh, fill, edge, 1.5 * s);
+        let label = format!("关卡 L · {}", g.next_level());
+        let lw = self.text_w(&label, 9.0 * ps);
+        self.text(&label, bx + (bw - lw) * 0.5, by + bh - 7.0 * ps, 9.0 * ps, fg);
+
+        let key = is_key_pressed(KeyCode::L);
+        let btn_hit = !open
+            && run::click_point()
+                .map(|p| p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh)
+                .unwrap_or(false);
+        if key || btn_hit {
+            *cmd = UiCmd::ToggleLevels;
+        }
+
+        let lay = levels_panel::layout(sw, screen_height(), s);
+        let mut hud = std::mem::take(&mut self.levels);
+        // **只有"上一帧就已经开着"才处理面板内的点击**：
+        // 否则"点按钮开面板"的同一次点击会被面板当成"选中第一关"（一键开+开打，实测踩到）。
+        if was_open {
+            hud.input(&lay, &g.stars, cmd);
+        }
+        if hud.is_open() {
+            levels_panel::draw(self, &hud, g, &lay);
+        }
+        self.levels = hud;
     }
 
     /// 角色属性面板（点左上角头像开/关）

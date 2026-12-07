@@ -441,6 +441,10 @@ enum CmdAction {
     UpgradeFacility(u8),
     /// 开/关守村模式 → `ui::siege_hud::toggle_siege`（`Game::start_siege` / `end_siege`）
     ToggleSiege,
+    /// 开/关关卡选择面板（纯 UI 状态）
+    ToggleLevels,
+    /// 选关开打：`Game::set_level(n)` + `Game::start_run()`
+    PickLevel(u8),
     /// 守村：建/升第 idx 个塔位（0..3）→ `Game::siege_build`
     SiegeBuild(u8),
 }
@@ -474,6 +478,8 @@ fn ui_cmd_action(cmd: UiCmd) -> CmdAction {
         // ③ 守村模式：开合的唯一入口（HUD 按钮 / G 键都落到这一条）。
         //    副作用在 `apply_cmd`：进之前先收掉跑着的一局（两边互斥），退出清塔/波次。
         UiCmd::ToggleSiege => CmdAction::ToggleSiege,
+        UiCmd::ToggleLevels => CmdAction::ToggleLevels,
+        UiCmd::PickLevel(n) => CmdAction::PickLevel(n),
         UiCmd::SiegeBuild(k) => CmdAction::SiegeBuild(k),
     }
 }
@@ -497,6 +503,8 @@ fn cmd_receiver(action: CmdAction) -> &'static str {
         CmdAction::ToggleVillage => "Ui::toggle_village",
         CmdAction::UpgradeFacility(_) => "Game::upgrade_facility",
         CmdAction::ToggleSiege => "Game::start_siege/end_siege",
+        CmdAction::ToggleLevels => "Ui::levels.toggle",
+        CmdAction::PickLevel(_) => "Game::set_level + Game::start_run",
         CmdAction::SiegeBuild(_) => "Game::siege_build/siege_upgrade",
     }
 }
@@ -1760,6 +1768,21 @@ impl App {
             }
             CmdAction::Respawn => self.game.respawn(),
             CmdAction::ToggleVillage => self.ui.toggle_village(),
+            CmdAction::ToggleLevels => {
+                // 纯 UI 状态：面板开合，不碰 game
+                self.ui.levels.toggle();
+            }
+            CmdAction::PickLevel(n) => {
+                // 选关 = 换当前关 + 开一局。若正打着一局，先收掉（和守村同一条纪律）
+                if self.game.run_state().phase != 0 {
+                    self.game.end_run();
+                    let _ = self.game.take_run_end();
+                }
+                self.game.set_level(n);
+                self.game.start_run();
+                self.ui.levels.close();
+                self.ui.toast(&format!("第 {} 关 · 开打", n));
+            }
             CmdAction::ToggleSiege => {
                 // 守村的全部副作用在一处：`ui::siege_hud::toggle_siege`（可单测）。
                 // 它内部只调 game 侧的公开方法：end_run / start_run / start_siege / end_siege。

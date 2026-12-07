@@ -1137,3 +1137,7 @@ wasm 请求带 ?v=<戳>（浏览器 resource timing 实测，上一轮抓到 xsj
 已提交 `98a48dc`。
 12:56 lead: 巡检：线上 200（1207-124828）/ FRESH / 188 tests / 磁盘 39G / 内存 4.3G。D 批（12 技能本体，c8f1f3c4）刚起步（`player.rs` 仍 11:53）。
 13:06 lead: 巡检：线上 200（1207-124828）/ FRESH / 188 tests / 磁盘 39G。D 批 15 分钟未落盘（`player.rs` 仍 11:53、`mod.rs` 12:30 = B2 版本）。按今晚统计（接线型任务成功率约一半），给到 13:25：仍不动我按"先做 6 个技能"的小切片自己写。
+13:20 lead: 【D 批上线 build 1207-131830】wasm **3023416B**（本地=线上，FRESH）、**199 passed**（188+11）、warning 5、wasm 0 error、verify 99/99。已提交 `5fa7d2a`。
+**12 个技能全部有实现**：`skill_shock/whirl/dash/heal`（老 4）+ `skill_bone_spikes/necrotic_gush/gyre/blink/execute/blood_storm/leech_field/bone_servant`（新 8）。
+**分发改成按 id 且穷尽 match**（`player.rs:461` 注释写明"漏实现就编译失败 —— 比带 `_` 兜底更难绕过"），并新增 `skill_cd_base(id)` / `skill_cost_for_id(id, slot, cls)`（**冷血按 id 而不是按 slot**，这是"换装后冷却正确"的前提）。
+**但玩家暂时还摸不到新技能**：默认解锁只有老 4 个，新技能要星数解锁；而"换装"面板还没做（F 批）。→ 下一步必须做 **F2 关卡选择**（不然拿不到星）+ **F1 技能面板**（不然装不上）。
