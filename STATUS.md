@@ -1149,3 +1149,11 @@ wasm 请求带 ?v=<戳>（浏览器 resource timing 实测，上一轮抓到 xsj
 **诚实说明**：这张图是把默认 `open` 临时置 true 拍的（点开路径的 `XSJ_CLICK_AT` 注入被更早的消费者吃掉了，拍不到）；点选逻辑由 5 条单测覆盖（`row_state` 与引擎 `unlocked_level` 对四组星级表逐关一致、8 行不重叠且在屏内、按钮列不重叠）。
 16:07 lead: 巡检：线上 200（1207-155359）/ FRESH / 204 tests / 磁盘 39G / 内存 5.0G。F1 技能面板（71e72214）刚起步（`skill_panel.rs` 尚未创建）。
 16:19 lead: 巡检：线上 200（1207-155359）/ FRESH / 204 tests（上一版）/ 磁盘 39G。F1 技能面板**已在写**：`skill_panel.rs` 21,677B（16:17）、`ui/mod.rs` 16:18 改过 → 当前 1 个编译错（它的中间态，我不碰）。
+16:40 lead: 【F1 技能换装面板上线 build 1207-163952】wasm **3034962B**（本地=线上，FRESH）、**212 passed**（204+7+1）、warning 5、wasm 0 error、verify 99/99。提交 `e143927`。
+**照 `levels_panel.rs` 抄骨架的策略奏效了**：这次子代理一次成功（`skill_panel.rs` 21.7KB + `ui/mod.rs` + `main.rs` 三层穷尽 match `ToggleSkills/EquipSkill/UnlockSkill`）。
+**视觉证据** `/root/preview/skill_panel.png`（414×896）：标题「技能换装 · SKILLS · 已解锁 4/12」+ **4 槽 × 3 候选共 12 行**（起手：震波「已装」/ 骨刺阵「未解锁 2星 60魂晶 3级」/ 亡者喷涌「6星240晶8级」；清场/爆发/生存同理）+ 页脚「魂晶 0 · 等级 1」；不压摇杆/技能栏。
+**至此亡灵杀手路线的核心循环闭合**：选关(F2) → 打关(B2) → 拿星 → 解锁(A+F1) → 换装(F1) → 放新技能(D) → 看新特效(C)。只剩 E 批商店。
+17:05 lead: 巡检：线上 200（1207-163952）/ FRESH / 212 tests / 磁盘 39G / 内存 5.4G。
+（注：F1 那个子代理事后报 "failed"，但它的改动**已经落盘并被我提交部署**（`e143927`、212 passed）—— 所以"failed"只是它没来得及回报，不代表零产出。这条要记：**子代理的 failed 状态不能直接当"没干活"**。）
+已派 **E-lite 魂晶商店**（5f946c72）：`game/shop.rs`（4 强化 × 5 级：力量+6%攻/坚韧+8%血/锐目+2%暴击/灵泉+10%灵力，价格 60~80×(n+1)）+ HUD 第六颗「商店 B」+ 面板 4 行 + `ToggleShop/ShopBuy` 三层穷尽 match；**复用已有 `SEG_SHOP` 段不新增**；要求"买了真的生效"（`atk_power()` 变大）有单测。同样让它**照 skill_panel/levels_panel 抄骨架**并把踩过的坑写进 brief。
+17:08 lead: 巡检：线上 200（1207-163952）/ FRESH / 212 tests / 磁盘 39G。E-lite 商店（5f946c72）刚起步（`shop.rs`/`shop_panel.rs` 尚未创建）。
