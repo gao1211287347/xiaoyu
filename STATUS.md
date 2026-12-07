@@ -1184,3 +1184,13 @@ wasm 请求带 ?v=<戳>（浏览器 resource timing 实测，上一轮抓到 xsj
 ```
 → 5GB 流量**与本项目无关**（`/sj/` 一天只发了 115KB）。我之前把"加载页 96% 重试"当成元凶是**错的猜测**，靠日志否掉了 —— **幸好在动手改之前先测了**，否则会去"修"一个不存在的问题，还可能把正常的回落路径改坏。
 （服务器上有别的站点在跑，那 9397 行大部分是别人的 404 请求，与本项目无关。）
+22:30 lead: 【E 第一步完成并提交 `138a999`】`src/game/shop.rs` 被"失败"的 agent 留在 17:14（11.7KB）**但从没接进 mod、也从没编译过**。我做了三件事让它变成真的：
+①`game/mod.rs` 加 `pub mod shop;`（它漏了这一步，所以那些代码一直没参与编译）
+②`shop.rs` 里 2 条测试引用了不存在的 `save::encode_for_test/decode_from_text_for_test`（它假设有人会加）→ 改成用本模块自带的 `encode/decode`（新增，全 0→空串保证老档兼容；畸形输入 clamp 到 0..=5 不 panic）
+③`cargo test` **219 passed**（212+7）、warning 5、wasm 0 error、verify 99/99。
+**这一步的教训**：agent 留下的"看似完整"的文件，**没接进模块就等于零**（编译没覆盖它）。以后验收 owner 的报告要看"有没有 mod 接线"，不只看文件存在。
+22:41 lead: 巡检：线上 200（1207-163952）/ **STALE_LOCAL**（本地 wasm 3034962B 但 md5 变了 → 是 `pub mod shop;` 那批改动重编过，未部署；等 E2 落定一起发）/ 磁盘 40G / 内存 4.3G。
+已派 **E2 商店加成接线**（19ac5c2a）：把 4 项强化真正接进 `atk_power` / `crit_chance` / `hp_max_eff` / `mp_max_eff`，并加 `sync_shop_bonus()`（买完/读档后裁 hp/mp 到新上限，**不加满**）+ `[shop]` 探针；6 条单测全部**断言数值真变**（如满级力量 = ×1.30）。
+这条 brief 我特意强调"每落一步跑一次 cargo test 并贴结果" —— 本项目有两次"agent 自称完成、其实测试红着 / 文件没接线"的记录。
+22:47 lead: 巡检：线上 200 / STALE_LOCAL（等 E2）/ 219 tests / 磁盘 40G。E2（19ac5c2a）刚起步：`mod.rs` 22:26 是我加的 `pub mod shop;`，`player.rs` 仍 13:15，`hp_max_eff/sync_shop_bonus` 命中 0。
+22:56 lead: 巡检：线上 200 / STALE_LOCAL（等 E2）/ 磁盘 40G。E2 **正在落**：`mod.rs` 22:54（`hp_max_eff` 命中 13）、`player.rs` 22:55；当前测试红（它的中间态），不碰。

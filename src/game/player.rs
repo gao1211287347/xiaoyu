@@ -234,11 +234,12 @@ pub fn update(g: &mut Game, dt: f32) {
     }
 
     // ---- 回复 ----
-    g.player.mp = (g.player.mp + 3.2 * dt).min(g.player.mp_max);
+    // E2：上限一律读 `_eff()`（含商店灵泉/坚韧），否则买了强化回不满
+    g.player.mp = (g.player.mp + 3.2 * dt).min(g.player.mp_max_eff());
     if g.player.hp > 0.0 {
         // 牧师自带回血（×2.5）
         let regen = 0.9 * g.player.class.regen_mult();
-        g.player.hp = (g.player.hp + regen * dt).min(g.player.hp_max);
+        g.player.hp = (g.player.hp + regen * dt).min(g.player.hp_max_eff());
     }
     // 狂战士「怒」逐帧衰减
     if g.player.rage > 0.0 {
@@ -424,8 +425,8 @@ fn swing_holy(g: &mut Game) {
         combat::damage_monster(g, i, dmg, crit, center);
     }
     // 圣光顺手奶自己（治疗倍率 ×1.8）
-    let heal = (g.player.hp_max * 0.02 * cls.heal_mult()).max(0.5);
-    g.player.hp = (g.player.hp + heal).min(g.player.hp_max);
+    let heal = (g.player.hp_max_eff() * 0.02 * cls.heal_mult()).max(0.5);
+    g.player.hp = (g.player.hp + heal).min(g.player.hp_max_eff());
     if hit_count == 0 {
         crate::input::sfx(1);
     } else {
@@ -683,8 +684,8 @@ fn skill_dash(g: &mut Game) -> (u32, f32) {
 /// 4 格：治疗 —— 回复 40% 最大生命
 fn skill_heal(g: &mut Game) -> (u32, f32) {
     // 牧师治疗 ×1.8
-    let amount = g.player.hp_max * 0.4 * g.player.class.heal_mult();
-    g.player.hp = (g.player.hp + amount).min(g.player.hp_max);
+    let amount = g.player.hp_max_eff() * 0.4 * g.player.class.heal_mult();
+    g.player.hp = (g.player.hp + amount).min(g.player.hp_max_eff());
     let pp = g.player.pos;
     g.push_ring(pp, 0.3, 2.6, 0.5, Color::new(0.5, 1.0, 0.6, 0.8), 3.0);
     // 双层环：内圈紧亮 + 外圈散淡（治疗要"从身上散开"的感觉）
@@ -971,9 +972,9 @@ fn skill_leech_field(g: &mut Game) -> (u32, f32) {
 
 /// 吸血结算：把造成伤害的一部分转成生命（牧师的治疗倍率也算进来）。
 fn leech_heal(g: &mut Game, dealt: f32) {
-    let heal = (dealt * LEECH_HEAL * g.player.class.heal_mult()).max(g.player.hp_max * 0.01);
+    let heal = (dealt * LEECH_HEAL * g.player.class.heal_mult()).max(g.player.hp_max_eff() * 0.01);
     let before = g.player.hp;
-    g.player.hp = (g.player.hp + heal).min(g.player.hp_max);
+    g.player.hp = (g.player.hp + heal).min(g.player.hp_max_eff());
     let gained = g.player.hp - before;
     if gained > 0.5 {
         g.push_text(
@@ -1199,8 +1200,8 @@ pub fn respawn(g: &mut Game) {
             let p = &mut g.player;
             p.vel = Vec3::ZERO;
             p.dead = false;
-            p.hp = p.hp_max;
-            p.mp = p.mp_max;
+            p.hp = p.hp_max_eff();
+            p.mp = p.mp_max_eff();
             p.respawn_t = 0.0;
             p.hurt = 0.0;
             p.combo = 0;
@@ -1218,8 +1219,8 @@ pub fn respawn(g: &mut Game) {
     p.pos = vec3(sp.x, y, sp.z);
     p.vel = Vec3::ZERO;
     p.dead = false;
-    p.hp = p.hp_max;
-    p.mp = p.mp_max;
+    p.hp = p.hp_max_eff();
+    p.mp = p.mp_max_eff();
     p.respawn_t = 0.0;
     p.hurt = 0.0;
     p.combo = 0;

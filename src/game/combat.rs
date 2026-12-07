@@ -94,7 +94,8 @@ fn kill_monster(g: &mut Game, idx: usize) {
     let heal = g.player.gear_affixes().kill_heal;
     if heal > 0.01 {
         let p = &mut g.player;
-        p.hp = (p.hp + heal).min(p.hp_max);
+        // E2：商店「坚韧」抬的是 `hp_max_eff()`，按基础上限夹会把回血吃掉
+        p.hp = (p.hp + heal).min(p.hp_max_eff());
     }
     crate::input::sfx(3);
     crate::input::vibrate(18);
@@ -392,7 +393,7 @@ pub fn update_drops(g: &mut Game, dt: f32) {
     if potion > 0 {
         // 牧师/治疗强化职业吃 heal_mult
         let heal = 26.0 * potion as f32 * heal_mult_for(g.player.class);
-        g.player.hp = (g.player.hp + heal).min(g.player.hp_max);
+        g.player.hp = (g.player.hp + heal).min(g.player.hp_max_eff());
         g.push_text(ppos + vec3(0.0, 2.6, 0.0), format!("+{:.0} HP", heal), Color::from_rgba(120, 220, 140, 255));
     }
     if shard > 0 {
@@ -400,7 +401,7 @@ pub fn update_drops(g: &mut Game, dt: f32) {
         // 旧标签只写 "+MP"，把主资源藏了 → 两样都写清。
         let mp = 18.0 * shard as f32;
         g.player.shards += shard as u32;
-        g.player.mp = (g.player.mp + mp).min(g.player.mp_max);
+        g.player.mp = (g.player.mp + mp).min(g.player.mp_max_eff());
         g.push_text(
             ppos + vec3(0.0, 2.8, 0.0),
             format!("魂晶 +{} · MP +{:.0}", shard, mp),

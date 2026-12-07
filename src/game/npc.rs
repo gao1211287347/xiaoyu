@@ -135,7 +135,8 @@ pub fn interact(g: &mut Game, idx: usize) {
             g.log(format!("武器强化到 +{}，攻击力提升", lv));
         }
         NpcKind::Merchant => {
-            if g.player.hp >= g.player.hp_max {
+            // E2：满血判定要按**含商店加成**的真实上限，否则 40% 上限永远补不满
+            if g.player.hp >= g.player.hp_max_eff() {
                 g.log("行商：你的气血还满着呢");
                 return;
             }
@@ -144,8 +145,8 @@ pub fn interact(g: &mut Game, idx: usize) {
                 return;
             }
             g.player.gold -= MERCHANT_COST;
-            g.player.hp = g.player.hp_max;
-            g.player.mp = g.player.mp_max;
+            g.player.hp = g.player.hp_max_eff();
+            g.player.mp = g.player.mp_max_eff();
             let pos = g.npcs[idx].pos + vec3(0.0, 1.8, 0.0);
             fx::ring(g, g.player.pos + vec3(0.0, 0.3, 0.0), Color::from_rgba(130, 230, 150, 255), 16, 5.0);
             g.push_text(pos, "气血已补满".to_string(), Color::from_rgba(150, 235, 165, 255));

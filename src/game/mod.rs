@@ -120,6 +120,13 @@ pub struct Player {
     /// 由 `Game::sync_village_bonus()` 从村庄等级同步下来；`acquire_item` 这类
     /// **`Player` 自己判容量**的地方读 [`Player::bag_cap`]，所以这份冗余必须有。
     pub bag_bonus: usize,
+    /// 商店永久强化等级的**只读镜像**（`Game.shop` 的副本，E2 批）。
+    ///
+    /// 为什么冗余一份：`atk_power()` / `crit_chance()` / `hp_max_eff()` / `mp_max_eff()`
+    /// 全是 `Player` 自己的方法（面板、伤害、回血到处在叫），而等级住在 `Game.shop`。
+    /// 由 [`Game::sync_shop_bonus`] 从 `Game.shop` 同步下来 —— 与 `bag_bonus`
+    /// 同一条「派生量必须冗余一份」的纪律。**唯一写入口是 `sync_shop_bonus`**。
+    pub shop: [u8; crate::save::SHOP_SLOTS],
     pub eq_weapon: Option<Item>,
     pub eq_armor: Option<Item>,
     pub eq_trinket: Option<Item>,
@@ -194,6 +201,7 @@ impl Player {
             gear_lv: 0,
             items: Vec::new(),
             bag_bonus: 0,
+            shop: [0; crate::save::SHOP_SLOTS],
             eq_weapon: None,
             eq_armor: None,
             eq_trinket: None,
@@ -229,7 +237,7 @@ impl Player {
         stats::xp_need(self.level)
     }
 
-    /// 当前面板攻击力（等级成长 × 职业倍率 × 装备/强化）
+    /// 当前面板攻击力（等级成长 × 职业倍率 × 装备/强化 × **商店力量**）
     pub fn atk_power(&self) -> f32 {
         let base = stats::atk_for(self.level, self.class)
             * (1.0 + 0.07 * self.weapon_lv as f32)
@@ -237,7 +245,8 @@ impl Player {
             * (1.0 + self.atk_bonus)
             + self.gear_atk()
             + self.gear_affixes().atk; // 词条：攻击 +N（真接进伤害）
-        base * self.class_atk_mult()
+        // 商店「力量」：满级 +30%，**乘法**叠在最后（与装备/升级加成相乘，不抢占比）
+        base * self.class_atk_mult() * (1.0 + shop::total_atk_pct(&self.shop))
     }
 
     /// 职业动态攻击倍率。
@@ -254,6 +263,8 @@ impl Player {
 
     /// 按当前「等级 + 职业 + 永久强化 + 装备」重算生命/法力上限。
     /// 换职业、读档、升级之后都必须调一次，否则会出现 hp > hp_max。
+    ///
+    /// E2：`hp_max` / `mp_max` 存的是**基础值**（不含商店），裁剪用 `_eff()` 一组。
     pub fn refresh_caps(&mut self) {
         let hp_max = stats::hp_max_for(self.level, self.class) * (1.0 + self.hp_bonus)
             + self.gear_hp()
@@ -261,12 +272,29 @@ impl Player {
         let mp_max = stats::mp_max_for(self.level, self.class);
         self.hp_max = hp_max;
         self.mp_max = mp_max;
-        if self.hp > hp_max {
-            self.hp = hp_max;
+        // 裁剪到**含商店**的真实上限：只压不拉（绝不因为重算上限而白送血/蓝）
+        let hp_cap = self.hp_max_eff();
+        let mp_cap = self.mp_max_eff();
+        if self.hp > hp_cap {
+            self.hp = hp_cap;
         }
-        if self.mp > mp_max {
-            self.mp = mp_max;
+        if self.mp > mp_cap {
+            self.mp = mp_cap;
         }
+    }
+
+    /// **只读派生**：含商店「坚韧」的真实最大生命（`hp_max` 是基础值，满级 ×1.40）。
+    ///
+    /// 为什么单独一个函数：`hp_max` 是字段，升级/换职业/穿脱装备都会**重算**它，
+    /// 所以不能在建号时乘一次就完；所有「上限」用途（加血 clamp / 回血比例 /
+    /// 面板显示）都读这里。**当前血量 `hp` 不缩放** —— 否则买了坚韧会瞬间回满。
+    pub fn hp_max_eff(&self) -> f32 {
+        self.hp_max * (1.0 + shop::total_hp_pct(&self.shop))
+    }
+
+    /// **只读派生**：含商店「灵泉」的真实最大灵力（满级 ×1.50）。
+    pub fn mp_max_eff(&self) -> f32 {
+        self.mp_max * (1.0 + shop::total_mp_pct(&self.shop))
     }
 
     /// 三件已穿装备的词条汇总（定长遍历，零分配，可每帧调用）
@@ -298,9 +326,12 @@ impl Player {
         (a.atk, a.crit, a.speed, a.cd)
     }
 
-    /// 当前暴击率（基础 + 职业 + 词条）
+    /// 当前暴击率（基础 + 职业 + 词条 + **商店锐目**）
     pub fn crit_chance(&self, base: f32) -> f32 {
-        (stats::crit_chance_for(base, self.class) + self.gear_affixes().crit).clamp(0.0, 0.85)
+        (stats::crit_chance_for(base, self.class)
+            + self.gear_affixes().crit
+            + shop::total_crit_pct(&self.shop)) // 商店「锐目」：满级 +0.10（加法，最后统一夹）
+            .clamp(0.0, 0.85)
     }
 
     /// 当前暴击伤害倍率（职业 × (1 + 词条暴伤)）
@@ -1529,8 +1560,9 @@ impl Game {
         g.player.name = prof.name_or("勇者");
         g.set_class(prof.class);
         g.player.refresh_caps();
-        g.player.hp = g.player.hp_max;
-        g.player.mp = g.player.mp_max;
+        // E2：回满要回「含商店加成」的真实上限（`hp_max` 只是基础值）
+        g.player.hp = g.player.hp_max_eff();
+        g.player.mp = g.player.mp_max_eff();
         let (nm, cn, sl) = (g.player.name.clone(), g.player.class.name(), g.slot);
         g.log(format!("{nm}（{cn}）· {sl} 号存档"));
         g.log("进入斗罗大陆·方块位面，杀怪升级吧");
@@ -1658,6 +1690,7 @@ impl Game {
             self.native_ai_state_probe(dt);
             self.native_run_probe(dt);
             self.native_level_probe();
+            self.native_shop_probe();
         }
 
         self.stream_t += dt;
@@ -1699,7 +1732,7 @@ impl Game {
             self.crit_count,
             self.shake,
             self.player.hp,
-            self.player.hp_max,
+            self.player.hp_max_eff(),
             self.monster_count(),
         );
         // 最近怪距离（诊断"怪不追"是距离问题还是状态机问题）
@@ -2138,7 +2171,8 @@ impl Game {
 
     pub fn player_hud(&self) -> (f32, f32, f32, f32, u32, f32, f32) {
         let p = &self.player;
-        (p.hp, p.hp_max, p.mp, p.mp_max, p.level, p.xp, p.xp_need())
+        // 面板显示的是**含商店加成**的真实上限（E2）：否则买了坚韧血条还是原来那根
+        (p.hp, p.hp_max_eff(), p.mp, p.mp_max_eff(), p.level, p.xp, p.xp_need())
     }
 
     // ------------------------------------------------------ 职业
@@ -2169,16 +2203,19 @@ impl Game {
             self.player.refresh_caps();
             return false;
         }
-        let ratio = if self.player.hp_max > 0.01 {
-            (self.player.hp / self.player.hp_max).clamp(0.05, 1.0)
+        // 比例按**含商店加成**的真实上限算（E2）：否则换职业会把 40% 的血直接吃掉
+        let cap0 = self.player.hp_max_eff();
+        let ratio = if cap0 > 0.01 {
+            (self.player.hp / cap0).clamp(0.05, 1.0)
         } else {
             1.0
         };
         self.player.class = cls;
         self.player.refresh_caps();
         // 按比例保留当前血量：换职业既不该白送满血，也不该瞬间暴毙
-        self.player.hp = (self.player.hp_max * ratio).max(1.0).min(self.player.hp_max);
-        self.player.mp = self.player.mp_max;
+        let cap1 = self.player.hp_max_eff();
+        self.player.hp = (cap1 * ratio).max(1.0).min(cap1);
+        self.player.mp = self.player.mp_max_eff();
         self.push_text(
             self.player.pos + vec3(0.0, 2.5, 0.0),
             cls.name().to_string(),
@@ -3280,6 +3317,77 @@ impl Game {
         println!("{}", self.level_probe_line());
     }
 
+    // ------------------------------------------------ 商店永久强化（E2 批）
+
+    /// 把 `Game.shop` 的等级同步进 `Player` 的只读镜像，并把 `hp` / `mp`
+    /// **裁剪**到含商店加成的真实上限以内（**不加满**）。
+    ///
+    /// 调用点（唯一三处 + 买完）：
+    /// * 买完 —— [`Game::buy_shop`] 内部；
+    /// * 读档 —— [`Game::apply_save`] 设完 `self.shop` 之后；
+    /// * 开新档 —— [`Game::new_game_in_slot`] 把 `self.shop` 清零之后。
+    ///
+    /// 为什么只裁剪不加满：买「坚韧」的瞬间如果按新上限回满，等于花钱顺带全量治疗；
+    /// 反过来降级（测试直接改 `shop`）时必须把超出的血裁下来，否则 `hp > 上限` 会
+    /// 让血条画到框外、`hp/hp_max` 比例 >1（结算面板会算出 >100% 的 HP）。
+    pub fn sync_shop_bonus(&mut self) {
+        self.player.shop = self.shop;
+        let hp_cap = self.player.hp_max_eff();
+        let mp_cap = self.player.mp_max_eff();
+        if self.player.hp > hp_cap {
+            self.player.hp = hp_cap;
+        }
+        if self.player.mp > mp_cap {
+            self.player.mp = mp_cap;
+        }
+    }
+
+    /// 买一级商店强化（**唯一入口**，UI 只发 id）：判定/扣费在 [`shop::buy`]，
+    /// 成功后立刻 [`Game::sync_shop_bonus`] 让加成与上限当帧生效。
+    ///
+    /// 失败时魂晶与等级一个字节都不动（与 `shop::buy` 单测同一条纪律）。
+    pub fn buy_shop(&mut self, id: u8) -> Result<u8, &'static str> {
+        let lv = shop::buy(&mut self.player.shards, &mut self.shop, id)?;
+        self.sync_shop_bonus();
+        let name = shop::def(id).map(|d| d.name).unwrap_or("强化");
+        let pct = shop::total_pct(&self.shop, id);
+        self.log(format!("{name} Lv.{lv}（{}+{:.1}%）", name, pct * 100.0));
+        Ok(lv)
+    }
+
+    /// `[shop]` 探针的一行文本（**纯函数**，单测直接断言；native/wasm 都能编译）。
+    pub fn shop_probe_line(&self) -> String {
+        format!(
+            "[shop] lv={},{},{},{} atk={:.2} hp={:.2} crit=+{:.2} mp={:.2}",
+            self.shop[0],
+            self.shop[1],
+            self.shop[2],
+            self.shop[3],
+            1.0 + shop::total_atk_pct(&self.shop),
+            1.0 + shop::total_hp_pct(&self.shop),
+            shop::total_crit_pct(&self.shop),
+            1.0 + shop::total_mp_pct(&self.shop),
+        )
+    }
+
+    /// `[shop]` 探针（**native only**）：`XSJ_SHOP_PROBE=1` 时每 60 帧一行。
+    /// 与 `[level]` / `[ai]` / `[gpu]` 探针同一条纪律：只读、不改变任何逻辑。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_shop_probe(&self) {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::OnceLock;
+        static ON: OnceLock<bool> = OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var("XSJ_SHOP_PROBE").is_ok()) {
+            return;
+        }
+        static FR: AtomicU32 = AtomicU32::new(0);
+        let f = FR.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        if f % 60 != 0 {
+            return;
+        }
+        println!("{}", self.shop_probe_line());
+    }
+
     /// 应用读档数据（重算上限并回满，避免出现 hp > hp_max 的怪状态）
     pub fn apply_save(&mut self, d: &crate::save::SaveData) {
         // 村庄设施：与装备/背包同一条「**无条件覆盖**」语义 —— 老档没有第 19 段 → 全 0，
@@ -3292,6 +3400,9 @@ impl Game {
         self.skills = d.skills;
         self.stars = d.stars;
         self.shop = d.shop;
+        // 商店等级进 `Player` 的只读镜像并在本档上限内裁剪一次（E2）。
+        // 必须在下面的 `refresh_caps` / 回满之前 —— 否则 `hp_max_eff()` 还按上一槽算。
+        self.sync_shop_bonus();
         // 本局复活数跟着祭坛等级走（读档 = 新的一局准备好了）
         let shrine_lv = self.village.level(Facility::Shrine);
         self.village.set_revives_left(shrine_lv);
@@ -3343,9 +3454,10 @@ impl Game {
                 });
             }
             // 装备词条会改 hp_max（生命 +N）→ 必须在装好之后重算，再回满
+            // （回满要回**含商店加成**的真实上限，否则读档后永远差那 40%）
             p.refresh_caps();
-            p.hp = p.hp_max;
-            p.mp = p.mp_max;
+            p.hp = p.hp_max_eff();
+            p.mp = p.mp_max_eff();
         }
         if let Some(ev) = bag_drop {
             self.log(ev.message());
@@ -3492,6 +3604,8 @@ impl Game {
         self.skills = skills::Skills::default();
         self.stars = [0; levels::LEVEL_COUNT];
         self.shop = [0; crate::save::SHOP_SLOTS];
+        // 镜像同步：新档必须"商店 0 级"当帧就成立（否则 `atk_power()` 还按上一槽算）
+        self.sync_shop_bonus();
         self.level = 1;
         self.reset_world_state();
         self.save_to_slot(n);
@@ -3670,8 +3784,9 @@ impl Game {
                 let p = &mut self.player;
                 p.hp_max = hp_max;
                 p.mp_max = mp_max;
-                p.hp = hp_max;
-                p.mp = mp_max;
+                // 升级回满要回到**含商店加成**的真实上限（E2）
+                p.hp = p.hp_max_eff();
+                p.mp = p.mp_max_eff();
             }
             // 随机永久强化（roguelike 风格升级奖励）
             let roll = fastrand::f32();
@@ -3682,7 +3797,8 @@ impl Game {
                 self.player.hp_bonus += 0.12;
                 let nm = stats::hp_max_for(lv, self.player.class) * (1.0 + self.player.hp_bonus);
                 self.player.hp_max = nm;
-                self.player.hp = nm;
+                // 抽到体质也是"升级回满"，同样要回**含商店加成**的真实上限（E2）
+                self.player.hp = self.player.hp_max_eff();
                 ("体质", "最大生命 +12%")
             } else if roll < 0.75 {
                 self.player.speed_bonus += 0.06;
@@ -4560,7 +4676,9 @@ mod save_slot_tests {
         assert_eq!(g.player.eq_armor.as_ref().map(Item::to_save), Some(armor.to_save()));
         assert_eq!(g.player.eq_trinket.as_ref().map(Item::to_save), Some(trinket.to_save()));
         assert!((g.player.hp_max - hp_max_slot1).abs() < 1e-3, "血量上限也要跟着装备回来");
-        assert_eq!(g.player.hp, g.player.hp_max, "读档回满");
+        // E2：`rich_save` 自带 `shop=[1,2,0,0]` → 读档回满要回**含商店加成**的真实上限
+        assert_eq!(g.player.hp, g.player.hp_max_eff(), "读档回满（含商店坚韧）");
+        assert!(g.player.hp_max_eff() > g.player.hp_max, "槽1 有 2 级坚韧 → 真实上限必须高于基础值");
 
         // 老档（没有装备字段）→ 必须清空身上的装备，而不是沿用上一次的
         let old = rich_save("老档");
@@ -5321,5 +5439,161 @@ mod run_end_tests {
         assert_eq!(ev3.reason, RunEndReason::BossTimeout);
         assert_eq!(ev3.reason.code(), "boss_timeout");
         assert_eq!(g.run_state().phase, 5, "超时收尾后应进 Cleared");
+    }
+}
+
+// ---------------------------------------------------------- 商店加成接线（E2 批）
+//
+// 本批**只接线**：4 项强化的数据/价格/购买早就在 `game::shop`，但一分钱都没进战斗数值。
+// 所以这里的每一条都断言「数值真的变了」——只断言"函数能跑、不 panic"是抓不到
+// "接了线但没生效"的（本项目有过这种历史：文件写了、没 import、也没编译）。
+#[cfg(test)]
+mod shop_bonus_tests {
+    use super::*;
+
+    /// 干净局面：1 级战士（`class_atk_mult()` 恒 1.0 → 攻击倍率只反映商店加成），
+    /// 满血满蓝，商店 0 级。**不碰磁盘**（`Game::new` 不写档）。
+    fn fresh() -> Game {
+        let mut g = Game::new(0x5EED_2026);
+        g.player.class = Class::Warrior;
+        g.player.refresh_caps();
+        g.player.hp = g.player.hp_max_eff();
+        g.player.mp = g.player.mp_max_eff();
+        g
+    }
+
+    /// 力量：满级必须让 `atk_power()` 正好 ×1.30（不是"变大了"这种糊过去的断言）
+    #[test]
+    fn atk_power_grows_with_forge_level() {
+        let mut g = fresh();
+        let atk0 = g.player.atk_power();
+        assert!(atk0 > 0.0, "前置：1 级战士攻击力必须为正");
+        g.shop = [shop::SHOP_MAX_LV, 0, 0, 0];
+        g.sync_shop_bonus();
+        let atk1 = g.player.atk_power();
+        assert!(
+            (atk1 / atk0 - 1.30).abs() < 1e-3,
+            "满级力量必须 ×1.30（{atk0} → {atk1}，比值 {}）",
+            atk1 / atk0
+        );
+    }
+
+    /// 锐目：满级给 `crit_chance(0.0)` 加 **0.10**（加法），并且 0.85 的夹子仍在
+    #[test]
+    fn crit_chance_adds_flat_pct() {
+        let mut g = fresh();
+        let c0 = g.player.crit_chance(0.0);
+        g.shop = [0, 0, shop::SHOP_MAX_LV, 0];
+        g.sync_shop_bonus();
+        let c1 = g.player.crit_chance(0.0);
+        assert!(c1 > c0, "满级锐目必须让暴击率变大（{c0} → {c1}）");
+        assert!((c1 - c0 - 0.10).abs() < 1e-5, "满级锐目必须是加法 +0.10（{c0} → {c1}）");
+        // 夹子：基础值给到爆表也必须停在 0.85
+        assert!((g.player.crit_chance(5.0) - 0.85).abs() < 1e-6, "暴击率仍必须夹在 0.85");
+    }
+
+    /// 坚韧：`hp_max_eff()` ×1.40，但**当前血量不许凭空增加**（否则买东西＝免费回血）
+    #[test]
+    fn hp_max_eff_scales_but_current_hp_does_not_jump() {
+        let mut g = fresh();
+        let hp_base = g.player.hp_max;
+        assert!((g.player.hp_max_eff() - hp_base).abs() < 1e-3, "前置：空商店真实上限 == 基础值");
+        // 半血（跑图途中的常态）
+        g.player.hp = hp_base * 0.5;
+        let hp_before = g.player.hp;
+        g.shop = [0, shop::SHOP_MAX_LV, 0, 0];
+        g.sync_shop_bonus();
+        let eff = g.player.hp_max_eff();
+        assert!((eff / hp_base - 1.40).abs() < 1e-3, "满级坚韧真实上限 ×1.40（{hp_base} → {eff}）");
+        assert!(
+            (g.player.hp - hp_before).abs() < 1e-6,
+            "买东西不许让当前血量跳（{hp_before} → {}）",
+            g.player.hp
+        );
+        assert!(
+            (g.player.hp_max - hp_base).abs() < 1e-6,
+            "`hp_max` 字段仍是基础值（升级/装备会重算它，`_eff()` 才含商店）"
+        );
+    }
+
+    /// 灵泉：`mp_max_eff()` ×1.50，当前蓝同样不许跳
+    #[test]
+    fn mp_max_eff_scales() {
+        let mut g = fresh();
+        let mp_base = g.player.mp_max;
+        assert!((g.player.mp_max_eff() - mp_base).abs() < 1e-3, "前置：空商店灵力上限 == 基础值");
+        g.player.mp = 1.0;
+        g.shop = [0, 0, 0, shop::SHOP_MAX_LV];
+        g.sync_shop_bonus();
+        let eff = g.player.mp_max_eff();
+        assert!((eff / mp_base - 1.50).abs() < 1e-3, "满级灵泉灵力上限 ×1.50（{mp_base} → {eff}）");
+        assert!((g.player.mp - 1.0).abs() < 1e-6, "蓝也不许跳（{}）", g.player.mp);
+        // 蓝回复的 clamp 走的是 `mp_max_eff()`：按基础上限回蓝会在 1.50 上限前断供
+        g.player.mp = eff;
+        assert!(g.player.mp > mp_base, "前置：含加成的上限必须高于基础值");
+        g.shop = [0; shop::SHOP_SLOTS];
+        g.sync_shop_bonus();
+        assert!((g.player.mp - mp_base).abs() < 1e-3, "降级后蓝必须被裁到新上限（{eff} → {}）", g.player.mp);
+    }
+
+    /// 升满再降级（等价于读了低等级档）：`hp` 必须被裁进新上限，不许 hp > 上限
+    #[test]
+    fn sync_clamps_hp_into_new_ceiling() {
+        let mut g = fresh();
+        let base = g.player.hp_max;
+        g.shop = [0, shop::SHOP_MAX_LV, 0, 0];
+        g.sync_shop_bonus();
+        let full = g.player.hp_max_eff();
+        assert!(full > base + 1.0, "前置：满级坚韧真实上限必须明显更高（{base} → {full}）");
+        g.player.hp = full; // 满血（含加成）
+        g.shop = [0; shop::SHOP_SLOTS];
+        g.sync_shop_bonus();
+        assert!((g.player.hp_max_eff() - base).abs() < 1e-3, "降级后真实上限回到基础值");
+        assert!(
+            (g.player.hp - base).abs() < 1e-3,
+            "超上限的血必须被裁到新上限（{full} → {}）",
+            g.player.hp
+        );
+        assert!(g.player.hp <= g.player.hp_max_eff() + 1e-3, "裁剪后绝不许可 hp > 上限");
+    }
+
+    /// 走真实入口 `buy_shop`（判定/扣费在 `shop::buy`）：买完三个派生值必须都变
+    #[test]
+    fn buy_then_sync_updates_effective_stats() {
+        let mut g = fresh();
+        g.player.shards = 100_000;
+        let a0 = g.player.atk_power();
+        let h0 = g.player.hp_max_eff();
+        let c0 = g.player.crit_chance(0.0);
+        let m0 = g.player.mp_max_eff();
+        for id in 0..shop::SHOP_SLOTS as u8 {
+            assert_eq!(g.buy_shop(id), Ok(1), "id={id} 钱够就必须买得成");
+        }
+        assert_eq!(g.shop, [1, 1, 1, 1], "四个槽各 1 级");
+        assert_eq!(g.player.shop, [1, 1, 1, 1], "买完必须同步进 Player 的只读镜像");
+        assert!(g.player.atk_power() > a0 + 1e-3, "攻击必须真变大（{a0} → {}）", g.player.atk_power());
+        assert!(g.player.hp_max_eff() > h0 + 1e-3, "真实生命上限必须真变大（{h0} → {}）", g.player.hp_max_eff());
+        assert!(g.player.crit_chance(0.0) > c0 + 1e-6, "暴击率必须真变大（{c0} → {}）", g.player.crit_chance(0.0));
+        assert!(g.player.mp_max_eff() > m0 + 1e-3, "真实灵力上限必须真变大（{m0} → {}）", g.player.mp_max_eff());
+        // 失败路径：满级后 Err("MAX")，魂晶一分都不许扣
+        g.shop = [shop::SHOP_MAX_LV; shop::SHOP_SLOTS];
+        g.sync_shop_bonus();
+        let shards = g.player.shards;
+        assert_eq!(g.buy_shop(0), Err("MAX"), "满级不许再买");
+        assert_eq!(g.player.shards, shards, "满级后一分都不许扣");
+    }
+
+    /// `[shop]` 探针行格式钉死（列义漂了，`XSJ_SHOP_PROBE` 的取证就白跑）
+    #[test]
+    fn shop_probe_line_reads_all_four() {
+        let mut g = fresh();
+        let empty = g.shop_probe_line();
+        assert_eq!(empty, "[shop] lv=0,0,0,0 atk=1.00 hp=1.00 crit=+0.00 mp=1.00", "空商店探针行");
+        g.shop = [shop::SHOP_MAX_LV; shop::SHOP_SLOTS];
+        g.sync_shop_bonus();
+        let full = g.shop_probe_line();
+        assert_eq!(full, "[shop] lv=5,5,5,5 atk=1.30 hp=1.40 crit=+0.10 mp=1.50", "满级探针行");
+        println!("{empty}");
+        println!("{full}");
     }
 }
