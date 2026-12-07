@@ -24,7 +24,7 @@
 
 use macroquad::prelude::*;
 
-use super::{combat, monster, AiState, Game, ItemKind};
+use super::{combat, levels, monster, AiState, Game, ItemKind};
 
 /// 一局分几段；第 3 段完成 = 关底 BOSS
 pub const SEG_COUNT: u8 = 3;
@@ -193,6 +193,8 @@ pub struct RunEnd {
     pub new_combo_rec: bool,
     pub new_kills_rec: bool,
     pub new_time_rec: bool,
+    /// 本局拿到的星级（0..=3；0 = 没通关。已按 max 写进存档第 21 段）
+    pub stars: u8,
 }
 
 impl RunEnd {
@@ -248,6 +250,10 @@ pub(crate) struct RunTrack {
     pub(crate) new_kills_rec: bool,
     /// 本局是首次通关（历史最短通关用时原本为 0）
     pub(crate) first_clear: bool,
+    /// 本局拿到的星级（0..=3；`settle_level_stars` 写一次，`RunEnd` 直接读）
+    pub(crate) level_stars: u8,
+    /// 本局的星级是否已经结算过（一局只算一次：BOSS 倒下那帧 + `end_run` 幂等）
+    pub(crate) level_settled: bool,
     /// **本帧是否已经推进过一段**（`run_tick` 与 `run_on_kill` 两处都会推进，同帧 AoE 多杀
     /// 一次跨两段会让被跨过的段 `seg_times` 记 0）。每帧开头清零，`finish_segment` 置位。
     pub(crate) seg_advanced_frame: bool,
@@ -273,6 +279,8 @@ impl Default for RunTrack {
             new_time_rec: false,
             new_kills_rec: false,
             first_clear: false,
+            level_stars: 0,
+            level_settled: false,
             seg_advanced_frame: false,
         }
     }
@@ -312,9 +320,87 @@ pub fn seg_need_for(seg: u8, monster_target: usize) -> u32 {
     }
 }
 
+/// 第 `level` 关第 `seg` 段的三波击杀需求 —— **从 [`levels::LEVELS`] 表读**，run 里不再写死。
+///
+/// B 批把 8 关表（`kills: [u16; 3]`）做完了，但一局还在用 `seg_need()` 那组常量；
+/// 这里就是那条接线的唯一入口：`run.rs` 只认"关卡表"，表里第 N 关的三波杀数就是它。
+/// 越界关（0/9）兜底第 1 关，绝不 panic（UI/存档都会喂脏值）。
+pub fn seg_need_at(level: u8, seg: u8) -> u32 {
+    let Some(def) = levels::level_def(level) else {
+        // 表外（0/9 这种脏关卡号）：退回旧常量组，行为与接线前一字不差
+        return seg_need_for(seg, usize::MAX);
+    };
+    def.kills[(seg.clamp(1, SEG_COUNT) as usize) - 1] as u32
+}
+
 // ------------------------------------------------------------------ Game 侧实现
 
 impl Game {
+    /// 当前关（`Game::level`）这一段的击杀需求：**关卡表 × 画质档修正**。
+    ///
+    /// 档位修正沿用 [`seg_need_for`] 的老规矩（`monster_target <= 14` 降 3，下限 6）：
+    /// 低配机同屏怪少 → 击杀慢，需求不降就会把一局拖过 12 分钟。
+    pub(crate) fn seg_need_now(&self, seg: u8) -> u32 {
+        let base = seg_need_at(self.level, seg);
+        if self.monster_target <= 14 {
+            (base - 3).max(6)
+        } else {
+            base
+        }
+    }
+
+    /// 本关关底血量倍率（`levels::LevelDef::boss_hp_mul`；越界关兜底 1.0 = 原血量）
+    pub(crate) fn boss_hp_mul_now(&self) -> f32 {
+        levels::level_def(self.level).map(|d| d.boss_hp_mul).unwrap_or(1.0)
+    }
+
+    /// 把刚刷出来的关底 BOSS 血量乘上本关倍率，**不改 `monster::boss_hp_for_game` 的公式本体**
+    /// （那个公式负责"按玩家 DPS 反推 25 秒 TTK"，本批只在它上面乘系数）。
+    fn scale_run_boss(&mut self, id: Option<u32>) -> Option<u32> {
+        let mul = self.boss_hp_mul_now();
+        if let Some(id) = id {
+            if mul > 1.0 {
+                for m in self.monsters.iter_mut() {
+                    if m.id == id {
+                        m.hp *= mul;
+                        m.hp_max *= mul;
+                    }
+                }
+            }
+        }
+        id
+    }
+
+    /// 本局结算关卡星级（**一局只算一次**）：算 `levels::stars_for` → 取 max 写档 → 打一行日志。
+    ///
+    /// 调用点：BOSS 倒下那一帧（[`Game::run_on_kill`]）与一局收尾（[`Game::end_run_with`]）。
+    /// 幂等：`run.level_settled` 一置位就不再算，避免"赢了之后 end_run 又结算一次"把
+    /// 血量/用时口径换成通关后逛图的那一遍（那时 hp 已经回满、run_t 也在涨）。
+    pub(crate) fn settle_level_stars(&mut self) -> u8 {
+        if self.run.level_settled {
+            return self.run.level_stars;
+        }
+        self.run.level_settled = true;
+        let cleared = self.run.boss_down;
+        let hp_frac = if self.player.hp_max > 0.0 {
+            (self.player.hp / self.player.hp_max).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // 用时取"通关定格值"（clear 之后 `run_t` 还会涨，不能拿它算第 3 星）
+        let t = if self.run.cleared_t > 0.0 {
+            self.run.cleared_t
+        } else {
+            self.run_t
+        };
+        let s = self.record_level_result(self.level, cleared, hp_frac, t);
+        self.run.level_stars = s;
+        if s > 0 {
+            self.log(format!("第 {} 关 {}", self.level, "★".repeat(s as usize)));
+        }
+        s
+    }
+
     /// 契约：UI 只读这个。
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     /// 对外显示的"本局用时"：通关后定格在 `cleared_t`，否则实时 `run_t`。
@@ -413,7 +499,9 @@ impl Game {
         self.village.set_revives_left(shrine_lv);
         self.sync_village_bonus();
         self.run.phase = RunPhase::Seg(1);
-        self.run.seg_need = seg_need_for(1, self.monster_target);
+        // 关卡表：三波杀数 / 目标时长 / 关底倍率都从 `levels::LEVELS` 取（见 `seg_need_at`）
+        let def = levels::level_def(self.level).unwrap_or(&levels::LEVELS[0]);
+        self.run.seg_need = self.seg_need_now(1);
         // 本局时钟归零：波次节奏（monster::wave_interval）跟着从"稀疏"重新起步
         self.run_t = 0.0;
         self.run.cleared_t = 0.0;
@@ -423,8 +511,14 @@ impl Game {
         self.combo_max = 0;
         self.banner = None;
         let need = self.run.seg_need;
-        self.show_banner("第 1 关", format!("击杀 {need} 只魔物 · 一局约 10 分钟"));
-        self.log("一局开始：第 1 关");
+        self.show_banner(
+            format!("第 {} 关 · {}", def.id, def.name),
+            format!("击杀 {need} 只魔物 · 目标 {:.0}s", def.par_time),
+        );
+        self.log(format!(
+            "一局开始：第 {} 关「{}」（{} 只 · 目标 {:.0}s · 关底 x{:.2}）",
+            def.id, def.name, need, def.par_time, def.boss_hp_mul
+        ));
     }
 
     /// 结束本局（回村口 / 弹出结算）：记录结算数据并进 `Cleared`。
@@ -442,6 +536,8 @@ impl Game {
         // 先结算个人最佳，再取 summary —— 顺序反了面板会显示"旧最佳 + 本局成绩"，
         // 破纪录时就会出现「连杀 14（最佳 9）」这种自相矛盾。
         self.commit_best_records();
+        // 没通关的收尾直接 0 星（`record_level_result` 不写档）；已通关的这次是幂等 no-op
+        let stars = self.settle_level_stars();
         let s = self.run_summary();
         let state = if s.cleared { "通关" } else { "未通关" };
         let loot_n = s.loot.len();
@@ -477,6 +573,7 @@ impl Game {
             new_combo_rec: s.new_combo_rec,
             new_kills_rec: s.new_kills_rec,
             new_time_rec: s.new_time_rec,
+            stars,
         });
         let ev = self.last_run_end.clone().unwrap_or_default();
         self.log(ev.line());
@@ -497,7 +594,7 @@ impl Game {
                 self.run.seg_t += dt;
                 if self.run.seg_kill == 0 {
                     // 还没开张：需求跟着当前画质档刷新（换档/换机都不吃亏）
-                    self.run.seg_need = seg_need_for(seg, self.monster_target);
+                    self.run.seg_need = self.seg_need_now(seg);
                 }
                 let timeout = self.run.seg_t >= SEG_TIMEOUT;
                 let force = self.run_t >= RUN_FORCE_BOSS_T;
@@ -569,6 +666,9 @@ impl Game {
                     // 也正因为此处结算，`best_run_t` 取的是通关那一刻的用时，
                     // 而不是玩家在 Cleared 状态里继续逛的时间。
                     self.commit_best_records();
+                    // 星级**在通关这一帧**就记账（与个人最佳同一个理由：赢了之后
+                    // `end_run` 不会被调用，玩家直接点「再来一局」）
+                    self.settle_level_stars();
                     let (t, k, c, bt) =
                         (self.run_t, self.run.kills, self.combo_max, self.run.boss_t);
                     let sub = format!(
@@ -588,12 +688,15 @@ impl Game {
     /// 与野外"深渊领主"同一套数值，不另写一套），距离 16~24 格 —— 玩家 3~4 秒就能接上，
     /// 不会因为"BOSS 在 44 格外"把 2 分钟的 BOSS 预算耗在跑路上。**首次**刷出会播报。
     fn spawn_run_boss(&mut self) {
-        self.run.boss_id = monster::spawn_boss_near(self, 16.0, 24.0);
+        let id = monster::spawn_boss_near(self, 16.0, 24.0);
+        // 关底血量 = 原公式（按玩家 DPS 反推 25s TTK）× 本关倍率（第 8 关 ×4.2）
+        self.run.boss_id = self.scale_run_boss(id);
     }
 
     /// 重刷（BOSS 被回收后）：静默版本 —— 不弹 banner、不打日志、不放音效。
     fn spawn_run_boss_silent(&mut self) {
-        self.run.boss_id = monster::spawn_boss_near_quiet(self, 16.0, 24.0);
+        let id = monster::spawn_boss_near_quiet(self, 16.0, 24.0);
+        self.run.boss_id = self.scale_run_boss(id);
     }
 
     /// 段完成：记用时 → 发奖励 → 进下一段 / 刷关底 BOSS。
@@ -634,7 +737,7 @@ impl Game {
         } else {
             let next = seg + 1;
             self.run.phase = RunPhase::Seg(next);
-            self.run.seg_need = seg_need_for(next, self.monster_target);
+            self.run.seg_need = self.seg_need_now(next);
             let need_next = self.run.seg_need;
             self.show_banner(
                 format!("第 {} 关完成", seg),
@@ -749,6 +852,142 @@ mod run_tests {
         }
     }
 
+    // ============================================ B2：关卡接线（8 关表 → 一局）
+
+    /// 把一局推过关底并让 BOSS 倒下（走真实伤害链），返回被啃死的 BOSS 下标
+    fn clear_run(g: &mut Game) {
+        for _ in 1..=SEG_COUNT {
+            let need = g.run_state().seg_need as usize;
+            kill_n(g, need);
+            g.run_tick(0.01);
+        }
+        assert_eq!(g.run_state().phase, 4, "三段打完必须进 Boss 段");
+        let boss_id = g.run.boss_id.expect("关底 BOSS 必须刷出来");
+        let bi = g
+            .monsters
+            .iter()
+            .position(|m| m.id == boss_id && m.kind == MonsterKind::Boss)
+            .expect("BOSS 实体在场");
+        let pp = g.player.pos;
+        combat::damage_monster(g, bi, 1.0e9, false, pp);
+        assert_eq!(g.run_state().phase, 5, "BOSS 倒下 → Cleared");
+    }
+
+    /// ① 三波杀数**从 8 关表读**（第 3 关必须是 [92,118,145]，而不是那份常量组）
+    #[test]
+    fn run_reads_level_kills_from_table() {
+        use crate::game::levels;
+        let mut g = Game::new(0x5EED_2026);
+        g.set_level(3);
+        assert_eq!(g.monster_target, 22, "这条测试按「标准画质档」跑（>14 不做 -3 修正）");
+        assert_eq!(levels::level_def(3).unwrap().kills, [92, 118, 145], "表原文");
+        g.start_run();
+        assert_eq!(g.run_state().seg_need, 92, "第 3 关第 1 波 = 表里的 92");
+        // 逐波走过去，三段需求必须与表逐字对齐
+        for want in [118u32, 145u32] {
+            let need = g.run_state().seg_need as usize;
+            kill_n(&mut g, need);
+            g.run_tick(0.01);
+            assert_eq!(g.run_state().seg_need, want, "下一波需求要等于表里的 {want}");
+        }
+        // 第 1 关是表里的另一组（70/90/110）：接线错了这里就一样短
+        let mut g1 = Game::new(0x5EED_2026);
+        g1.start_run();
+        assert_eq!(g1.run_state().seg_need, 70, "第 1 关第 1 波 = 70");
+        assert_ne!(g.run_state().seg_need, g1.run_state().seg_need, "关卡不同需求必须不同");
+    }
+
+    /// ② 关底血量 = 原公式 × 本关倍率（**公式本体不改**，只在刷出来之后乘系数）
+    #[test]
+    fn boss_hp_scales_with_level_mul() {
+        // 两个同种子的全新实例（玩家数值一字不差）→ `boss_hp_for_game` 的基准相同
+        let mut g1 = Game::new(0x5EED_2026);
+        g1.set_level(1);
+        g1.start_run();
+        let mut g8 = Game::new(0x5EED_2026);
+        g8.set_level(8);
+        g8.start_run();
+        let base1 = monster::boss_hp_for_game(&g1);
+        let base8 = monster::boss_hp_for_game(&g8);
+        assert!((base1 - base8).abs() < 0.01, "同一个玩家 → 基准血量一致");
+
+        g1.spawn_run_boss();
+        g8.spawn_run_boss();
+        let hp_of = |g: &Game| {
+            let id = g.run.boss_id.expect("BOSS 必须刷出来");
+            g.monsters
+                .iter()
+                .find(|m| m.id == id && m.kind == MonsterKind::Boss)
+                .map(|m| (m.hp, m.hp_max))
+                .expect("BOSS 实体在场")
+        };
+        let (hp1, max1) = hp_of(&g1);
+        let (hp8, max8) = hp_of(&g8);
+        assert!((hp1 - base1).abs() < 0.01, "第 1 关倍率 1.0 → 与公式原值一致");
+        assert!(
+            (hp8 / base1 - 4.20).abs() < 0.01,
+            "第 8 关必须乘 4.2（实得 {:.3}）",
+            hp8 / base1
+        );
+        assert!(hp8 > hp1 * 3.0, "第 8 关关底要明显厚于第 1 关（{hp8:.0} vs {hp1:.0}）");
+        assert!((max8 - hp8).abs() < 0.01, "hp_max 也要跟着乘（血条比例不变）");
+        assert!((max1 - hp1).abs() < 0.01);
+    }
+
+    /// ③ 通关 → 星级写进存档（取 max），并随 `RunEnd` 交给结算面板
+    #[test]
+    fn stars_written_to_save_on_clear() {
+        let mut g = Game::new(0x5EED_2026);
+        g.set_level(2);
+        g.start_run();
+        assert_eq!(g.stars[1], 0, "开局没星");
+        clear_run(&mut g); // 满血 + 用时 < par → 3 星
+        assert_eq!(g.stars[1], 3, "满血 + 达标用时 → 第 2 关 3 星");
+        let logged = g
+            .log
+            .iter()
+            .any(|(l, _)| l.contains("第 2 关") && l.contains("★★★"));
+        assert!(logged, "结算要打一行「第 N 关 ★x」，实际日志 {:?}", g.log);
+        // 存档往返（走真实槽位，不是比内存）
+        assert!(g.save_to_slot(1));
+        let d = crate::save::load_slot(1).expect("槽 1 有档");
+        assert_eq!(d.stars[1], 3, "星级进第 21 段");
+        // RunEnd 里带本局星级
+        g.end_run();
+        let ev = g.take_run_end().expect("结算事件");
+        assert_eq!(ev.stars, 3, "RunEnd.stars = 本局星级");
+    }
+
+    /// ④ 星级只升不降：打通一次 3 星之后，再打一局稀烂也不许抹掉
+    #[test]
+    fn stars_never_downgrade() {
+        let mut g = Game::new(0x5EED_2026);
+        g.set_level(1);
+        g.start_run();
+        clear_run(&mut g);
+        assert_eq!(g.stars[0], 3);
+        // 第二局：没通关（BOSS 超时收尾）+ 残血 + 巨慢
+        g.start_run();
+        g.run.boss_down = false;
+        g.player.hp = 1.0;
+        g.run_t = 999.0;
+        g.abort_run("BOSS 未讨伐：超时");
+        assert_eq!(g.stars[0], 3, "打得差也不许把 3 星降下来");
+        // 再记一次更差的成绩（残血 + 超时 = 1 星）：取 max，历史 3 星不动。
+        // 注意这里走**结算入口**而不是再打一局 —— 击杀/BOSS 死亡会触发升级回血，
+        // 手写 hp 会被冲掉，测出来的"残血"是假的。
+        let worse = crate::game::levels::stars_for(
+            crate::game::levels::level_def(1).unwrap(),
+            true,
+            0.1,
+            500.0,
+        );
+        assert_eq!(worse, 1, "残血 + 超时这一局只值 1 星");
+        // 入口返回的是"该关当前星级"（= 存下来的 3），不是本局的 1
+        assert_eq!(g.record_level_result(1, true, 0.1, 500.0), 3, "返回的是历史最好成绩");
+        assert_eq!(g.stars[0], 3, "历史最好成绩不被覆盖");
+    }
+
     /// 一局时长估算（单测专用）：给定击杀速度 / BOSS 等级 / 玩家 DPS，返回估算秒数。
     ///
     /// - 段用时 = `max(需求/击杀速度, SEG_TRAVEL_EST)`，再被 240s 兜底截断；
@@ -762,7 +1001,7 @@ mod run_tests {
         let rate = kill_rate.max(0.05);
         let mut seg_total = 0.0;
         for seg in 1..=SEG_COUNT {
-            let t = (seg_need(seg) as f32 / rate)
+            let t = (seg_need_at(1, seg) as f32 / rate)
                 .max(SEG_TRAVEL_EST)
                 .min(SEG_TIMEOUT);
             seg_total += t;
@@ -779,9 +1018,10 @@ mod run_tests {
         g.start_run();
         let s0 = g.run_state();
         assert_eq!(s0.phase, 1, "开局就在第 1 段");
-        // ⚠ 别把段需求写死：它是可调数值（实测供给 ~1.2 只/秒 → 现在是 100/120/140），
-        // 写死 12/16/20 会让"调节奏"必然打挂测试。
-        let need = seg_need(1) as usize;
+        // ⚠ 别把段需求写死：它现在**由关卡表（`levels::LEVELS`）给出**（第 1 关 = 70/90/110），
+        // 写死具体数字会让"调节奏/调关卡表"必然打挂测试。
+        // B2：需求不再是 `seg_need(1)` 那组常量，而是关卡表第 1 关的第一波（70 只）
+        let need = seg_need_at(1, 1) as usize;
         assert_eq!(s0.seg_need as usize, need, "第 1 段需求 {} 只", need);
         assert_eq!(s0.seg_kill, 0);
 
@@ -795,7 +1035,11 @@ mod run_tests {
         assert_eq!(s1.phase, 2, "打满 {} 只 → 第 2 段", need);
         assert_eq!(s1.seg, 2);
         assert_eq!(s1.seg_kill, 0, "新段计数从 0 开始");
-        assert_eq!(s1.seg_need as usize, seg_need(2) as usize, "第 2 段需求随常数表走");
+        assert_eq!(
+            s1.seg_need as usize,
+            seg_need_at(1, 2) as usize,
+            "第 2 段需求随关卡表走"
+        );
         assert_eq!(s1.kills as usize, need, "本局总击杀累计");
         assert_eq!(s1.loot_names.len(), 1, "段完成必须给 1 件战利品");
         assert!(s1.run_t < 1.0, "全程不到 1 秒（击杀驱动，不是计时驱动）");
@@ -835,7 +1079,7 @@ mod run_tests {
         }
         let s = g.run_state();
         assert_eq!(s.phase, 4, "第 3 段完成 → Boss 阶段");
-        let total: u32 = (1..=SEG_COUNT).map(|x| seg_need(x as u8)).sum();
+        let total: u32 = (1..=SEG_COUNT).map(|x| seg_need_at(1, x as u8)).sum();
         assert_eq!(s.kills, total, "三段共 {} 只（别写死，段需求是可调数值）", total);
         assert_eq!(s.loot_names.len(), 3, "每段一件战利品");
 
@@ -915,7 +1159,7 @@ mod run_tests {
     fn start_run_resets_counters_not_character() {
         let mut g = Game::new(0x5EED_2026);
         g.start_run();
-        kill_n(&mut g, seg_need(1) as usize); // 过一段：拿一件奖励装备
+        kill_n(&mut g, seg_need_at(1, 1) as usize); // 过一段：拿一件奖励装备
         g.run_tick(0.01);
         let lv = g.player.level;
         let (items, weapon, armor, trinket) = (
@@ -933,7 +1177,7 @@ mod run_tests {
         assert_eq!(s.phase, 1);
         assert_eq!(s.seg, 1);
         assert_eq!(s.seg_kill, 0);
-        assert_eq!(s.seg_need as usize, seg_need(1) as usize);
+        assert_eq!(s.seg_need as usize, seg_need_at(1, 1) as usize);
         assert_eq!(s.kills, 0, "本局统计清零");
         assert_eq!(s.combo_max, 0, "最高连杀清零");
         assert!(s.run_t < 0.01, "本局时钟清零");
@@ -1124,7 +1368,7 @@ mod run_tests {
         // 关键：没有全局兜底的话，"三段都吃满 240s 段内兜底" = 720s，加 BOSS 直接破 12 分钟。
         // 全局兜底（600s 直接进 BOSS）就是为这条准备的，所以必须断言它真的被用上。
         let seg_only: f32 = (1..=SEG_COUNT)
-            .map(|s| (seg_need(s) as f32 / 0.02).max(20.0).min(SEG_TIMEOUT))
+            .map(|s| (seg_need_at(1, s) as f32 / 0.02).max(20.0).min(SEG_TIMEOUT))
             .sum();
         // 设计：段内兜底要能在全局兜底之前自然走完 —— 3 × SEG_TIMEOUT 必须 < RUN_FORCE_BOSS_T，
         // 否则第三段的段内兜底永远轮不到（历史 bug：3×240=720 > 600）。

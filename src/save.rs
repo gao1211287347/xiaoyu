@@ -947,6 +947,12 @@ fn decode_slot(s: &str) -> Option<SaveData> {
 struct SlotDb {
     active: u8,
     slots: [Option<SaveData>; SLOT_COUNT],
+    /// 每槽的「当前关」（1..=8）。**不进 [`SaveData`]**，只作为第 21 段尾部子字段
+    /// `"33021000~3"` 的宿主：`SaveData` 的字段集合被 `siege.rs` 的编译期闸门钉死了
+    /// （多一个字段那条测试就编译不过），而 B2 的红线又不许新增第 23 段 —— 于是
+    /// 「当前关」走"既有段的尾部子字段"，内存里挂在槽级而不是档级。
+    /// 缺省/老档 = 1（读不出子字段 ⟺ 第 1 关）。
+    levels: [u8; SLOT_COUNT],
 }
 
 impl Default for SlotDb {
@@ -954,6 +960,7 @@ impl Default for SlotDb {
         Self {
             active: 1,
             slots: [None, None, None],
+            levels: [1; SLOT_COUNT],
         }
     }
 }
@@ -978,11 +985,47 @@ fn encode_db(db: &SlotDb) -> String {
         s.push_str(SLOT_KEYS[i]);
         s.push('=');
         if let Some(d) = &db.slots[i] {
-            s.push_str(&encode_slot(d));
+            // 第 21 段尾部追加"当前关"子字段（`~L`）；`levels[i] == 1` 时与原编码**逐字相同**
+            s.push_str(&encode_slot_at_level(d, db.levels[i]));
         }
         s.push('\n');
     }
     s
+}
+
+/// [`encode_slot`] + 第 21 段尾部的「当前关」子字段（`"33021000~3"`）。
+///
+/// `level <= 1` 时**直接返回 `encode_slot` 的结果**：老档没有这个子字段 ⟺ 第 1 关，
+/// 两种表示只留一种（新档/老档字节数一致，逐段单测的期望串也不用改）。
+fn encode_slot_at_level(d: &SaveData, level: u8) -> String {
+    let body = encode_slot(d);
+    if level <= 1 {
+        return body;
+    }
+    let parts: Vec<&str> = body.split('|').collect();
+    let mut out = String::with_capacity(body.len() + 2);
+    for (i, p) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push('|');
+        }
+        if i == SEG_STARS {
+            out.push_str(&crate::game::levels::stars_seg_with_level(p, level));
+        } else {
+            out.push_str(p);
+        }
+    }
+    out
+}
+
+/// 从**整槽编码串**里取「当前关」（1..=8）：取第 21 段、读尾部子字段。
+///
+/// 老档/缺段 → 1；`decode_slot` 那条路不看这个子字段（星级解析遇到非数字就停，
+/// 8 位星级读完后 `~L` 一律被忽略），所以这里单独读一次，互不影响。
+fn level_of_slot_encoding(val: &str) -> u8 {
+    val.split('|')
+        .nth(SEG_STARS)
+        .map(crate::game::levels::level_from_stars_seg)
+        .unwrap_or(1)
 }
 
 fn parse_db(raw: &str) -> Option<SlotDb> {
@@ -1003,6 +1046,8 @@ fn parse_db(raw: &str) -> Option<SlotDb> {
         } else if let Some(i) = SLOT_KEYS.iter().position(|k| *k == key) {
             if !val.is_empty() {
                 db.slots[i] = decode_slot(val);
+                // 同一条编码串里的第 21 段尾部子字段（`~L`）；老档 → 1
+                db.levels[i] = level_of_slot_encoding(val);
             }
         }
     }
@@ -1104,6 +1149,33 @@ pub fn store_slot(n: u8, d: &SaveData) {
     write_db(&db);
 }
 
+/// 写某槽并**带上当前关**（第 21 段尾部的 `~L` 子字段，见 [`load_slot_level`]）。
+///
+/// 与 [`store_slot`] 的唯一区别：它同时把该槽的「当前关」落盘。`Game::save_to_slot` /
+/// `Game::autosave` 走这一条（关卡进度要跟着存档走），`store_slot` 保留给"不知道关卡"的调用方
+/// （不传就沿用该槽已有的值，绝不把第 5 关悄悄退回第 1 关）。
+pub fn store_slot_with_level(n: u8, d: &SaveData, level: u8) {
+    let Some(i) = slot_index(n) else {
+        return;
+    };
+    let mut db = load_db();
+    db.slots[i] = Some(d.clone());
+    db.levels[i] = level.clamp(1, crate::game::levels::LEVEL_COUNT as u8);
+    db.active = n.clamp(1, SLOT_COUNT as u8);
+    write_db(&db);
+}
+
+/// 读某槽的「当前关」（1..=8）：老档/空槽 → **1**。
+///
+/// 这是 [`store_slot_with_level`] 的逆操作：`Game::load_from_slot` 在读档后用它对
+/// [`crate::game::Game::level`] 赋值（星级走 `SaveData::stars`，两者互不干扰）。
+pub fn load_slot_level(n: u8) -> u8 {
+    let Some(i) = slot_index(n) else {
+        return 1;
+    };
+    load_db().levels[i].clamp(1, crate::game::levels::LEVEL_COUNT as u8)
+}
+
 /// 删某槽（1..=3）。删的是当前槽时保持 active 指针不变（变成空槽）。
 pub fn delete_slot(n: u8) {
     let Some(i) = slot_index(n) else {
@@ -1111,6 +1183,8 @@ pub fn delete_slot(n: u8) {
     };
     let mut db = load_db();
     db.slots[i] = None;
+    // 关卡进度跟着档一起删（否则"空槽"里还留着上一档的第 7 关）
+    db.levels[i] = 1;
     write_db(&db);
 }
 
@@ -1409,6 +1483,11 @@ mod tests {
         assert_eq!(f[SEG_STARS], "33021000", "第 21 段 = 一位一关");
         assert_eq!(f[SEG_SHOP], "2,0,1,3", "第 22 段 = a,b,c,d");
 
+        // 取证据：`--nocapture` 时打出这三段的实际编码（报告/回归对照用）
+        println!(
+            "[save-seg] skills={} stars={} shop={}",
+            f[SEG_SKILLS], f[SEG_STARS], f[SEG_SHOP]
+        );
         let back = decode_slot(&line).expect("22 段整档要能解码");
         assert_eq!(back.skills, d.skills, "技能树往返一致");
         assert_eq!(back.stars, d.stars, "星级往返一致");

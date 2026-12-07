@@ -1375,6 +1375,13 @@ pub struct Game {
     pub stars: [u8; levels::LEVEL_COUNT],
     /// 商店永久强化等级（`crate::save::SHOP_SLOTS` 项；本批占位全 0）
     pub shop: [u8; crate::save::SHOP_SLOTS],
+    // ---- 当前关（B2：一局要读关卡表了）----
+    //
+    // 1..=8，`Game::new` = 1。**跨局永久、进存档**：但它不是 `SaveData` 的新字段
+    // （`siege.rs` 的编译期闸门钉死了字段集合），而是塞进既有第 21 段尾部的子字段
+    // `"33021000~3"` —— 段数仍是 22，老档（无子字段）读出来 = 1。
+    // 写盘走 `save::store_slot_with_level`，读盘走 `save::load_slot_level`。
+    pub level: u8,
     /// 最近一次「背包满 → 丢东西」的可读记录（A2 拾取丢旧件 / A3 读档截断）。
     /// `None` = 本局还没发生过丢弃。**只提供数据**，UI 下一批自己读来提示。
     pub last_bag_drop: Option<BagDrop>,
@@ -1491,6 +1498,7 @@ impl Game {
             skills: skills::Skills::default(),
             stars: [0; levels::LEVEL_COUNT],
             shop: [0; crate::save::SHOP_SLOTS],
+            level: 1,
             last_bag_drop: None,
             last_run_end: None,
         };
@@ -3131,6 +3139,25 @@ impl Game {
         levels::cleared_count(&self.stars)
     }
 
+    /// 切换当前关（clamp 到 1..=8）。**不会**替玩家验证解锁 —— 那是 [`Game::can_play`]
+    /// 的事，UI 想拦就拦，数据层不偷偷改关卡（不然读档/调试都测不了后面的关）。
+    pub fn set_level(&mut self, lv: u8) {
+        self.level = lv.clamp(1, levels::LEVEL_COUNT as u8);
+    }
+
+    /// 解锁链的唯一出口：**最高可玩关**（首关恒开，第 N 关要求第 N-1 关 ≥1 星）。
+    ///
+    /// 只读，不碰 UI：关卡选择列表按它标"锁"。它就是
+    /// [`levels::unlocked_level`] 的薄封装（run/UI 共用同一条判定）。
+    pub fn next_level(&self) -> u8 {
+        levels::unlocked_level(&self.stars)
+    }
+
+    /// 第 `lv` 关现在能不能打：表里有这一关 **且** 已在解锁链里。
+    pub fn can_play(&self, lv: u8) -> bool {
+        levels::level_def(lv).is_some() && lv <= self.next_level()
+    }
+
     /// 记一关的成绩（**唯一允许改 `stars` 的入口**）。
     ///
     /// 取 max、**不降级**：重复打同一关打得再差也不会把历史星级抹掉
@@ -3179,24 +3206,34 @@ impl Game {
     /// `[level]` 探针行（**纯函数**，native 探针与单测共用同一条格式）。
     ///
     /// ```
-    /// [level] id=3 stars=6 next=4 skills=5/12 shop=0,0,0,0
+    /// [level] cur=3 next=4 stars=33021000 skills=5/12 shop=0,0,0,0 kills=[92,118,145] par=102
     /// ```
-    /// 列义：`id` = 当前所在关（已通关数，至少 1）；`stars` = 8 关星级合计；
-    /// `next` = 最高可玩关（解锁链的产物）；`skills` = 已解锁 / 总数；
-    /// `shop` = 四项商店强化等级。
+    /// 列义：`cur` = 当前正在打的关（[`Game::level`]）；`next` = 最高可玩关（解锁链）；
+    /// `stars` = 8 关星级**明细**（一位一关，`"33021000"` 这种）；`skills` = 已解锁 / 总数；
+    /// `shop` = 四项商店强化等级；`kills` = 本关三波杀数（关卡表原文，未按画质档修正）；
+    /// `par` = 本关 ★★★ 的目标用时。
     pub fn level_probe_line(&self) -> String {
-        let total = levels::total_stars(&self.stars);
+        let def = levels::level_def(self.level).unwrap_or(&levels::LEVELS[0]);
+        let stars: String = self
+            .stars
+            .iter()
+            .map(|&s| (b'0' + s.min(levels::STAR_MAX)) as char)
+            .collect();
         format!(
-            "[level] id={} stars={} next={} skills={}/{} shop={},{},{},{}",
-            self.cleared_levels().max(1),
-            total,
-            self.unlocked_level(),
+            "[level] cur={} next={} stars={} skills={}/{} shop={},{},{},{} kills=[{},{},{}] par={:.0}",
+            self.level,
+            self.next_level(),
+            stars,
             self.skills.unlocked_count(),
             skills::SKILLS.len(),
             self.shop[0],
             self.shop[1],
             self.shop[2],
-            self.shop[3]
+            self.shop[3],
+            def.kills[0],
+            def.kills[1],
+            def.kills[2],
+            def.par_time
         )
     }
 
@@ -3353,7 +3390,8 @@ impl Game {
     pub fn save_to_slot(&mut self, n: u8) -> bool {
         let n = n.clamp(1, crate::save::SLOT_COUNT as u8);
         let d = self.save_snapshot();
-        crate::save::store_slot(n, &d);
+        // 第 21 段尾部子字段 `~L`：当前关跟着存档走（老档没有它就是第 1 关）
+        crate::save::store_slot_with_level(n, &d, self.level);
         crate::save::set_active_slot(n);
         self.slot = n;
         true
@@ -3370,7 +3408,7 @@ impl Game {
         }
         let n = self.slot.clamp(1, crate::save::SLOT_COUNT as u8);
         let d = self.save_snapshot();
-        crate::save::store_slot(n, &d);
+        crate::save::store_slot_with_level(n, &d, self.level);
     }
 
     /// 切槽读档：先把当前状态写回当前槽（仅当它真的来自某个槽）→ 重置世界 → 载入目标槽。
@@ -3391,6 +3429,9 @@ impl Game {
         self.slot = n;
         self.reset_world_state();
         self.apply_save(&d);
+        // 当前关不跟 `SaveData` 走（它不是档字段），从第 21 段尾部子字段读回来：
+        // 老档/无子字段 → 1。**必须在 `apply_save` 之后**（先把星级装回来，再定关）。
+        self.set_level(crate::save::load_slot_level(n));
         self.state_from_slot = Some(n); // 载入成功：从现在起内存状态可安全写盘
         self.save_to_slot(n);
         self.log(format!("已载入 {n} 号存档"));
@@ -3426,6 +3467,7 @@ impl Game {
         self.skills = skills::Skills::default();
         self.stars = [0; levels::LEVEL_COUNT];
         self.shop = [0; crate::save::SHOP_SLOTS];
+        self.level = 1;
         self.reset_world_state();
         self.save_to_slot(n);
         self.state_from_slot = Some(n); // 新档就是该槽的状态：此后 autosave 可写
@@ -4401,8 +4443,8 @@ mod save_slot_tests {
         let line = g.level_probe_line();
         assert_eq!(
             line,
-            "[level] id=2 stars=6 next=3 skills=5/12 shop=0,0,0,0",
-            "探针行格式与列义不许漂"
+            "[level] cur=1 next=3 stars=33000000 skills=5/12 shop=0,0,0,0 kills=[70,90,110] par=90",
+            "探针行格式与列义不许漂（B2：cur/星级明细/kills/par）"
         );
         assert!(line.starts_with("[level] "), "探针前缀");
         println!("{line}");

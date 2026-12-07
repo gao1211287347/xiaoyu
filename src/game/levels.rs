@@ -157,6 +157,61 @@ pub fn cleared_count(max_star_of: &[u8; LEVEL_COUNT]) -> u8 {
     max_star_of.iter().filter(|&&s| s >= 1).count() as u8
 }
 
+// ------------------------------------------------ 第 21 段尾部子字段：当前关
+
+/// 存档第 21 段里"当前关"**子字段**的分隔符：`"33021000~3"`。
+///
+/// **为什么不是 `|`**：`|` 是 `save.rs` 的**段分隔符**（`blob.split('|')`），把它塞进第 21 段
+/// 会被切成两段 —— 22 段变 23 段，`SEG_SHOP` 直接读错（B 批在技能段已经踩过同一次坑，
+/// 那时的解法是把 `|` 换成 `~`）。所以子字段沿用 `~`：段数不变、老档同形。
+pub const LEVEL_SUB_SEP: char = '~';
+
+/// 给第 21 段的**段体**追加当前关：`"33021000"` + `3` → `"33021000~3"`。
+///
+/// `level <= 1` 原样返回：**老档（没有这个子字段）读出来就是第 1 关**，
+/// 而没有子字段 ⟺ 第 1 关 —— 两种表示只留一种，新档/老档字节数一致。
+pub fn stars_seg_with_level(body: &str, level: u8) -> String {
+    let lv = level.clamp(1, LEVEL_COUNT as u8);
+    if lv <= 1 {
+        return body.to_string();
+    }
+    let mut out = String::with_capacity(body.len() + 2);
+    out.push_str(body);
+    out.push(LEVEL_SUB_SEP);
+    // 一位一关：`1..=8`，`b'0' + 值`
+    out.push((b'0' + lv) as char);
+    out
+}
+
+/// 从第 21 段的段体取当前关：无 `~L` 子字段 → **1**；脏值夹到 `1..=LEVEL_COUNT`。
+///
+/// 容错与星级解析同一套：`""` / `"-"` / `"~"` / `"33021000~x"` 一律退回 1（绝不 panic）。
+pub fn level_from_stars_seg(body: &str) -> u8 {
+    let Some((_, tail)) = body.split_once(LEVEL_SUB_SEP) else {
+        return 1;
+    };
+    let mut n: u32 = 0;
+    let mut got = false;
+    for c in tail.chars() {
+        match c.to_digit(10) {
+            Some(d) => {
+                n = n.saturating_mul(10).saturating_add(d);
+                got = true;
+            }
+            // 数字后面还有脏字符（`"33021000~3x"`）就停：前缀已经解析出来了
+            None => {
+                if got {
+                    break;
+                }
+            }
+        }
+    }
+    if !got {
+        return 1;
+    }
+    n.clamp(1, LEVEL_COUNT as u32) as u8
+}
+
 #[cfg(test)]
 mod levels_tests {
     use super::*;
