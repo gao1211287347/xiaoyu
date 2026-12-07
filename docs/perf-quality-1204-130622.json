@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "stamp": "1204-130622",
+  "commit": "nogit",
+  "frames": 180,
+  "repeat": 3,
+  "size": "896x414",
+  "fight": true,
+  "art_tier": 1,
+  "env": {
+    "runner": "xvfb-run + native release",
+    "gl": "Mesa llvmpipe (software)",
+    "caveat": "软件渲染，帧率仅供同机版本间相对比较，不可当真机帧率",
+    "log_cap_bytes": 65536
+  },
+  "binary": { "path": "target/release/xsj", "bytes": 3091120, "mtime": "12-04 13:06:22" },
+  "sizes": { "wasm_bytes": 2696667 },
+  "runs": [
+    {"quality":0,"name":"Standard","ok":true,"fps":37,"lights":11,"tris":15702,"chunks":9,"mobs":24,"rss_kb":396128,"gfx_en":"true","gfx_q":0,"art_quality":0.55,"day":0.24,"fps_delta_pct":0.0},
+    {"quality":1,"name":"HD","ok":true,"fps":43,"lights":7,"tris":15702,"chunks":9,"mobs":24,"rss_kb":416676,"gfx_en":"true","gfx_q":1,"art_quality":0.55,"day":0.24,"fps_delta_pct":16.2},
+    {"quality":2,"name":"Ultra","ok":true,"fps":43,"lights":7,"tris":15702,"chunks":9,"mobs":24,"rss_kb":398392,"gfx_en":"true","gfx_q":2,"art_quality":0.55,"day":0.24,"fps_delta_pct":16.2}
+  ]
+}

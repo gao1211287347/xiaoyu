@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "stamp": "1205-001802",
+  "commit": "nogit",
+  "frames": 60,
+  "repeat": 3,
+  "threshold_pct": 12,
+  "compare_to": "1205-001558",
+  "binary_mtime": "12-05 00:12:14",
+  "env": { "runner": "xvfb-run + native release", "gl": "Mesa llvmpipe (software)", "tier_pinned": 1,
+           "caveat": "软件 GL 绝对帧率无意义，只比同机前后两次的相对变化" },
+  "verdict": "PASS",
+  "cases": [
+    {"case":"portrait_q1","size":"414x896","quality":1,"ok":true,"fps":37,"wall_ms":2097,"wall_min":2097,"wall_max":2242,"fps_min":34,"fps_max":37,"tris":15702,"lights":9,"scene":0.75,"chunks":9,"mobs":22,"rss_kb":274092,"delta_pct":-27.6}
+  ]
+}

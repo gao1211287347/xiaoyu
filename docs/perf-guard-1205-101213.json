@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "stamp": "1205-101213",
+  "commit": "nogit",
+  "frames": 60,
+  "repeat": 2,
+  "threshold_pct": 12,
+  "compare_to": "1205-034331",
+  "build": "1205-090820",
+  "note": "视野放宽（竖屏 18 格）+ 帧率专项 -19.3% + begin_frame 改 glClear",
+  "local_wasm": { "bytes": 2851275, "md5": "fb64232c409e594f24e9cd3ad7dff955" },
+  "binary_mtime": "12-05 10:11:16",
+  "env": { "runner": "xvfb-run + native release", "gl": "Mesa llvmpipe (software)", "tier_pinned": 1,
+           "caveat": "软件GL绝对帧率无意义；同码不同时刻实测 spread 可达 2~4 倍(邻居负载)，跨时段比较先看 spread 是否重叠，否则只在同场次内比" },
+  "verdict": "PASS",
+  "cases": [
+    {"case":"phone_q0","size":"1242x2688","quality":0,"ok":true,"fps":13,"wall_ms":5561,"wall_min":5561,"wall_max":5695,"fps_min":12,"fps_max":13,"tris":15702,"lights":12,"scene":0.44,"chunks":9,"mobs":24,"rss_kb":365204,"delta_pct":5.4},
+    {"case":"phone_q1","size":"1242x2688","quality":1,"ok":true,"fps":13,"wall_ms":6385,"wall_min":6385,"wall_max":7309,"fps_min":10,"fps_max":13,"tris":15702,"lights":10,"scene":0.44,"chunks":9,"mobs":24,"rss_kb":367672,"delta_pct":-18.8},
+    {"case":"phone_q2","size":"1242x2688","quality":2,"ok":true,"fps":10,"wall_ms":7471,"wall_min":7471,"wall_max":7695,"fps_min":9,"fps_max":10,"tris":15702,"lights":11,"scene":0.89,"chunks":9,"mobs":24,"rss_kb":391924,"delta_pct":-13.3},
+    {"case":"portrait_q1","size":"414x896","quality":1,"ok":true,"fps":51,"wall_ms":1550,"wall_min":1550,"wall_max":1611,"fps_min":51,"fps_max":52,"tris":15702,"lights":11,"scene":0.67,"chunks":9,"mobs":20,"rss_kb":258476,"delta_pct":-3.9},
+    {"case":"phone_portrait_q2","size":"414x896","quality":2,"ok":true,"fps":56,"wall_ms":1746,"wall_min":1746,"wall_max":1846,"fps_min":56,"fps_max":56,"tris":15702,"lights":13,"scene":0.67,"chunks":9,"mobs":22,"rss_kb":272912,"delta_pct":3.8}
+  ]
+}

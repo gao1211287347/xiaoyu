@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "stamp": "1204-085539",
+  "commit": "nogit",
+  "frames": 180,
+  "env": { "runner": "xvfb-run+native", "sim": "w", "fight": true, "log_cap_bytes": 65536 },
+  "sizes": { "native_bin_bytes": 3091120, "wasm_bytes": 2665270 },
+  "landscape": { "tag":"landscape","size":"896x414","ok":1,"fps":54,"tris":15702,"chunks":9,"mobs":24,"rss":501108,"tier":1,"chests":4,"portals":2 },
+  "portrait": { "tag":"portrait","size":"414x896","ok":1,"fps":47,"tris":15702,"chunks":9,"mobs":24,"rss":483688,"tier":1,"chests":4,"portals":2 }
+}

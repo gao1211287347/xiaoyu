@@ -1,0 +1,2977 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#14121c" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<title>小雨世界 · XIAOYU WORLD</title>
+<link rel="manifest" href="manifest.json" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="小雨世界" />
+<meta name="application-name" content="小雨世界" />
+<style>
+  html, body { margin:0; padding:0; width:100%; height:100%; height:100dvh; overflow:hidden; background:#14121c;
+    -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent;
+    -webkit-touch-callout:none; touch-action:none; overscroll-behavior:none; }
+  #glcanvas { display:block; width:100vw; height:100vh; height:100dvh; image-rendering:pixelated;
+    touch-action:none; outline:none; }
+  /* 加载遮罩 */
+  #boot { display:none; position:fixed; inset:0; display:none; flex-direction:column; align-items:center;
+    justify-content:center; gap:16px; background:#14121c; z-index:20; transition:opacity .3s steps(3); }
+  #boot.hide { opacity:0; pointer-events:none; }
+  #boot .logo { font:700 26px/1.2 "Courier New", monospace; letter-spacing:6px; color:#e6b422;
+    text-shadow:3px 3px 0 #6b4a00; }
+  #boot .sub { font:400 12px/1.4 "Courier New", monospace; letter-spacing:3px; color:#8f87a8; }
+  #boot .bar { width:min(320px, 62vw); height:12px; border:2px solid #4a4458; background:#1d1a28; position:relative; }
+  #boot .bar i { position:absolute; top:2px; bottom:2px; left:2px; width:0%; background:#c0392b;
+    transition:width .18s steps(4); }
+  #boot .pct { font:700 12px/1 monospace; color:#8f87a8; letter-spacing:2px; }
+  #boot .hint { font:400 11px/1.6 "Courier New", monospace; color:#5d5670; }
+  #retry-btn { position:fixed; left:50%; bottom:12%; transform:translateX(-50%); z-index:31;
+    display:none; padding:10px 22px; background:#c0392b; color:#fff2e0; border:2px solid #6b1f16;
+    font:700 14px/1 "Courier New",monospace; letter-spacing:.1em; border-radius:4px; }
+  #diag-panel { position:fixed; left:6px; bottom:6px; z-index:29; display:none;
+    max-width:96vw; padding:8px 10px; background:rgba(8,7,13,.94); border:2px solid #4a4458;
+    border-radius:4px; color:#9fe8b0; font:400 10px/1.5 "Courier New",monospace; white-space:pre; }
+  #err { position:fixed; inset:0; display:none; padding:20px; z-index:30; overflow:auto;
+    background:#1a0f12; color:#ff9a8a; font:12px/1.6 "Courier New",monospace; white-space:pre-wrap; }
+  /* iOS 添加到主屏幕提示 */
+  #ios-hint { position:fixed; left:50%; bottom:14px; transform:translateX(-50%); z-index:27;
+    display:none; max-width:92vw; padding:10px 14px; background:rgba(20,18,28,.95);
+    border:2px solid #4a4458; border-radius:6px; color:#e8d8b0;
+    font:400 11px/1.5 "Courier New",monospace; text-align:center; }
+  #ios-hint b { color:#e6b422; }
+
+  /* ---------------- 存档槽 ---------------- */
+  #slots { position:fixed; inset:0; z-index:27; background:#0b0912; display:none;
+    flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:16px; }
+  #slots.on { display:flex; }
+  #slots.hide { opacity:0; pointer-events:none; transition:opacity .25s steps(4); }
+  #slots .sl-title { font:700 clamp(18px,5vw,26px)/1.2 "Courier New",monospace;
+    letter-spacing:.2em; color:#e6b422; text-shadow:3px 3px 0 #6b4a00; }
+  #slots .sl-cards { display:flex; flex-direction:column; gap:10px; width:min(94vw,440px); }
+  #slots .sl-card { display:flex; align-items:center; gap:12px; padding:12px 14px;
+    border:2px solid #3a3450; border-radius:6px; background:#161222; }
+  #slots .sl-card.has { border-color:#5a4a78; }
+  #slots .sl-badge { width:44px; height:44px; border-radius:50%; background:#1f1a30;
+    border:2px solid #e6b422; display:flex; align-items:center; justify-content:center;
+    color:#e6b422; font:700 16px/1 "Courier New",monospace; }
+  #slots .sl-card.has .sl-badge { background:#2a2338; }
+  #slots .sl-info { flex:1; display:flex; flex-direction:column; gap:3px; }
+  #slots .sl-name { font:700 14px/1.2 "Courier New",monospace; color:#e8d8b0; }
+  #slots .sl-meta { font:400 10px/1.3 "Courier New",monospace; color:#8f87a8; }
+  #slots .sl-act { font:700 11px/1 "Courier New",monospace; color:#c0392b; }
+  #slots .sl-card.has .sl-act { color:#7ed08a; }
+  #slots .sl-tip { font:400 10px/1.5 "Courier New",monospace; color:#6f6688; text-align:center; }
+  #slots .sl-account { font:400 10px/1.5 "Courier New",monospace; color:#8f87a8;
+    letter-spacing:.1em; text-align:center; margin-top:-6px; }
+  #slots .sl-account.on { color:#7ed08a; }
+  #slots .sl-account.off { color:#e6b422; }
+  /* 角色来源未知（登录态但拿不到 chars）时的锁定态：只读，别诱导新建覆盖 */
+  #slots .sl-card.locked { border-color:#3a3450; opacity:.72; }
+  #slots .sl-card.locked .sl-act { color:#6f6688; }
+  #slots .sl-card.locked .sl-badge { border-color:#4a4458; color:#6f6688; }
+
+  /* 待同步角标（不打扰：左上角小字，只在真没传上去时出现） */
+  #sync-flag { position:fixed; left:8px; top:8px; z-index:14; display:none;
+    padding:4px 8px; background:rgba(20,18,28,.72); border:2px solid #4a4458; border-radius:4px;
+    color:#e6b422; font:400 10px/1.2 "Courier New",monospace; pointer-events:none; }
+  #sync-flag.on { display:block; }
+
+  /* 轻提示（同步错误 / 过期提示）：自动消失，不挡操作 */
+  #toast { position:fixed; left:50%; bottom:58px; transform:translateX(-50%); z-index:30;
+    display:none; max-width:90vw; padding:9px 14px; background:rgba(20,18,28,.96);
+    border:2px solid #4a4458; border-radius:6px; color:#e8d8b0;
+    font:400 11px/1.5 "Courier New",monospace; text-align:center; }
+  #toast.on { display:block; }
+
+  /* 设置入口与面板 */
+  #gear-btn { position:fixed; right:88px; top:8px; z-index:13; width:34px; height:34px;
+    background:rgba(20,18,28,.55); border:2px solid #4a4458; color:#e8d8b0; font:15px/30px monospace;
+    text-align:center; padding:0; border-radius:4px; opacity:.55; }
+  #gear-btn:active { opacity:1; }
+  #settings { position:fixed; inset:0; z-index:28; display:none; flex-direction:column;
+    align-items:center; justify-content:center; gap:12px; background:rgba(8,7,13,.96); padding:18px;
+    overflow-y:auto; }
+  #settings.on { display:flex; }
+  #settings #st-x { position:absolute; right:14px; top:14px; width:40px; height:40px;
+    background:rgba(40,24,28,.9); border:2px solid #6b1f16; color:#e8b0a0; font:700 18px/34px monospace;
+    border-radius:6px; text-align:center; padding:0; }
+  #settings #st-x:active { background:#c0392b; color:#fff; }
+  #settings .st-title { font:700 clamp(18px,5vw,24px)/1.2 "Courier New",monospace;
+    letter-spacing:.2em; color:#e6b422; text-shadow:3px 3px 0 #6b4a00; margin-bottom:6px; }
+  #settings .st-row { display:flex; align-items:center; gap:10px; width:min(92vw,420px); }
+  #settings .st-row label { flex:0 0 48px; font:400 11px/1 "Courier New",monospace; color:#9c92b4; }
+  #settings .st-opts { display:flex; gap:6px; flex-wrap:wrap; }
+  #settings .st-opt { padding:7px 12px; border:2px solid #3a3450; border-radius:4px;
+    background:#1a1628; color:#cfc6e0; font:700 11px/1 "Courier New",monospace; }
+  #settings .st-opt.sel { border-color:#e6b422; color:#e6b422; background:#2a2338; }
+  #settings .st-actions { display:flex; gap:10px; margin-top:8px; }
+  #settings .st-actions button { padding:9px 14px; border:2px solid #6b1f16; border-radius:4px;
+    background:#3a1f1c; color:#e8b0a0; font:700 11px/1 "Courier New",monospace; }
+  #settings .st-about { font:400 10px/1.6 "Courier New",monospace; color:#6f6688;
+    text-align:center; margin-top:6px; }
+  #settings #st-close { margin-top:4px; padding:11px 30px; background:#c0392b; color:#fff2e0;
+    border:2px solid #6b1f16; border-radius:4px; font:700 13px/1 "Courier New",monospace;
+    letter-spacing:.14em; }
+
+  /* ---------------- 角色创建 ---------------- */
+  #creator { position:fixed; inset:0; z-index:27; background:#0b0912; display:none;
+    flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:16px;
+    overflow-y:auto; touch-action:pan-y; }
+  #creator.on { display:flex; }
+  #creator.hide { opacity:0; pointer-events:none; transition:opacity .25s steps(4); }
+  #cc-preview { image-rendering:pixelated; background:#15121f; border:2px solid #3a3450;
+    border-radius:4px; }
+  #creator .cc-title { font:700 clamp(18px,5vw,26px)/1.2 "Courier New",monospace;
+    letter-spacing:.18em; color:#e6b422; text-shadow:3px 3px 0 #6b4a00; }
+  #creator .cc-row { display:flex; align-items:center; gap:10px; width:min(92vw,420px); }
+  #creator .cc-row label { flex:0 0 46px; font:400 11px/1 "Courier New",monospace; color:#9c92b4; }
+  #creator .cc-opts { display:flex; gap:6px; flex-wrap:wrap; }
+  #creator .cc-opt { width:34px; height:34px; border:2px solid #3a3450; border-radius:4px;
+    display:flex; align-items:center; justify-content:center; color:#cfc6e0;
+    font:700 11px/1 "Courier New",monospace; background:#1a1628; }
+  #creator .cc-opt.sel { border-color:#e6b422; background:#2a2338; color:#e6b422;
+    box-shadow:0 0 0 2px rgba(230,180,34,.25); }
+  #creator .cc-opt.sw { border-radius:50%; }
+  #creator #cc-name { flex:1; padding:8px 10px; background:#1a1628; border:2px solid #3a3450;
+    border-radius:4px; color:#e8d8b0; font:700 13px/1 "Courier New",monospace; }
+  #creator #cc-start { margin-top:10px; padding:12px 34px; background:#c0392b; color:#fff2e0;
+    border:2px solid #6b1f16; border-radius:4px; font:700 15px/1 "Courier New",monospace;
+    letter-spacing:.16em; }
+  #creator .cc-tip { font:400 10px/1.5 "Courier New",monospace; color:#6f6688; }
+
+  /* ---------------- 加载页（大型游戏式） ---------------- */
+  #loading { position:fixed; inset:0; z-index:26; background:#08070d; display:none;
+    flex-direction:column; align-items:center; justify-content:center; gap:14px; }
+  #loading.on { display:flex; }
+  #loading.hide { opacity:0; pointer-events:none; transition:opacity .5s steps(8); }
+  #loading .l-logo { font:700 clamp(24px,7vw,44px)/1.1 "Courier New",monospace; letter-spacing:.16em;
+    color:#e6b422; text-shadow:3px 3px 0 #6b4a00, 6px 6px 0 rgba(0,0,0,.5);
+    animation:lglow 2.4s steps(12) infinite; }
+  @keyframes lglow { 0%,100%{opacity:1} 50%{opacity:.72} }
+  #loading .l-sub { font:400 clamp(9px,2.4vw,13px)/1 "Courier New",monospace;
+    letter-spacing:.5em; color:#8f87a8; opacity:.85; }
+  #loading .l-bar { margin-top:8vh; width:min(62vw,420px); height:12px; border:2px solid #3a3450;
+    background:#131020; position:relative; }
+  #loading .l-bar i { position:absolute; top:2px; bottom:2px; left:2px; width:0%;
+    background:linear-gradient(90deg,#8e2b20,#c0392b); transition:width .2s steps(5); }
+  #loading .l-row { display:flex; gap:14px; align-items:center;
+    font:700 11px/1 monospace; color:#a99ec0; letter-spacing:.14em; }
+  #loading #l-pct { color:#e6b422; min-width:3.2em; text-align:right; }
+
+  /* ---------------- ① logo 页（黑底白字「傲绝」）----------------
+     质感全靠排版：系统字体栈 + 大字距 + 淡入 + 极轻的白色外发光 + 细分隔线。
+     零外链（不引字体/图片/JS），弱网与离线都必须 100% 显示正确。
+     海报 canvas #cover-art 仍在 DOM 里（verify-page 要这个 id、paintPoster 也还在画），
+     但 logo 阶段不显示它 —— 这一页必须纯黑。 */
+  #cover { position:fixed; inset:0; z-index:25; background:#000; display:flex;
+    align-items:center; justify-content:center; overflow:hidden; }
+  #cover.hide { opacity:0; pointer-events:none; transition:opacity .45s ease; }
+  #cover-art { position:absolute; inset:0; width:100%; height:100%; height:100dvh; display:none;
+    image-rendering:pixelated; image-rendering:crisp-edges; pointer-events:none; }
+  #cover-ui { position:relative; z-index:2; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:13px; padding:0 20px; pointer-events:none; }
+  #cover .c-title {
+    font-family:"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Source Han Sans SC",
+      "Microsoft YaHei",-apple-system,"Segoe UI",Roboto,sans-serif;
+    font-size:clamp(46px,15vw,104px); font-weight:700; line-height:1.06;
+    letter-spacing:.46em; padding-left:.46em;  /* 字距会把整行推右，补齐回来 */
+    color:#fff; white-space:nowrap;
+    text-shadow:0 0 1px rgba(255,255,255,.9), 0 0 18px rgba(255,255,255,.30),
+      0 0 56px rgba(255,255,255,.12);
+    animation:logoIn 1.15s cubic-bezier(.18,.72,.2,1) both,
+      logoGlow 3.6s ease-in-out 1.1s infinite; }
+  @keyframes logoIn { from { opacity:0; letter-spacing:.74em; filter:blur(3px); }
+    to { opacity:1; letter-spacing:.46em; filter:blur(0); } }
+  @keyframes logoGlow {
+    0%,100% { text-shadow:0 0 1px rgba(255,255,255,.9), 0 0 18px rgba(255,255,255,.30), 0 0 56px rgba(255,255,255,.12); }
+    50%     { text-shadow:0 0 1px rgba(255,255,255,1),  0 0 26px rgba(255,255,255,.46), 0 0 78px rgba(255,255,255,.22); } }
+  #cover .c-rule { width:clamp(90px,26vw,190px); height:1px; margin:4px 0 2px;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);
+    animation:fadeUp 1.3s ease-out .28s both; }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+  #cover .c-sub { font:400 clamp(9px,2.5vw,13px)/1 "Courier New",monospace;
+    letter-spacing:.62em; padding-left:.62em; color:#cfcfd8; opacity:.9;
+    animation:fadeUp 1.3s ease-out .42s both; }
+  #cover .c-ver { font:400 10px/1.4 "Courier New",monospace; letter-spacing:.22em;
+    color:#7d7d8c; min-height:14px; animation:fadeUp 1.3s ease-out .6s both; }
+  #cover .c-tip { margin-top:11vh; font:400 clamp(10px,2.6vw,13px)/1 "Courier New",monospace;
+    color:#87879a; letter-spacing:.22em; animation:blink 1.6s steps(2) infinite; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.35} }
+  #cover .c-bar { display:none; width:min(70vw,420px); height:14px; border:2px solid #4a4458;
+    background:#171325; position:relative; }
+  #cover .c-bar i { position:absolute; top:2px; bottom:2px; left:2px; width:0; background:#c0392b;
+    transition:width .16s steps(4); }
+  #cover .c-pct { display:none; font:700 12px/1 monospace; color:#a99ec0; letter-spacing:.2em; }
+  #cover.loading .c-tip { display:none; }
+  #cover.loading .c-bar, #cover.loading .c-pct { display:block; }
+
+  /* ---------------- ② 反盗版声明页（黑底 · 只有点按钮才继续）---------------- */
+  #notice { position:fixed; inset:0; z-index:27; background:#000; display:none;
+    flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:26px 20px;
+    overflow-y:auto; touch-action:pan-y; }
+  #notice.on { display:flex; }
+  #notice .nt-title { font:700 clamp(20px,6vw,30px)/1.2 "PingFang SC","Microsoft YaHei",sans-serif;
+    letter-spacing:.34em; padding-left:.34em; color:#fff;
+    text-shadow:0 0 16px rgba(255,255,255,.3); }
+  #notice .nt-rule { width:clamp(90px,26vw,190px); height:1px;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent); }
+  #notice .nt-body { width:min(92vw,520px); display:flex; flex-direction:column; gap:9px;
+    font:400 12px/1.85 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    color:#c9c9d4; letter-spacing:.03em; }
+  #notice .nt-body p { margin:0; padding-left:1.15em; text-indent:-1.15em; }
+  #notice .nt-body b { color:#fff; font-weight:700; }
+  #notice #nt-ok { margin-top:12px; padding:14px 30px; min-width:min(72vw,300px);
+    background:#fff; color:#000; border:0; border-radius:6px;
+    font:700 15px/1 "PingFang SC","Microsoft YaHei",sans-serif; letter-spacing:.2em;
+    box-shadow:0 10px 30px rgba(255,255,255,.16); }
+  #notice #nt-ok:active { transform:translateY(1px); opacity:.86; }
+  #notice .nt-tip { font:400 10px/1.6 "Courier New",monospace; color:#6f6f80; letter-spacing:.1em; }
+
+  /* ---------------- ④ 登录 / 注册 ---------------- */
+  #auth { position:fixed; inset:0; z-index:27; background:rgba(0,0,0,.92); display:none;
+    flex-direction:column; align-items:center; justify-content:center; gap:11px; padding:22px 20px; }
+  #auth.on { display:flex; }
+  #auth .au-title { font:700 clamp(18px,5vw,26px)/1.2 "PingFang SC","Microsoft YaHei",sans-serif;
+    letter-spacing:.26em; padding-left:.26em; color:#fff; }
+  #auth .au-state { font:400 11px/1.6 "Courier New",monospace; color:#7d7d8c;
+    letter-spacing:.12em; text-align:center; }
+  #auth .au-state.on { color:#7ed08a; }
+  #auth .au-state.off { color:#e6b422; }
+  #auth .au-fields { display:flex; flex-direction:column; gap:10px; width:min(88vw,340px); }
+  #auth input { width:100%; box-sizing:border-box; padding:12px 14px; border-radius:6px;
+    background:#111116; border:2px solid #2e2e3a; color:#fff;
+    font:400 14px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    letter-spacing:.03em; -webkit-user-select:text; user-select:text; }
+  #auth input:focus { outline:none; border-color:#8a8a9c; }
+  #auth input::placeholder { color:#5d5d6e; }
+  #auth .au-actions { display:flex; gap:10px; width:min(88vw,340px); }
+  #auth .au-actions button { flex:1; padding:13px 0; border-radius:6px; border:2px solid #3a3a48;
+    background:#1a1a22; color:#fff;
+    font:700 14px/1 "PingFang SC","Microsoft YaHei",sans-serif; letter-spacing:.2em; }
+  #auth #au-login { background:#fff; color:#000; border-color:#fff; }
+  #auth .au-actions button:disabled { opacity:.45; }
+  #auth .au-err { min-height:16px; max-width:min(88vw,340px); text-align:center;
+    font:400 11px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; color:#ff8a7a; }
+  #auth #au-offline { margin-top:2px; padding:10px 20px; background:transparent;
+    border:1px dashed #4a4a5c; border-radius:6px; color:#b8b8c6;
+    font:400 12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; letter-spacing:.14em; }
+  #auth .au-tip { max-width:min(88vw,340px); text-align:center;
+    font:400 10px/1.6 "Courier New",monospace; color:#66667a; letter-spacing:.05em; }
+
+  /* 全屏按钮：半透明小图标，不挡操作 */
+  #fs-btn { position:fixed; right:8px; top:8px; z-index:13; width:34px; height:34px;
+    background:rgba(20,18,28,.55); border:2px solid #4a4458; color:#e8d8b0; font:16px/30px monospace;
+    text-align:center; padding:0; border-radius:4px; opacity:.55; }
+  #fs-btn:active { opacity:1; }
+  #mute-btn { position:fixed; right:48px; top:8px; z-index:13; width:34px; height:34px;
+    background:rgba(20,18,28,.55); border:2px solid #4a4458; color:#e8d8b0; font:15px/30px monospace;
+    text-align:center; padding:0; border-radius:4px; opacity:.55; }
+  #mute-btn:active { opacity:1; }
+  body.is-full #fs-btn { display:none; }
+  /* 假全屏（iOS 等不支持 Fullscreen API 的环境）：锁定视口，禁止滚动/回弹 */
+  body.fake-full { position:fixed; inset:0; width:100%; height:100dvh; overflow:hidden;
+    overscroll-behavior:none; touch-action:none; }
+  body.fake-full #glcanvas, body.fake-full #cover, body.fake-full #cover-art { height:100dvh; }
+
+  /* ---------------------------------------------------------------
+     透明触控层：视觉全部由 canvas 绘制，这一层只负责"收到点击"。
+     为什么需要它：移动端浏览器/容器里 touch 事件不一定落到 canvas 上，
+     macroquad 的 touches() 可能始终为空 → 所有按钮点不动。
+     原生 DOM 指针事件则一定可靠，Rust 侧通过 miniquad 插件轮询读取。
+     --------------------------------------------------------------- */
+  #touch { position:fixed; inset:0; z-index:12; pointer-events:none; }
+  #touch { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #touch > * { position:absolute; pointer-events:auto; background:rgba(0,0,0,0);
+    border:0; -webkit-tap-highlight-color:transparent; touch-action:none; }
+  #btn-atk  { right:4.5%; bottom:5.5%; width:24vmin; height:24vmin; border-radius:50%; }
+  #btn-sk1, #btn-sk2, #btn-sk3, #btn-sk4 { display:none; }
+  #btn-talk { left:50%; bottom:30%; width:36vmin; height:12vmin; transform:translateX(-50%);
+    border-radius:8px; display:none; }
+  #stick-zone { left:0; bottom:0; width:46vw; height:46vh; }
+  #btn-stats { left:0; top:0; width:34vw; height:9vh; max-width:200px; max-height:70px; }
+  #btn-map { right:0; top:0; width:30vw; height:16vh; max-width:170px; max-height:150px; }
+</style>
+</head>
+<body>
+<canvas id="glcanvas" tabindex="1"></canvas>
+
+<div id="touch">
+  <div id="btn-atk"></div>
+  <div id="btn-sk1"></div>
+  <div id="btn-sk2"></div>
+  <div id="btn-sk3"></div>
+  <div id="btn-sk4"></div>
+  <div id="btn-talk"></div>
+  <div id="stick-zone"></div>
+  <div id="btn-stats"></div>
+  <div id="btn-map"></div>
+</div>
+
+<canvas id="poster"></canvas>
+<div id="ios-hint">
+  <div>iOS 全屏方式：点浏览器底部分享 <b>⎙</b> → 「添加到主屏幕」→ 从桌面图标打开即为全屏</div>
+</div>
+
+<div id="cover">
+  <canvas id="cover-art"></canvas>
+  <div id="cover-ui">
+    <div class="c-title">傲绝</div>
+    <div class="c-rule"></div>
+    <div class="c-sub">XIAOYU WORLD</div>
+    <div class="c-ver" id="cover-ver"></div>
+    <div class="c-tip" id="cover-tip">点击跳过</div>
+    <div class="c-bar" id="cover-bar"><i id="cover-fill"></i></div>
+    <div class="c-pct" id="cover-pct"></div>
+  </div>
+</div>
+
+<!-- ② 反盗版声明：只有点「我已知悉，继续」才进 ③（?autostart=1 时自动放行） -->
+<div id="notice">
+  <div class="nt-title">抵制盗版</div>
+  <div class="nt-rule"></div>
+  <div class="nt-body">
+    <p><b>本作完全免费。</b>《小雨世界》由个人独立开发，任何渠道都不该拿它向你收钱。</p>
+    <p><b>请勿传播修改版。</b>被改过的包常塞广告、假支付和后门，出事的只会是你的手机和账号。</p>
+    <p><b>盗版会丢存档。</b>改包换了存档键与云端校验，账号里的角色无法继承，换设备就全没了。</p>
+    <p><b>要转给朋友</b>，请转官方地址 iqiv.cn/sj —— 只有这里的包是我亲手构建的。</p>
+    <p>发现倒卖或二次打包，欢迎告诉我。你的每一条存档，我都当真。</p>
+  </div>
+  <button id="nt-ok">我已知悉，继续</button>
+  <div class="nt-tip" id="nt-tip">点上面的按钮才会继续</div>
+</div>
+
+<!-- ④ 登录 / 注册（连不上服务器 → 自动「离线模式」，绝不挡住进游戏） -->
+<div id="auth">
+  <div class="au-title">登录 / 注册</div>
+  <div class="au-state" id="au-state">正在连接服务器…</div>
+  <div class="au-fields">
+    <input id="au-user" type="text" inputmode="text" autocomplete="username"
+           maxlength="16" placeholder="用户名（2~16 位）" />
+    <input id="au-pass" type="password" autocomplete="current-password"
+           maxlength="64" placeholder="密码（6~64 位）" />
+  </div>
+  <div class="au-actions">
+    <button id="au-login">登录</button>
+    <button id="au-reg">注册</button>
+  </div>
+  <div class="au-err" id="au-err"></div>
+  <button id="au-offline">离线继续</button>
+  <div class="au-tip" id="au-tip">登录后换设备也能继承存档；服务器不用时本机存档照旧能玩</div>
+</div>
+
+<div id="slots">
+  <div class="sl-title">选择角色</div>
+  <div class="sl-account" id="sl-account"></div>
+  <div class="sl-cards" id="sl-cards"></div>
+  <div class="sl-tip" id="sl-tip">长按卡片可删除存档（本机 + 云端角色列表）</div>
+</div>
+
+<div id="creator">
+  <canvas id="cc-preview" width="120" height="160"></canvas>
+  <div class="cc-title">创建角色</div>
+  <div class="cc-row"><label>名字</label><input id="cc-name" maxlength="16" value="勇者" /></div>
+  <div class="cc-row"><label>职业</label><div class="cc-opts" id="cc-class"></div></div>
+  <div class="cc-row"><label>肤色</label><div class="cc-opts" id="cc-skin"></div></div>
+  <div class="cc-row"><label>发型</label><div class="cc-opts" id="cc-hair"></div></div>
+  <div class="cc-row"><label>衣色</label><div class="cc-opts" id="cc-outfit"></div></div>
+  <div class="cc-row"><label>体型</label><div class="cc-opts" id="cc-body"></div></div>
+  <button id="cc-start">进入世界</button>
+  <div class="cc-tip">外观与职业会保存在本机</div>
+</div>
+
+<div id="loading">
+  <div class="l-logo">小雨世界</div>
+  <div class="l-sub">XIAOYU WORLD</div>
+  <div class="l-bar"><i id="l-fill"></i></div>
+  <div class="l-row"><span id="l-pct">0%</span><span id="l-stage">正在初始化…</span></div>
+</div>
+
+<div id="boot">
+  <div class="logo">小雨世界</div>
+  <div class="sub">XIAOYU WORLD</div>
+  <div class="bar"><i id="bar-fill"></i></div>
+  <div class="pct" id="pct">0%</div>
+  <div class="hint">Rust + macroquad &middot; WebAssembly</div>
+</div>
+<div id="err"></div>
+<div id="diag-panel"></div>
+<div id="sync-flag"></div>
+<div id="toast"></div>
+<button id="gear-btn" title="设置">⚙</button>
+<div id="settings">
+  <button id="st-x" aria-label="关闭">✕</button>
+  <div class="st-title">设置</div>
+  <div class="st-row"><label>画质</label><div class="st-opts" id="st-quality"></div></div>
+  <div class="st-row"><label>音效</label><div class="st-opts" id="st-sound"></div></div>
+  <div class="st-row"><label>震动</label><div class="st-opts" id="st-vibe"></div></div>
+  <div class="st-row"><label>摇杆</label><div class="st-opts" id="st-stick"></div></div>
+  <div class="st-actions">
+    <button id="st-recreate">重新捏脸</button>
+    <button id="st-reset">重置存档</button>
+  </div>
+  <div class="st-about" id="st-about"></div>
+  <button id="st-close">关闭</button>
+</div>
+<button id="retry-btn">重试加载</button>
+<button id="fs-btn" title="全屏">⛶</button>
+<button id="mute-btn" title="音效">🔊</button>
+
+<script src="screenfull.js"></script>
+<script src="mq_js_bundle.js?v=__BUILD__"></script>
+
+<script>
+/* ① 触控状态（全局位） */
+(function () {
+  var S = window.__xsj = { atk: 0, sk1: 0, sk2: 0, sk3: 0, sk4: 0, talk: 0, stats: 0, map: 0, sx: 0, sy: 0, touch: 0 };
+  function bindHold(id, key) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('pointerdown', function (e) {
+      e.preventDefault(); e.stopPropagation(); S[key] = 1; S.touch = 1;
+    }, { passive: false });
+    var up = function () { S[key] = 0; };
+    el.addEventListener('pointerup', up, { passive: true });
+    el.addEventListener('pointercancel', up, { passive: true });
+    el.addEventListener('pointerleave', up, { passive: true });
+  }
+  bindHold('btn-atk', 'atk');
+  bindHold('btn-sk1', 'sk1');
+  bindHold('btn-sk2', 'sk2');
+  bindHold('btn-sk3', 'sk3');
+  bindHold('btn-sk4', 'sk4');
+  bindHold('btn-talk', 'talk');
+  // 大地图：点一下切换
+  (function () {
+    var el = document.getElementById('btn-map');
+    if (!el) return;
+    el.addEventListener('pointerdown', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      S.map = 1; S.touch = 1;
+    }, { passive: false });
+    el.addEventListener('pointerup', function () { S.map = 0; }, { passive: true });
+    el.addEventListener('pointercancel', function () { S.map = 0; }, { passive: true });
+  })();
+  // 属性面板：点一下切换（不需要按住）
+  (function () {
+    var el = document.getElementById('btn-stats');
+    if (!el) return;
+    el.addEventListener('pointerdown', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      S.stats = 1; S.touch = 1;
+    }, { passive: false });
+    el.addEventListener('pointerup', function () { S.stats = 0; }, { passive: true });
+    el.addEventListener('pointercancel', function () { S.stats = 0; }, { passive: true });
+  })();
+
+  var zone = document.getElementById('stick-zone');
+  var origin = null, pid = null;
+  function maxR() { return Math.min(window.innerWidth, window.innerHeight) * 0.16; }
+  zone.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    try { zone.setPointerCapture(e.pointerId); } catch (err) {}
+    origin = { x: e.clientX, y: e.clientY };
+    pid = e.pointerId;
+    S.sx = 0; S.sy = 0; S.touch = 1;
+  }, { passive: false });
+  zone.addEventListener('pointermove', function (e) {
+    if (pid !== e.pointerId || !origin) return;
+    e.preventDefault();
+    var r = maxR();
+    var dx = e.clientX - origin.x, dy = e.clientY - origin.y;
+    var l = Math.hypot(dx, dy);
+    var k = l > r ? r / l : 1;
+    S.sx = (dx * k) / r;
+    S.sy = (dy * k) / r;
+  }, { passive: false });
+  var rel = function (e) {
+    if (pid === null || (e && e.pointerId !== pid)) return;
+    S.sx = 0; S.sy = 0; origin = null; pid = null;
+  };
+  zone.addEventListener('pointerup', rel, { passive: true });
+  zone.addEventListener('pointercancel', rel, { passive: true });
+  window.addEventListener('pointerdown', function () { S.touch = 1; }, { passive: true });
+
+  /* ---------- 8bit 音效合成（Web Audio，零素材）---------- */
+  var actx = null;
+  function ensureAudio() {
+    if (actx) { if (actx.state === 'suspended') actx.resume(); return; }
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) actx = new AC();
+    } catch (e) {}
+  }
+  function blip(type, f0, f1, dur, vol, delay) {
+    if (!actx) return;
+    var t = actx.currentTime + (delay || 0);
+    var o = actx.createOscillator();
+    var g = actx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(t); o.stop(t + dur + 0.02);
+  }
+  var MUTE_KEY = 'xsj_mute';
+  var muted = false;
+  try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch (e) {}
+  function paintMute() {
+    var b = document.getElementById('mute-btn');
+    if (b) b.textContent = muted ? '🔇' : '🔊';
+  }
+  window.__xsjSfx = function (id) {
+    if (muted || !actx) return;
+    switch (id) {
+      case 1: blip('square', 620, 200, 0.09, 0.16); break;                    // 挥空
+      case 2: blip('square', 300, 120, 0.07, 0.22); blip('triangle', 900, 400, 0.05, 0.12); break; // 命中
+      case 3: blip('sawtooth', 180, 70, 0.16, 0.20); break;                   // 击杀
+      case 4: blip('square', 880, 880, 0.06, 0.14); blip('square', 1175, 1175, 0.07, 0.13, 0.07); break; // 拾取
+      case 5: blip('triangle', 523, 523, 0.10, 0.18); blip('triangle', 659, 659, 0.10, 0.18, 0.11);
+              blip('triangle', 784, 784, 0.16, 0.20, 0.22); break;            // 升级
+      case 6: blip('sawtooth', 220, 90, 0.22, 0.24); break;                   // 受伤
+      case 7: blip('square', 400, 900, 0.12, 0.16); break;                    // 开宝箱
+      case 8: blip('triangle', 120, 60, 0.4, 0.22); break;                    // BOSS 出现
+      default: break;
+    }
+  };
+  document.addEventListener('DOMContentLoaded', paintMute);
+  paintMute();
+  (function () {
+    var b = document.getElementById('mute-btn');
+    if (!b) return;
+    b.addEventListener('click', function (e) {
+      e.stopPropagation(); e.preventDefault();
+      muted = !muted;
+      try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (err) {}
+      paintMute();
+    }, { passive: false });
+  })();
+
+  // 首次交互解锁音频
+  ['pointerdown', 'touchstart', 'keydown'].forEach(function (ev) {
+    window.addEventListener(ev, ensureAudio, { once: true, passive: true });
+  });
+})();
+</script>
+
+<script>
+/* ①.5 屏幕刷新率探测（必须在开始加载 wasm 之前完成）
+   起因：自适应画质原来是写死 60Hz 阈值（fps<46 降 / >58 升），在 120Hz 屏上会把帧率
+   钉死在 46~58，永远上不了 120。目标帧率必须由屏幕刷新率推（120→110 / 90→85 / 60→58）。
+   做法：首屏（还没有 wasm 负载，rAF 就是纯垂直同步节奏）连采 20 帧，取相邻间隔的**中位数**
+   → Hz。中位数天然滤掉首帧、GC、布局抖动这类离群值，比取平均稳。
+   探测失败/被节流（后台标签页 rAF 停摆）→ 回落 60，绝不给出假的高 Hz
+   （60Hz 设备被误判成 120 会让目标帧率永远达不到 → 一路降档）。 */
+window.__xsjHz = 0;        // 当前采用的刷新率（Hz，整数）—— **唯一数据源=最小间隔**
+window.__xsjHzX10 = 0;     // 同一数值 ×10（Rust 侧 io.env.xsj_hz_x10 读整数）
+window.__xsjHzFrames = 0;  // 窗口内有效间隔数（面板判断"探测是否真的跑过"）
+window.__xsjHzMinMs = 0;   // 窗口内**最小** rAF 间隔（ms，一位小数）：8.3≈120Hz / 16.7≈60Hz
+window.__xsjHzSrc = 'init';// 这个 Hz 从哪来：init(启动初值) / max5s(最近 5s 窗口)
+window.__xsjHzMaxMs = 0;   // 窗口内**最大**间隔（ms）—— 用于区分"设备降频"和"我们测错"
+/* P0 修的两个 bug（真机面板暴露）：
+   ① 面板 hz=60 与 dyn 行 hz=120 打架 —— 根因是 `__xsjHz` 与 `__xsjHzX10` 曾各写各的
+      （跳变"二次确认"分支只更新了其中一个）。现在**只算一遍**，两个字段同时写，绝不分离。
+   ② hz_min_ms 只在启动采一次（16.5 永不更新，用户 fps=68 也不变）—— 改成**按时间滚动的窗口**
+      （只保留最近 ~1.2s 的样本），每秒重算；rAF 被浏览器锁 60 时最小间隔自然是 16.7。
+   判据：`hz = round(1000 / min_interval)`；丢 >250ms（切后台）与 <0.5ms（重复回调）。 */
+(function () {
+  // 5 秒窗口 + **取窗口内最小间隔**（= 近期最高刷新率）。
+  // 安卓/LTPO 会按内容/功耗动态切 60↔120，rAF 跟着切：那是**设备降频，不是我们测错**，
+  // 所以不能把 hz 拉低；只有连续 5s 都没出现过快帧，窗口里自然就没有快帧了，hz 才降下来。
+  var WIN_MS = 5000;
+  var ivs = [];             // [{t, d}]
+  var last = 0, done = false;
+  var waiters = [];
+  function bounds() {
+    var mn = 0, mx = 0;
+    for (var i = 0; i < ivs.length; i++) {
+      var d = ivs[i].d;
+      if (d >= 0.5 && d < 250) {
+        if (mn === 0 || d < mn) mn = d;
+        if (d > mx) mx = d;
+      }
+    }
+    return { mn: mn, mx: mx };
+  }
+  function publish(final) {
+    var b = bounds();
+    var min = b.mn;
+    if (min) {
+      window.__xsjHzMinMs = Math.round(min * 10) / 10;
+      window.__xsjHzMaxMs = Math.round(b.mx * 10) / 10;
+      var hz = Math.min(240, Math.round(1000 / min));
+      if (hz >= 20) {
+        // 单点写入：两个字段永远同源（旧 bug：曾只更新其中一个 → 面板 hz=60 而 dyn 行 hz=120）
+        window.__xsjHz = hz;
+        window.__xsjHzX10 = Math.round(hz * 10);
+        window.__xsjHzSrc = 'max5s';
+      }
+    } else if (!window.__xsjHz) {
+      // 还没采到任何样本：按 60Hz 兜底（绝不给出假高 Hz）
+      window.__xsjHz = 60;
+      window.__xsjHzX10 = 600;
+      window.__xsjHzSrc = 'init';
+    }
+    window.__xsjHzFrames = ivs.length;
+    if (final && !done) {
+      done = true;
+      for (var k = 0; k < waiters.length; k++) { try { waiters[k](); } catch (e) {} }
+      waiters = [];
+    }
+  }
+  function tick(t) {
+    if (last > 0) {
+      var d = t - last;
+      if (d > 0.5 && d < 250) {
+        ivs.push({ t: t, d: d });
+        // 只保留最近 WIN_MS 的样本（启动那一下卡顿留下的长样本会自然滚出窗口）
+        var cut = t - WIN_MS;
+        while (ivs.length && ivs[0].t < cut) ivs.shift();
+      }
+    }
+    last = t;
+    if (ivs.length >= 8) publish(true);   // 采到 8 个样本就定下来（加载页等着它）
+    if (window.requestAnimationFrame) requestAnimationFrame(tick);
+  }
+  setTimeout(function () { publish(true); }, 1200);
+  setInterval(function () { publish(false); }, 1000);  // 每秒滚动重算（≤14.7ms 这种会被立刻反映出来）
+  if (window.requestAnimationFrame) requestAnimationFrame(tick);
+  else publish(true);
+  window.__xsjWhenHz = function (cb) {
+    if (done) { try { cb(); } catch (e) {} return; }
+    waiters.push(cb);
+  };
+})();
+</script>
+
+<script>
+/* ② 输入插件：把触控状态暴露给 Rust（必须在 load() 之前注册） */
+(function () {
+  if (typeof miniquad_add_plugin !== 'function') return;
+  miniquad_add_plugin({
+    version: 1,
+    name: 'xsj_input',
+    register_plugin: function (io) {
+      io.env.xsj_btn_bits = function () {
+        var S = window.__xsj || {};
+        return (S.atk ? 1 : 0) | (S.sk1 ? 2 : 0) | (S.talk ? 4 : 0) | (S.touch ? 8 : 0)
+             | (S.sk2 ? 16 : 0) | (S.sk3 ? 32 : 0) | (S.sk4 ? 64 : 0)
+             | (S.stats ? 128 : 0) | (S.map ? 256 : 0);
+      };
+      io.env.xsj_stick_x = function () { var S = window.__xsj; return S ? (S.sx || 0) : 0; };
+      io.env.xsj_stick_y = function () { var S = window.__xsj; return S ? (S.sy || 0) : 0; };
+      io.env.xsj_set_rect = function (idx, x, y, w, h) {
+        var id = ['btn-atk', 'btn-sk1', 'btn-talk', 'stick-zone',
+                  'btn-sk2', 'btn-sk3', 'btn-sk4', 'btn-stats', 'btn-map'][idx | 0];
+        var el = id && document.getElementById(id);
+        if (!el) return;
+        el.style.left = (x | 0) + 'px';
+        el.style.top = (y | 0) + 'px';
+        el.style.width = (w | 0) + 'px';
+        el.style.height = (h | 0) + 'px';
+        el.style.right = 'auto';
+        el.style.bottom = 'auto';
+        el.style.transform = 'none';
+        el.style.display = (w > 0 && h > 0) ? 'block' : 'none';
+      };
+      io.env.xsj_sfx = function (id) { if (window.__xsjSfx) window.__xsjSfx(id | 0); };
+      io.env.xsj_push_fps = function (x100) { window.__xsjFps = (x100 | 0) / 100; };
+      io.env.xsj_push_quality = function (q) { window.__xsjQuality = q | 0; };
+      // 刷新率桥（两条方向相反，必须与 Rust 侧 wasm import 一一对应）：
+      //   xsj_hz_x10  Rust ← JS：读上面 rAF 探测出来的 Hz×10（启动时读一次）
+      //   xsj_push_hz Rust → JS：把最终采用的 Hz 推回来，?diag=1 面板显示 hz=
+      io.env.xsj_hz_x10 = function () { return (window.__xsjHzX10 | 0); };
+      io.env.xsj_push_hz = function (hz_x10) {
+        var v = (hz_x10 | 0) / 10;
+        if (v > 0) { window.__xsjHz = v; window.__xsjHzX10 = (hz_x10 | 0); }
+      };
+      // 一次性探测 WebGL 能力并**立刻释放上下文**。
+      // 踩过的坑：每次探测都新建 context 且不释放，浏览器 live context 数量有限（约 8~16），
+      // 攒满后**游戏自己的上下文创建会失败**，miniquad 的 gl.js 会弹阻塞 alert
+      // （"Unable to get OES_vertex_array_object extension"），表现就是"点海报没反应"。
+      window.__xsjProbeGL = function () {
+        if (window.__xsjGlInfo) return window.__xsjGlInfo;
+        var info = { hasGL: false, gl2: false, renderer: '', maxTex: 0, maxRender: 0, aniso: false };
+        try {
+          var cv = document.createElement('canvas');
+          var gl = cv.getContext('webgl2');
+          info.gl2 = !!gl;
+          if (!gl) gl = cv.getContext('webgl') || cv.getContext('experimental-webgl');
+          if (gl) {
+            info.hasGL = true;
+            try {
+              var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+              if (dbg) info.renderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+            } catch (e) {}
+            try { info.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 0; } catch (e) {}
+            try { info.maxRender = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 0; } catch (e) {}
+            try {
+              info.aniso = !!(gl.getExtension('EXT_texture_filter_anisotropic')
+                || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic'));
+            } catch (e) {}
+            // 关键：探测完立刻释放，别占着有限的上下文名额
+            try {
+              var lose = gl.getExtension('WEBGL_lose_context');
+              if (lose) lose.loseContext();
+            } catch (e) {}
+          }
+        } catch (e) {}
+        window.__xsjGlInfo = info;
+        return info;
+      };
+      io.env.xsj_device_tier = function () {
+        try {
+          var score = 0;
+          var dpr = window.devicePixelRatio || 1;
+          if (dpr >= 3) score += 2; else if (dpr >= 2) score += 1;
+          var cores = navigator.hardwareConcurrency || 2;
+          if (cores >= 8) score += 2; else if (cores >= 4) score += 1;
+          var mem = navigator.deviceMemory || 4;
+          if (mem >= 8) score += 2; else if (mem >= 4) score += 1;
+          var gpu = '';
+          var GI = window.__xsjProbeGL ? window.__xsjProbeGL() : null;
+          gpu = (GI && GI.renderer) || '';
+          if (/Apple\s*GPU|Adreno\s*7|Adreno\s*8|Mali-G[78]|RTX|Radeon RX|Xclipse/i.test(gpu)) score += 2;
+          else if (/Adreno\s*6|Mali-G[56]|Intel|Iris/i.test(gpu)) score += 1;
+          else if (/SwiftShader|llvmpipe|Software/i.test(gpu)) score -= 2;
+
+          // ---- 硬能力闸门：跑分再高，硬件不支持就别给高档画质 ----
+          var gl2 = !!(GI && GI.gl2);
+          var hasGL = !!(GI && GI.hasGL);
+          var maxTex = (GI && GI.maxTex) || 0;
+          var maxRender = (GI && GI.maxRender) || 0;
+          var aniso = !!(GI && GI.aniso);
+          var cap = 2;
+          if (!hasGL) cap = 0;                    // 连 WebGL 都拿不到
+          else if (!gl2) cap = 1;                 // 只有 WebGL1（本项目 shader 走 ES1.00，可用但不给最高档）
+          if (maxTex && maxTex < 4096) cap = Math.min(cap, 1);
+          if (maxTex && maxTex < 2048) cap = 0;
+          if (maxRender && maxRender < 2048) cap = 0;
+
+          window.__xsjGpu = gpu;
+          window.__xsjGpuInfo = {
+            renderer: gpu, webgl2: gl2, maxTex: maxTex, maxRender: maxRender,
+            aniso: aniso, dpr: dpr, cores: cores, mem: mem, score: score, cap: cap,
+            tier_floor_reason: ''
+          };
+          // ---- 档位：统一走顶层可测函数 __xsjTierFor（GPU 分级 + 硬能力闸门 + DPR 封顶）----
+          // 真机教训（vivo V2505A / Adreno 840）：Android WebView 把 hardwareConcurrency
+          // 和 deviceMemory 报成 2/2GB，DPR 加权也拿不到分 → score 只有 2，旗舰 GPU 被
+          // 当成中端机压到 HD。旗舰现在直接给到 tier=2，且不因 DPR 封顶（理由写进 tier_floor_reason）。
+          var tr = (typeof window.__xsjTierFor === 'function')
+            ? window.__xsjTierFor(gpu, dpr, score, cap)
+            : { tier: Math.min(score >= 5 ? 2 : (score >= 2 ? 1 : 0), cap), reason: '' };
+          var tier = Math.min(tr.tier, cap);
+          window.__xsjGpuInfo.flagship = (tr.reason === 'flagship');
+          window.__xsjGpuInfo.tier_floor_reason = tr.reason || '';
+          window.__xsjGpuInfo.tier_capped = (tier !== (score >= 5 ? 2 : (score >= 2 ? 1 : 0)));
+          window.__xsjTier = tier;
+          return window.__xsjTier;
+        } catch (e) { return 1; }
+      };
+      io.env.xsj_choice_read = function (ptr, cap) {
+        try {
+          var v = localStorage.getItem('xsj_choice') || '';
+          var enc = new TextEncoder().encode(v);
+          var n = Math.min(cap, enc.length);
+          new Uint8Array(wasm_memory.buffer, ptr, n).set(enc.subarray(0, n));
+          return enc.length;
+        } catch (e) { return 0; }
+      };
+      io.env.xsj_char_read = function (ptr, cap) {
+        try {
+          var v = localStorage.getItem('xsj_char') || '';
+          var enc = new TextEncoder().encode(v);
+          var n = Math.min(cap, enc.length);
+          new Uint8Array(wasm_memory.buffer, ptr, n).set(enc.subarray(0, n));
+          return enc.length;
+        } catch (e) { return 0; }
+      };
+      io.env.xsj_vibrate = function (ms) {
+        try { if (navigator.vibrate) navigator.vibrate(Math.max(0, Math.min(120, ms | 0))); } catch (e) {}
+      };
+      io.env.xsj_talk_visible = function (v) {
+        var el = document.getElementById('btn-talk');
+        if (el) el.style.display = v ? 'block' : 'none';
+      };
+      // 预加载阶段文案：Rust 生成素材时推进 #l-stage（进度条一起往后推）
+      io.env.xsj_stage = function (id) {
+        if (typeof window.__xsjStage === 'function') window.__xsjStage(id | 0);
+      };
+      // URL 数值旋钮（真机同包 A/B）：id 0=?comp(×1000) 1=?fx 2=?lvl 3=?phys 4=?dyn 5=?budget(px)；**缺席返回 -1**。
+      // 读不到/异常一律 -1 → Rust 用默认值。永不 throw。
+      io.env.xsj_url_num = function (id) {
+        try {
+          var qs = location.search || '';
+          var key = ['comp', 'fx', 'lvl', 'phys', 'dyn', 'budget'][id | 0];
+          if (!key) return -1;
+          var m = new RegExp('[?&]' + key + '=([0-9.]+)').exec(qs);
+          if (!m) return -1;
+          var v = parseFloat(m[1]);
+          if (!isFinite(v)) return -1;
+          return id === 0 ? Math.round(v * 1000) : Math.round(v);
+        } catch (e) { return -1; }
+      };
+      // 采样到的最小 rAF 间隔（毫秒×10；0 = 还没测到）—— **Hz 的唯一权威量**
+      io.env.xsj_hz_min_ms = function () {
+        try { return Math.round((window.__xsjHzMinMs || 0) * 10) | 0; } catch (e) { return 0; }
+      };
+      // 这个 Hz 从哪来：0=init 1=browser 2=app（浏览器标签页的 rAF 常被锁 60，装的 App 才 120）
+      io.env.xsj_hz_src = function () {
+        try { return (window.__xsjHzSrc === 'max5s') ? 1 : 0; } catch (e) { return 0; }
+      };
+      // 诊断标志位桥：?diag=1 → 1（面板可见）、?gpu=1 → 2、?scale=1 → 4。
+      // 浏览器没有环境变量，所以 wasm 侧的探针开关只能靠它（异常一律返回 0，永不 throw）。
+      io.env.xsj_diag_flags = function () {
+        try {
+          var qs = location.search || '';
+          var f = 0;
+          if (/[?&]diag=1(?:&|$)/.test(qs)) f |= 1;
+          if (/[?&]gpu=1(?:&|$)/.test(qs)) f |= 2;
+          if (/[?&]scale=1(?:&|$)/.test(qs)) f |= 4;
+          return f | 0;
+        } catch (e) { return 0; }
+      };
+      // 分段计时（P0-a）：CPU 六段永远有值，GPU 四段只有 timer 扩展可用时才非 0。全部毫秒×10。
+      io.env.xsj_push_gpu = function (sc, li, co, bl, hu, re, gs, gl, gc, gh) {
+        try {
+          var f = function (v) { return ((v | 0) / 10).toFixed(1); };
+          var gOk = ((gs | 0) > 0 || (gl | 0) > 0 || (gc | 0) > 0 || (gh | 0) > 0);
+          window.__xsjGpuLines =
+            'gpu scene=' + f(sc) + ' light=' + f(li) + ' comp=' + f(co) + '\n'
+            + 'gpu blit=' + f(bl) + ' hud=' + f(hu) + ' rest=' + f(re) + '\n'
+            + 'gpu g_scene=' + f(gs) + ' g_light=' + f(gl) + ' g_comp=' + f(gc)
+            + ' g_hud=' + f(gh) + ' gpu_timer=' + (gOk ? 'ok' : 'unavailable');
+        } catch (e) {}
+      };
+      // 分辨率档/RT 池打点（一次 14 个 i32，跨 wasm 边界只走一次）。
+      // 面板按**固定列名**显示，验收/交接都按这个字符串 grep：
+      //   dyn idx=1 lvl=1 k=2000 scale=800 rt_px=2580 fx=0 hz=120 target=110 alloc=0 total=3 light_px=2270 pool=3
+      // 拆成 3 行短行：竖屏 360 逻辑宽下，单行会把 total=/light_px=/pool= 挤到右边缘外，
+      // 真机就读不到最关键的 total=。**列名一个没改**，dyn-audit.sh 仍按 key=value grep。
+      io.env.xsj_push_dyn = function (idx, lvl, k, scale, rt_px, fx, hz, target, alloc, total, light_px, pool, comp, hz_min, dpi100, rt_w, rt_h, frozen, budget_k) {
+        try {
+          window.__xsjDyn =
+            'dyn idx=' + (idx | 0) + ' lvl=' + (lvl | 0) + ' k=' + (k | 0) + ' fx=' + (fx | 0) + '\n'
+            + 'dyn scale=' + (scale | 0) + ' rt_px=' + (rt_px | 0)
+            + ' light_px=' + (light_px | 0) + ' pool=' + (pool | 0) + ' comp=' + (comp | 0) + '\n'
+            + 'dyn alloc=' + (alloc | 0) + ' total=' + (total | 0) + ' hz=' + (hz | 0)
+            + ' target=' + (target | 0) + ' hz_min_ms=' + ((hz_min | 0) / 10).toFixed(1) + '\n'
+            + 'dyn dpi=' + (((dpi100 | 0) / 100).toFixed(2)) + ' phys=' + (rt_w | 0) + 'x' + (rt_h | 0)
+            + ' frozen=' + (frozen | 0) + ' budget=' + (budget_k | 0);
+        } catch (e) {}
+      };
+      // GPU 分段计时桥（EXT_disjoint_timer_query_webgl2）。
+      // id: 0=scene 1=light 2=comp 3=hud；phase: 0=begin 1=end 2=read（返回毫秒）。
+      // 红线：**永不 throw** —— 拿不到扩展/上下文就返回 -1，Rust 侧据此打印 gpu_timer=unavailable。
+      // 不在 read 里阻塞等待（QUERY_RESULT_AVAILABLE 为假就返回上一次的值，阻塞比测不准更糟）。
+      // 结果同时缓存到 window.__xsjGpuMs = {scene,light,comp,hud}（毫秒）。
+      io.env.xsj_gpu_timer = function (id, phase) {
+        try {
+          var names = ['scene', 'light', 'comp', 'hud'];
+          var Q = window.__xsjGpuQ;
+          if (!Q) {
+            Q = window.__xsjGpuQ = { ready: false, gl: null, ext: null, gl2: false, q: [null, null, null, null],
+                                     busy: [false, false, false, false], last: [0, 0, 0, 0] };
+          }
+          window.__xsjGpuMs = window.__xsjGpuMs || { scene: 0, light: 0, comp: 0, hud: 0 };
+          id = id | 0; phase = phase | 0;
+          if (id < 0 || id > 3) return -1;
+          if (!Q.ready) {
+            Q.ready = true;
+            var cv = document.querySelector('canvas');
+            var g = cv ? cv.getContext('webgl2') : null;
+            if (!g) return -1;
+            var e = g.getExtension('EXT_disjoint_timer_query_webgl2')
+                 || g.getExtension('EXT_disjoint_timer_query');
+            if (!e) return -1;
+            Q.gl = g; Q.ext = e; Q.gl2 = (typeof g.beginQuery === 'function');
+          }
+          var gl = Q.gl, ext = Q.ext;
+          if (!gl || !ext) return -1;
+          var TE = gl.TIME_ELAPSED_EXT || ext.TIME_ELAPSED_EXT || 0x88BF;
+          if (phase === 0) {
+            if (Q.busy[id]) return -1;
+            var q = Q.q[id];
+            if (!q) { q = Q.q[id] = Q.gl2 ? gl.createQuery() : ext.createQueryEXT(); }
+            if (!q) return -1;
+            if (Q.gl2) gl.beginQuery(TE, q); else ext.beginQueryEXT(TE, q);
+            Q.busy[id] = true;
+            return -1;
+          }
+          if (phase === 1) {
+            if (!Q.busy[id]) return -1;
+            if (Q.gl2) gl.endQuery(TE); else ext.endQueryEXT(TE);
+            Q.busy[id] = false;
+            return -1;
+          }
+          var qq = Q.q[id];
+          if (!qq) return Q.last[id];
+          var avail = Q.gl2 ? gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE)
+                            : ext.getQueryObjectEXT(qq, ext.QUERY_RESULT_AVAILABLE_EXT);
+          var disjoint = Q.gl2 ? gl.getParameter(gl.GPU_DISJOINT_EXT)
+                               : gl.getParameter(ext.GPU_DISJOINT_EXT);
+          if (avail && !disjoint) {
+            var ns = Q.gl2 ? gl.getQueryParameter(qq, gl.QUERY_RESULT)
+                           : ext.getQueryObjectEXT(qq, ext.QUERY_RESULT_EXT);
+            Q.last[id] = (ns || 0) / 1e6;
+            window.__xsjGpuMs[names[id]] = Q.last[id];
+          }
+          return Q.last[id];
+        } catch (err) { return -1; }
+      };
+      // 放行加载页淡出：Rust 侧世界就绪后调用（调用前加载页不消失）
+      io.env.xsj_ready = function () {
+        if (typeof window.__xsjReady === 'function') window.__xsjReady();
+      };
+    }
+  });
+})();
+</script>
+
+<script>
+/* ①-c 设备分级：GPU 分级 + DPR 封顶（顶层纯函数，Node 可直接单测）。
+   返回 { tier, reason }，reason ∈ "flagship" / "high_dpi" / "cap" / ""。
+   - 旗舰 GPU（Adreno 7xx/8xx、Apple GPU、Xclipse、Mali-G7x/8x/9x）不因高 DPI 封顶；
+   - 其余高 DPI 设备仍封顶 HD（Ultra 渲染成本 ≈ Standard 的 1.5 倍）；
+   - "cap" 表示被 WebGL/纹理上限的硬能力闸门压过（比 DPR 规则优先级高）。 */
+window.__xsjTierFor = function (renderer, dpr, score, cap) {
+  var gpu = String(renderer == null ? '' : renderer);
+  var flagship = /Adreno\s*(?:\(TM\)\s*)?(?:7[0-9][0-9]|8[0-9][0-9])|Apple\s*GPU|Xclipse|Mali-G(?:7[0-9]|8[0-9]|9[0-9])/i;
+  var d = Number(dpr) || 1;
+  var s = Number(score) || 0;
+  var c = (cap === undefined || cap === null) ? 2 : Math.max(0, Math.min(2, Number(cap) || 0));
+  var isTop = flagship.test(gpu);
+  // 真机教训（vivo V2505A / Adreno 840）：Android WebView 把 hardwareConcurrency 与
+  // deviceMemory 都报成 2，DPR 加权也拿不到分，score 只有 2 → 旗舰被当中端机压到 HD。
+  // 所以旗舰 GPU 直接按 tier=2 的意愿给分（硬能力闸门 cap 仍然有效）。
+  var want = isTop ? 2 : (s >= 5 ? 2 : (s >= 2 ? 1 : 0));
+  var tier = Math.min(want, c);
+  var reason = '';
+  if (tier < want) reason = 'cap';              // 硬能力闸门压档（安全阀，优先级最高）
+  else if (isTop) reason = 'flagship';
+  if (d >= 2.5 && tier > 1) {
+    if (isTop) {
+      if (reason !== 'cap') reason = 'flagship'; // 旗舰：高 DPI 也放行 tier=2
+    } else {
+      tier = 1;                                  // 其余高 DPI：保持封顶 HD
+      reason = 'high_dpi';
+    }
+  }
+  return { tier: tier, reason: reason };
+};
+</script>
+
+<script>
+/* ③ 存档桥：localStorage（miniquad 插件，必须在 load() 之前注册） */
+(function () {
+  if (typeof miniquad_add_plugin !== 'function') return;
+  var KEY = 'xsj_save_v1';
+  function bytes(str) { return new TextEncoder().encode(str); }
+  miniquad_add_plugin({
+    version: 1,
+    name: 'xsj_storage',
+    register_plugin: function (io) {
+      io.env.xsj_ls_write = function (ptr, len) {
+        try {
+          var str = new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len));
+          if (str) localStorage.setItem(KEY, str); else localStorage.removeItem(KEY);
+        } catch (e) {}
+      };
+      io.env.xsj_ls_size = function () {
+        try { var v = localStorage.getItem(KEY); return v ? bytes(v).length : 0; } catch (e) { return 0; }
+      };
+      io.env.xsj_ls_read = function (ptr, cap) {
+        try {
+          var v = localStorage.getItem(KEY);
+          if (!v) return 0;
+          var enc = bytes(v);
+          var n = Math.min(cap, enc.length);
+          new Uint8Array(wasm_memory.buffer, ptr, n).set(enc.subarray(0, n));
+          return enc.length;
+        } catch (e) { return 0; }
+      };
+    }
+  });
+})();
+</script>
+
+<script>
+/* ④ 海报封面 → 点击进全屏 → 实时进度预加载 → 进入游戏 */
+(function () {
+  var cover = document.getElementById('cover');
+  var coverArt = document.getElementById('cover-art');
+  var tip = document.getElementById('cover-tip');
+  var bar = document.getElementById('cover-fill');
+  var pct = document.getElementById('cover-pct');
+  var err = document.getElementById('err');
+  var BUILD = '__BUILD__';
+  var started = false;
+  var shown = false;
+
+  function fail(m) {
+    shown = true;
+    err.style.display = 'block';
+    err.textContent = '启动失败 / BOOT FAILED\n\n' + m + '\n\n强制刷新（Ctrl+Shift+R 或清缓存）后重试。';
+    cover.classList.add('hide');
+    if (loadingEl) loadingEl.classList.add('hide');
+    var rb = document.getElementById('retry-btn');
+    if (rb) rb.style.display = 'block';
+  }
+  function harmless(msg, file) {
+    if (!msg) return false;
+    if (msg.indexOf('register_plugin') >= 0 && (file || '').indexOf('mq_js_bundle') >= 0) return true;
+    if (msg.indexOf('quad_net') >= 0) return true;
+    return false;
+  }
+  window.addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t.tagName === 'SCRIPT') { fail('资源加载失败\n' + (t.src || '')); return; }
+    if (harmless(e.message, e.filename)) return;
+    if (document.querySelector('canvas#glcanvas') && !shown) return;
+    if (!started) return; // 海报阶段忽略其它噪声
+    fail('运行时错误\n' + (e.message || '') + (e.filename ? '\n' + e.filename + ':' + (e.lineno || 0) : ''));
+  }, true);
+  window.addEventListener('unhandledrejection', function (e) {
+    if (!started) return;
+    var r = e.reason;
+    fail('Promise 异常\n' + String((r && (r.stack || r.message)) || r));
+  });
+
+  /* ---------- 海报绘制（低分辨率像素画，CSS 拉伸）---------- */
+  (function paintPoster() {
+    var W = 320, H = 200;
+    coverArt.width = W;
+    coverArt.height = H;
+    var g = coverArt.getContext('2d');
+    // 夜空
+    var sky = g.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#141026');
+    sky.addColorStop(0.55, '#241b3a');
+    sky.addColorStop(1, '#4a3350');
+    g.fillStyle = sky;
+    g.fillRect(0, 0, W, H);
+    // 星星
+    for (var i = 0; i < 90; i++) {
+      var x = (i * 97 + 13) % W;
+      var y = (i * 53 + 7) % (H * 0.55);
+      var a = 0.25 + ((i * 37) % 60) / 100;
+      g.fillStyle = 'rgba(232,216,176,' + a.toFixed(2) + ')';
+      g.fillRect(x, y, 1, 1);
+    }
+    // 月亮
+    g.fillStyle = '#e8d8b0';
+    g.beginPath(); g.arc(258, 36, 13, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#241b3a';
+    g.beginPath(); g.arc(252, 32, 12, 0, Math.PI * 2); g.fill();
+    // 远山（三层）
+    function ridge(baseY, amp, color, seed) {
+      g.fillStyle = color;
+      g.beginPath();
+      g.moveTo(0, H);
+      for (var x = 0; x <= W; x += 4) {
+        var n = Math.sin((x + seed) * 0.028) * amp + Math.sin((x + seed) * 0.011) * amp * 1.6;
+        g.lineTo(x, baseY + n);
+      }
+      g.lineTo(W, H);
+      g.closePath();
+      g.fill();
+    }
+    ridge(H * 0.62, 9, '#2c2440', 0);
+    ridge(H * 0.72, 7, '#241d34', 40);
+    ridge(H * 0.82, 5, '#191325', 80);
+    // 前景地面
+    g.fillStyle = '#151020';
+    g.fillRect(0, H * 0.9, W, H * 0.1);
+    // 树剪影
+    function tree(x, h) {
+      g.fillStyle = '#0e0a17';
+      g.fillRect(x - 1, H * 0.9 - h * 0.35, 2, h * 0.35);
+      for (var k = 0; k < 3; k++) {
+        var w = (h * 0.5) - k * 3;
+        g.fillRect(x - w / 2, H * 0.9 - h * 0.35 - (k + 1) * (h * 0.22), w, h * 0.22);
+      }
+    }
+    tree(28, 40); tree(52, 28); tree(286, 34); tree(306, 24);
+    // 地面草点
+    for (var j = 0; j < 40; j++) {
+      g.fillStyle = 'rgba(60,90,60,0.5)';
+      g.fillRect((j * 61) % W, H * 0.92 + ((j * 7) % 8), 1, 2);
+    }
+  })();
+
+  /* ---------- 诊断面板（?diag=1 或长按标题 2 秒）---------- */
+  (function diag() {
+    var el = document.getElementById('diag-panel');
+    if (!el) return;
+    function build() {
+      var ua = navigator.userAgent || '';
+      var cv = document.createElement('canvas');
+      // 用缓存的探测结果，绝不在这里每秒新建 WebGL 上下文
+      // （诊断面板每 1s 刷新一次，若每次都 new context，十几秒后游戏自己就创建不出上下文了）
+      var GI2 = window.__xsjProbeGL ? window.__xsjProbeGL() : null;
+      var gl2 = !!(GI2 && GI2.gl2);
+      var gl1 = !!(GI2 && GI2.hasGL);
+      var standalone = (window.navigator.standalone === true)
+        || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+        || (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches);
+      var sfOk = (typeof screenfull !== 'undefined') ? screenfull.isEnabled : false;
+      var requester = !!(document.documentElement.requestFullscreen
+        || document.documentElement.webkitRequestFullscreen);
+      var touch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+      var lines = [
+        'UA: ' + ua.slice(0, 72),
+        'screen: ' + window.innerWidth + 'x' + window.innerHeight
+          + '  dpr=' + (window.devicePixelRatio || 1)
+          + '  orient=' + (screen.orientation ? screen.orientation.type : 'n/a'),
+        'WebGL2=' + gl2 + '  WebGL1=' + gl1,
+        'fullscreenAPI=' + requester + '  screenfull=' + sfOk + '  standalone=' + standalone,
+        'touch=' + touch + '  canvas=' + (document.querySelector('#glcanvas') ? 'yes' : 'no')
+          + '  started=' + (window.__xsjDiagStarted ? 'yes' : 'no'),
+      ];
+      var gi = window.__xsjGpuInfo;
+      if (gi) {
+        lines.push('GPU: ' + String(gi.renderer || '?').slice(0, 46)
+          + '  gl2=' + gi.webgl2 + ' maxTex=' + gi.maxTex + ' aniso=' + gi.aniso);
+        lines.push('tier=' + (window.__xsjTier === undefined ? '?' : window.__xsjTier)
+          + '  score=' + gi.score + ' cap=' + gi.cap
+          + '  dpr=' + gi.dpr + ' cores=' + gi.cores + ' mem=' + gi.mem + 'GB');
+      }
+      if (gi) lines.push('tier_reason=' + (gi.tier_floor_reason || '-')
+        + (gi.flagship ? '  flagship=1' : ''));
+      if (window.__xsjFps) lines.push('fps=' + window.__xsjFps.toFixed(1)
+        + '  quality=' + (window.__xsjQuality === undefined ? '?' : window.__xsjQuality));
+      // hz= ：屏幕刷新率（rAF 采 20 帧中位间隔估出来的；Rust 会把最终采用值推回来）
+      lines.push('hz=' + (window.__xsjHz ? window.__xsjHz : '0')
+        + '  hz_frames=' + (window.__xsjHzFrames || 0)
+        + '  hz_min_ms=' + (window.__xsjHzMinMs || 0)
+        + '  hz_max_ms=' + (window.__xsjHzMaxMs || 0)
+        + '  hz_src=' + (window.__xsjHzSrc || 'init'));
+      // 分辨率档/RT 池（Rust 每秒 xsj_push_dyn 推一次 → 3 行；列名固定可 grep）
+      if (window.__xsjDyn) lines.push(window.__xsjDyn);
+      // 分段计时（Rust 每秒 xsj_push_gpu 推一次 → 3 行；CPU 段永远有值，扩展不可用也有）
+      if (window.__xsjGpuLines) lines.push(window.__xsjGpuLines);
+      el.textContent = lines.join('\n');
+    }
+    // 点击面板本体即隐藏，并停止每秒刷新；状态写 localStorage（不带 ?diag=1 时不再自动出现）
+    var timer = null;
+    function hide() {
+      el.style.display = 'none';
+      if (timer) { clearInterval(timer); timer = null; }
+      try { localStorage.setItem('xsj_diag', '0'); } catch (e) {}
+    }
+    function show() {
+      el.style.display = 'block';
+      try { localStorage.setItem('xsj_diag', '1'); } catch (e) {}
+      build();
+      if (!timer) timer = setInterval(build, 1000);
+    }
+    el.style.pointerEvents = 'auto';
+    el.addEventListener('pointerdown', function (e) {
+      e.stopPropagation();
+      // 手机上"任意触摸即 startGame"的兜底会先吃掉这一下：那一下的本意是开游戏，
+      // 不该顺手把诊断面板关掉（否则真机永远读不到面板 —— 实测踩过）。
+      // 只有在游戏已经开起来之后点面板，才算"我要关掉它"。
+      if (!started) return;
+      hide();
+    }, { passive: false });
+    var saved = null;
+    try { saved = localStorage.getItem('xsj_diag'); } catch (e) {}
+    // 优先级：显式 URL 参数 > 上次的偏好。
+    // 为什么改成这样：旧逻辑是 `?diag=1 && saved !== '0'`，于是**只要历史上点过面板`,
+    // xsj_diag 就被写成 '0'，之后带 ?diag=1 也永远打不开 —— 手机端尤其致命：没有 F1、
+    // 封面标题长按 2 秒要求"回得到封面"，两条唤出路径全断，等于诊断面板彻底失联。
+    // 现在：?diag=1 无条件打开并记住；?diag=0 无条件关闭；都不带才沿用上次偏好。
+    var qs = location.search || '';
+    var on;
+    if (/[?&]diag=1(?:&|$)/.test(qs)) {
+      on = true;
+      try { localStorage.setItem('xsj_diag', '1'); } catch (e) {}
+    } else if (/[?&]diag=0(?:&|$)/.test(qs)) {
+      on = false;
+      try { localStorage.setItem('xsj_diag', '0'); } catch (e) {}
+    } else {
+      on = saved === '1';
+    }
+    if (on) { show(); }
+    // 长按封面标题 2 秒也可唤出
+    var t = null;
+    var title = document.querySelector('#cover .c-title');
+    if (title) {
+      var showTitle = function () { show(); };
+      title.style.pointerEvents = 'auto';
+      title.addEventListener('pointerdown', function () { t = setTimeout(showTitle, 2000); }, { passive: true });
+      title.addEventListener('pointerup', function () { if (t) clearTimeout(t); }, { passive: true });
+      title.addEventListener('pointercancel', function () { if (t) clearTimeout(t); }, { passive: true });
+    }
+  })();
+
+  /* ---------- 全屏（成熟方案：screenfull + 假全屏兜底）----------
+     关键事实：iPhone Safari 不支持 Element.requestFullscreen（只有 iPad 支持），
+     任何库都绕不过。所以策略是：
+       1) 能用 screenfull（Android/桌面/iPad）→ 真全屏
+       2) 不能用（iPhone）→ 假全屏：CSS 100dvh + 安全区 + 尝试滚掉地址栏
+  */
+  var docEl = document.documentElement;
+  var UA = navigator.userAgent || '';
+  var isWeChat = /MicroMessenger/i.test(UA);
+  var isIOS = /iPad|iPhone|iPod/i.test(UA);
+  var sf = (typeof screenfull !== 'undefined') ? screenfull : null;
+  var fakeFull = false;
+
+  function onFsChange() {
+    document.body.classList.toggle('is-full', isFull());
+  }
+  if (sf && sf.onchange) sf.onchange(onFsChange);
+  document.addEventListener('fullscreenchange', onFsChange);
+  document.addEventListener('webkitfullscreenchange', onFsChange);
+
+  function isFull() {
+    if (fakeFull) return true;
+    if (sf && sf.isEnabled) return !!sf.isFullscreen;
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  function goFullscreen() {
+    if (isFull()) return;
+    // 微信内置浏览器 / iOS Safari：全屏 API 不可用，直接走假全屏，避免抛错
+    if (isWeChat || (isIOS && !sf)) { fakeFullscreen(); return; }
+    if (sf && sf.isEnabled) {
+      sf.request(docEl).catch(function () { fakeFullscreen(); });
+    } else {
+      fakeFullscreen();
+    }
+    // 横屏（仅支持时生效，失败忽略）
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(function () {});
+      }
+    } catch (e) {}
+  }
+
+  // 假全屏：iPhone 上唯一可行方式
+  function fakeFullscreen() {
+    fakeFull = true;
+    document.body.classList.add('is-full');
+    document.body.classList.add('fake-full');
+    // 尝试把地址栏滚出去（老技巧，Safari 部分版本有效）
+    try { window.scrollTo(0, 1); } catch (e) {}
+    setTimeout(function () { try { window.scrollTo(0, 1); } catch (e) {} }, 120);
+    // 阻止双指缩放/双击放大
+    document.addEventListener('gesturestart', function (e) { e.preventDefault(); }, { passive: false });
+  }
+
+  function exitFullscreen() {
+    if (sf && sf.isEnabled && sf.isFullscreen) {
+      sf.exit().catch(function () {});
+    } else if (fakeFull) {
+      fakeFull = false;
+      document.body.classList.remove('is-full', 'fake-full');
+    }
+    try { screen.orientation && screen.orientation.unlock && screen.orientation.unlock(); } catch (e) {}
+  }
+
+  var fsBtn = document.getElementById('fs-btn');
+  if (fsBtn) {
+    fsBtn.addEventListener('click', function (e) {
+      e.stopPropagation(); e.preventDefault();
+      if (isFull()) exitFullscreen(); else goFullscreen();
+    }, { passive: false });
+  }
+
+  /* ---------- 预加载（大型游戏式：先全屏黑屏，再分阶段加载）---------- */
+  var loadingEl = document.getElementById('loading');
+  var lFill = document.getElementById('l-fill');
+  var lPct = document.getElementById('l-pct');
+  var lStage = document.getElementById('l-stage');
+
+  var RES = [
+    { url: 'xsj.wasm?v=' + BUILD, weight: 1.0, stage: '正在加载引擎（含内置字体）…' }
+  ];
+  var totalW = RES.reduce(function (a, r) { return a + r.weight; }, 0);
+  var loaded = 0;
+  var curStage = '';
+
+  /* ---------- 素材生成阶段文案 + heavy 素材门闩 ----------
+     Rust 侧在加载页阶段把玩家/怪/树/房屋/高清图集全部生成完，
+     用 xsj_stage(id) 推进文案，用 xsj_ready() 放行淡出。
+     关键：wasm 载完只说明"引擎起来了"，素材还没生成完，所以加载页一律等到
+     xsj_ready() 之后才淡出，避免进游戏第一帧才现场生成导致卡顿。 */
+  var STAGE_TEXT = {
+    2: '正在生成高清素材…',
+    3: '正在准备角色…',
+    4: '正在生成世界…'
+  };
+  var xsjReadyFlag = false;   // Rust 侧已就绪
+  var fadeWanted = false;     // 网页侧想淡出（等门闩）
+  /* 引擎真实心跳计数器（加载页看门狗的唯一判据）。
+     Rust: input::stage(id) → io.env.xsj_stage → window.__xsjStage()，每响一次 +1。
+     为什么不能用 canvas.width 判"引擎起来了"：<canvas id="glcanvas"> 没写 width 属性，
+     DOM 默认尺寸就是 300×150 → canvas.width 恒为 300、getAttribute('width') === null，
+     于是 "gl0.width > 0" 恒真，看门狗永远判成功 → blob 路径失败时回落逻辑变死代码。
+     只要收到过**任何一条** stage 心跳（或门闩 xsj_ready 已响），就证明 wasm 确实
+     实例化成功并且 main() 跑进了 setup —— 这是唯一不依赖 DOM 默认值的强信号。 */
+  var engineBeats = 0;
+  window.__xsjStageBeats = function () { return engineBeats; };
+
+  window.__xsjStage = function (id) {
+    engineBeats++;                      // 心跳：不依赖下面 STAGE_TEXT 是否命中
+    var txt = STAGE_TEXT[id | 0];
+    if (!txt) return;
+    curStage = txt;
+    if (lStage) lStage.textContent = txt;
+    // 素材阶段都在 wasm 载完之后：进度条推到 0.94 / 0.97 / 0.99
+    var p = (id | 0) === 2 ? 0.94 : ((id | 0) === 3 ? 0.97 : 0.99);
+    if (lFill) lFill.style.width = (p * 88).toFixed(1) + '%';
+    if (lPct) lPct.textContent = Math.round(p * 100) + '%';
+  };
+
+  // 门闩：只有 xsj_ready() 叫过才真的淡出（重复调用无副作用，只生效一次）
+  window.__xsjReady = function () {
+    xsjReadyFlag = true;
+    if (fadeWanted && loadingEl) loadingEl.classList.add('hide');
+  };
+
+  // 想淡出就排队；门闩没开就继续等（绝不提前消失）
+  window.__xsjFadeLoading = function () {
+    fadeWanted = true;
+    if (xsjReadyFlag && loadingEl) loadingEl.classList.add('hide');
+  };
+
+  function setProgress(p, stage) {
+    var v = Math.max(0, Math.min(1, p));
+    if (lFill) lFill.style.width = (v * 88).toFixed(1) + '%';
+    if (lPct) lPct.textContent = Math.round(v * 100) + '%';
+    if (stage && stage !== curStage) {
+      curStage = stage;
+      if (lStage) lStage.textContent = stage;
+    }
+  }
+
+  function loadOne(res) {
+    return new Promise(function (resolve) {
+      if (lStage) lStage.textContent = res.stage;
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', res.url, true);
+      xhr.responseType = 'arraybuffer';
+      var last = 0;
+      xhr.onprogress = function (e) {
+        if (e.lengthComputable && e.total > 0) {
+          var frac = e.loaded / e.total;
+          loaded = Math.min(totalW, loaded + res.weight * (frac - last));
+          last = frac;
+          setProgress(loaded / totalW, res.stage);
+        }
+      };
+      xhr.onload = function () {
+        loaded = Math.min(totalW, loaded + res.weight * (1 - last));
+        setProgress(loaded / totalW, res.stage);
+        // 成功就 resolve **字节本身**（不是 true）：③ 的字节留在内存里给 ⑥ 复用，
+        // 失败才 resolve false，语义和进度条一字不变（③ 仍是"下载 + 校验字节"）。
+        var resp = xhr.response;
+        resolve(xhr.status === 200 && resp && resp.byteLength ? resp : false);
+      };
+      xhr.onerror = function () { resolve(false); };
+      xhr.send();
+    });
+  }
+
+  /* 重试按钮 */
+  var retryBtn = document.getElementById('retry-btn');
+  if (retryBtn) {
+    retryBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      try { location.reload(); } catch (err) {}
+    }, { passive: false });
+  }
+
+  /* WebGL 支持检测：不支持就明确告诉用户，别留白屏 */
+  (function checkWebGL() {
+    try {
+      var cv = document.createElement('canvas');
+      var gl2 = cv.getContext('webgl2');
+      var gl1 = gl2 || cv.getContext('webgl') || cv.getContext('experimental-webgl');
+      if (!gl1) {
+        fail('当前浏览器不支持 WebGL（游戏需要 GPU 加速）\n\n请用 Chrome / Edge / Safari 最新版打开，或在设置里开启"硬件加速"。');
+      }
+    } catch (e) {
+      fail('WebGL 检测失败：' + (e && e.message ? e.message : e));
+    }
+  })();
+
+  /* iOS Safari 无法用 Fullscreen API；引导"添加到主屏幕"以 standalone 全屏运行 */
+  var isStandalone = (window.navigator.standalone === true)
+    || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+    || (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches);
+  function showIosHint() {
+    if (!isIOS || isStandalone) return;
+    var el = document.getElementById('ios-hint');
+    if (el) el.style.display = 'block';
+  }
+
+
+
+  /* ---------- 设置面板 ---------- */
+  var SET_KEY = 'xsj_settings';
+  var settings = { quality: 0, sound: 1, vibe: 1, stick: 1 }; // quality: 0自动 1低 2中 3高
+  try { settings = Object.assign(settings, JSON.parse(localStorage.getItem(SET_KEY) || '{}')); } catch (e) {}
+  function saveSettings() {
+    try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch (e) {}
+  }
+  var QUALITY_LABELS = ['自动', '低', '中', '高'];
+  var ONOFF = ['关', '开'];
+  var STICK_LABELS = ['低', '中', '高'];
+
+  function buildOpts(id, labels, key, onChange) {
+    var box = document.getElementById(id);
+    if (!box) return;
+    box.innerHTML = '';
+    labels.forEach(function (lb, i) {
+      var d = document.createElement('div');
+      d.className = 'st-opt' + (settings[key] === i ? ' sel' : '');
+      d.textContent = lb;
+      d.addEventListener('pointerdown', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        settings[key] = i;
+        saveSettings();
+        [].forEach.call(box.children, function (c, ci) { c.classList.toggle('sel', ci === i); });
+        if (onChange) onChange(i);
+      }, { passive: false });
+      box.appendChild(d);
+    });
+  }
+
+  function openSettings() {
+    var el = document.getElementById('settings');
+    if (!el) return;
+    buildOpts('st-quality', QUALITY_LABELS, 'quality', function (v) {
+      // 0 自动 / 1 低 / 2 中 / 3 高 → 立刻应用到震动与画质（Rust 侧下一帧会读）
+      try { window.__xsjQualityOverride = v; } catch (e) {}
+    });
+    buildOpts('st-sound', ONOFF, 'sound', function (v) {
+      window.__xsjMuted = !v;
+    });
+    buildOpts('st-vibe', ONOFF, 'vibe');
+    buildOpts('st-stick', STICK_LABELS, 'stick');
+    var ab = document.getElementById('st-about');
+    if (ab) {
+      ab.innerHTML = '小雨世界 · Rust + macroquad + WebAssembly<br>'
+        + 'build ' + (window.__xsjBuild || 'dev')
+        + ' · 内嵌字体 · 客户端自渲染';
+    }
+    el.classList.add('on');
+  }
+  function closeSettings() {
+    var el = document.getElementById('settings');
+    if (el) el.classList.remove('on');
+  }
+  (function bindSettings() {
+    var gear = document.getElementById('gear-btn');
+    if (gear) {
+      gear.addEventListener('click', function (e) {
+        e.stopPropagation(); e.preventDefault(); openSettings();
+      }, { passive: false });
+    }
+    var cl = document.getElementById('st-close');
+    if (cl) cl.addEventListener('click', function (e) { e.stopPropagation(); closeSettings(); }, { passive: false });
+    var sx = document.getElementById('st-x');
+    if (sx) sx.addEventListener('click', function (e) { e.stopPropagation(); e.preventDefault(); closeSettings(); }, { passive: false });
+    // 点面板外的暗色区域也能关
+    var st = document.getElementById('settings');
+    if (st) st.addEventListener('click', function (e) { if (e.target === st) closeSettings(); }, { passive: true });
+    var rc = document.getElementById('st-recreate');
+    if (rc) rc.addEventListener('click', function (e) {
+      e.stopPropagation();
+      try { localStorage.removeItem('xsj_char'); } catch (err) {}
+      closeSettings();
+      location.reload();
+    }, { passive: false });
+    var rs = document.getElementById('st-reset');
+    if (rs) rs.addEventListener('click', function (e) {
+      e.stopPropagation();
+      // 本机清档 + 标记一次：下次选角时不要立刻把云端存档又拉回来。
+      // 云端那一行不会立刻被清 —— 等这个位重新开档后，新的单槽存档上行时才会覆盖它。
+      try { localStorage.setItem('xsj_reset_pending', '1'); } catch (err) {}
+      try { localStorage.removeItem('xsj_save_v1'); } catch (err) {}
+      closeSettings();
+      location.reload();
+    }, { passive: false });
+    // 静音按钮与设置里的音效开关联动
+    var mb = document.getElementById('mute-btn');
+    if (mb) {
+      mb.addEventListener('click', function () {
+        settings.sound = settings.sound ? 0 : 1;
+        saveSettings();
+        window.__xsjMuted = !settings.sound;
+      });
+    }
+  })();
+
+
+  /* ==================================================================
+     ⑤ 选角 / 存档槽（账号）：3 个角色位 = 游戏的 3 个存档槽
+     ------------------------------------------------------------------
+     数据源两条，都归一到 slot 0..2（游戏内存档槽 = slot + 1）：
+       · 在线（有 token）：服务器 chars 是账号维度的角色概要 → 换浏览器能继承
+       · 离线：本机 xsj_save_v1 blob 里的 3 槽摘要（parseSlots）
+     选中某个角色后，进游戏前把该角色的 data 写进**现有存档键** xsj_save_v1，
+     再写 xsj_choice=load:N / new:N —— Rust 侧一个字不用改，照旧读。
+     ================================================================== */
+  var SAVE_KEY = 'xsj_save_v1';
+  var CHOICE_KEY = 'xsj_choice';
+  var CLASS_NAMES_SAVE = ['战士', '法师', '游侠'];
+
+  // blob 形如: xsj2\nxsj_slot_active=1\nxsj_slot_1=名字|cls|level|xp|gold|shards|weapon|gear|kills|ach|playtime|updated
+  function parseSlots() {
+    var out = [null, null, null];
+    var raw = '';
+    try { raw = localStorage.getItem(SAVE_KEY) || ''; } catch (e) { return out; }
+    if (!raw) return out;
+    var lines = raw.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i];
+      var m = /^xsj_slot_([123])=(.*)$/.exec(ln);
+      if (!m) continue;
+      var idx = parseInt(m[1], 10) - 1;
+      var val = m[2];
+      if (!val) continue;
+      var f = val.split('|');
+      if (f.length < 3) continue;
+      var lv = parseInt(f[2], 10) || 0;
+      if (lv <= 0) continue;
+      var play = parseFloat(f[10] || '0') || 0;
+      var hh = Math.floor(play / 3600), mm = Math.floor((play % 3600) / 60);
+      out[idx] = {
+        name: decodeURIComponent(f[0] || '勇者'),
+        cls: parseInt(f[1], 10) || 0,
+        level: lv,
+        play: (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm,
+      };
+    }
+    return out;
+  }
+
+  /* 往 blob 里写单槽值（保留另外两槽；Rust 按行解析，格式必须保持 xsj2 + 键=值） */
+  /* 单槽写入。**返回 true=真的落盘了 / false=没落盘**（调用方必须据此提示用户）。
+     两个红线（2026-12-05 复核结论）：
+       ① localStorage 满 / 隐私模式下 `setItem` 会抛异常，旧代码 `catch(e){}` 吞掉 →
+          界面显示「已保存」但磁盘上没有，玩家换设备/重开就丢档。
+       ② 生成的 blob 若 > 32768 字节（= Rust `save.rs::BLOB_MAX`），引擎会**拒绝读取**并把该槽当空 →
+          玩家看到「三槽全空」。所以宁可不写 + 明确提示，也不能写一个读不出来的档。
+     另：重拼 blob 时保留所有**非** slot/active 的行（旧代码只留 slot 行，将来加字段会被静默抹掉）。*/
+  /* 与 Rust `src/save.rs::BLOB_MAX` 必须一致（32KB）。超过这个长度引擎会拒绝读取、把槽当空。
+     改了这里就要同步改 Rust，两边不许一个 8KB 一个 48KB（2026-12-05 出过「存得进读不出」）。*/
+  var SAVE_BLOB_MAX = 32768;
+
+  function putSlotValue(idx0, value) {
+    var raw = '';
+    try { raw = localStorage.getItem(SAVE_KEY) || ''; } catch (e) {}
+    var body = [];
+    var active = '1';
+    var extra = [];      // 未知键行：原样保留
+    raw.split('\n').forEach(function (ln) {
+      ln = String(ln).replace(/\r$/, '');
+      if (!ln || ln === 'xsj2') return;
+      var m = /^xsj_slot_active=(\d)$/.exec(ln);
+      if (m) { active = m[1]; return; }
+      if (/^xsj_slot_[123]=/.test(ln)) { body.push(ln); return; }
+      extra.push(ln);    // 不是 slot 也不是 active → 保留
+    });
+    var key = 'xsj_slot_' + (idx0 + 1);
+    var hit = false;
+    for (var i = 0; i < body.length; i++) {
+      if (body[i].indexOf(key + '=') === 0) { body[i] = key + '=' + (value || ''); hit = true; }
+    }
+    if (!hit) body.push(key + '=' + (value || ''));
+    for (var k = 1; k <= 3; k++) {
+      var kk = 'xsj_slot_' + k, found = false;
+      for (var j = 0; j < body.length; j++) if (body[j].indexOf(kk + '=') === 0) found = true;
+      if (!found) body.push(kk + '=');
+    }
+    var out = 'xsj2\nxsj_slot_active=' + active + '\n' + body.join('\n') + '\n'
+      + (extra.length ? extra.join('\n') + '\n' : '');
+    if (out.length > SAVE_BLOB_MAX) {
+      toast('本机存档过大（' + out.length + ' > ' + SAVE_BLOB_MAX + ' 字节），未保存本地；请清理矿脉记录或反馈', 7000);
+      return false;
+    }
+    try {
+      localStorage.setItem(SAVE_KEY, out);
+      return true;
+    } catch (e) {
+      toast('本机保存失败（存储空间不足或被浏览器限制），本次进度未落盘', 7000);
+      return false;
+    }
+  }
+
+  /* ==================================================================
+     云同步核心：**单槽粒度是唯一原则**
+     ------------------------------------------------------------------
+     存档格式（src/save.rs 是权威，别猜）：
+       xsj_save_v1 = "xsj2\nxsj_slot_active=N\nxsj_slot_1=…\nxsj_slot_2=…\nxsj_slot_3=…\n"
+       单槽值    = name|cls|level|xp|gold|shards|weapon_lv|gear_lv|kills|ach|playtime|updated_at[|已采矿脉]
+     值内不含换行（esc() 把 \n 转义成 %0A），所以「单槽」= 整份 blob 里那一行 `xsj_slot_N=` 之后的全部内容。
+     上行只带当前槽、下行只合并当前槽：设备 A 玩槽1、设备 B 玩槽2 时互不覆盖。
+     ================================================================== */
+  var CLOUD_META_KEY = 'xsj_cloud_v1';   // { "0":{srv:服务器 updated_at, fp:上次对过的本机值, up:上行时间}, … }
+
+  /* 从整份 blob 里取单槽原始值（空槽返回 ''） */
+  function blobSlotValue(blob, idx0) {
+    if (!blob) return '';
+    var key = 'xsj_slot_' + (idx0 + 1) + '=';
+    var lines = String(blob).split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i].replace(/\r$/, '');
+      if (ln.indexOf(key) === 0) return ln.slice(key.length);
+    }
+    return '';
+  }
+  /* 本机这一槽的原始值 */
+  function slotRawValue(idx0) {
+    var raw = '';
+    try { raw = localStorage.getItem(SAVE_KEY) || ''; } catch (e) { return ''; }
+    return blobSlotValue(raw, idx0);
+  }
+  /* 服务器 data 的历史形状（整份 blob / {blob} / {save} / {value} / 裸字符串）→ 单槽值 */
+  function srvSlotValue(data, idx0) {
+    if (!data) return '';
+    if (typeof data === 'string') {
+      if (data.indexOf('xsj2') === 0) return blobSlotValue(data, idx0);
+      return data.indexOf('|') > 0 ? data : '';
+    }
+    if (typeof data !== 'object') return '';
+    if (typeof data.value === 'string') return data.value;
+    if (typeof data.save === 'string') return data.save;
+    if (typeof data.blob === 'string') {
+      return data.blob.indexOf('xsj2') === 0 ? blobSlotValue(data.blob, idx0) : '';
+    }
+    return '';
+  }
+  /* {} 和 null 必须分开：空对象就是「没存档」，不许走有档分支 */
+  function hasSave(data) {
+    if (!data) return false;
+    if (typeof data === 'string') return data.length > 0;
+    if (typeof data === 'object') return Object.keys(data).length > 0;
+    return false;
+  }
+  /* 单槽值 → 角色概要（名字/等级就在值里，缓存丢了也能从存档反推，不必干等只读接口） */
+  function summaryFromSlotValue(slot, val) {
+    if (!val) return null;
+    var f = String(val).split('|');
+    if (f.length < 3) return null;
+    var lv = parseInt(f[2], 10) || 0;
+    if (lv <= 0) return null;
+    var nm = '勇者';
+    try { nm = decodeURIComponent(f[0] || '') || '勇者'; } catch (e) { nm = f[0] || '勇者'; }
+    return {
+      slot: slot, name: String(nm).slice(0, 16),
+      cls: CLASS_NAMES_SAVE[(parseInt(f[1], 10) || 0) % 3], level: lv
+    };
+  }
+  function readCloudMeta() {
+    try {
+      var v = JSON.parse(localStorage.getItem(CLOUD_META_KEY) || '{}');
+      return (v && typeof v === 'object') ? v : {};
+    } catch (e) { return {}; }
+  }
+  function writeCloudMeta(m) {
+    try { localStorage.setItem(CLOUD_META_KEY, JSON.stringify(m || {})); } catch (e) {}
+  }
+  function metaOf(idx0) {
+    var m = readCloudMeta()[String(idx0)];
+    return (m && typeof m === 'object') ? m : null;
+  }
+  function touchMeta(idx0, srvAt, fp) {
+    var m = readCloudMeta();
+    m[String(idx0)] = {
+      srv: parseInt(srvAt, 10) || 0,
+      fp: String(fp == null ? '' : fp),
+      up: Date.now()
+    };
+    writeCloudMeta(m);
+  }
+  /* 双向都改过时把本机那份留档（静默，不弹窗；真出事能捞回来） */
+  function stashConflict(idx0, localVal, srvVal) {
+    try {
+      localStorage.setItem('xsj_conflict_' + (idx0 + 1),
+        JSON.stringify({ at: Date.now(), local: localVal || '', srv: srvVal || '' }));
+    } catch (e) {}
+  }
+  /* 旧单档格式（v1|…）被覆盖前留一份，别让老玩家一夜清零 */
+  function backupBlob(tag) {
+    try {
+      var raw = localStorage.getItem(SAVE_KEY) || '';
+      if (raw && raw.indexOf('xsj2') !== 0) localStorage.setItem('xsj_save_bak_' + tag, raw);
+    } catch (e) {}
+  }
+
+  /* ---------------- 轻提示 / 待同步标识 / 统一错误处理 ---------------- */
+  var toastTimer = null;
+  function toast(msg, ms) {
+    var el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = String(msg || '');
+    el.classList.add('on');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('on'); toastTimer = null; }, ms || 3200);
+  }
+  var syncPending = false;
+  function setSyncPending(b) {
+    syncPending = !!b;
+    var el = document.getElementById('sync-flag');
+    if (el) {
+      if (syncPending) el.textContent = '· 待同步';
+      el.classList.toggle('on', syncPending);
+    }
+    paintAccountLine();
+  }
+  var cloudDead = false;      // BAD_TOKEN 之后本次会话不再写云（避免制造脏数据）
+  function cloudOff() {
+    cloudDead = true;
+    stopSaveSync();
+    setSyncPending(false);
+  }
+
+  /* 所有云接口回调的统一出口；返回 true = 已处理，调用方别再当成功往下走 */
+  function cloudErr(res, what) {
+    var code = (res && res.err) ? String(res.err) : 'NET';
+    if (code === 'BAD_TOKEN') {
+      cloudOff();
+      writeToken('');
+      online = false;
+      try { localStorage.setItem('xsj_reauth', '1'); } catch (e) {}
+      toast('登录已过期，请重新登录', 6000);
+      backToAuth();
+      return true;
+    }
+    if (code === 'TOO_BIG') { toast('存档过大，未上传，请反馈', 6000); return true; }
+    if (code === 'RATE') { toast('同步太频繁，稍后自动重试', 4000); return true; }
+    if (code === 'SERVER' || code === 'NET') { toast('同步失败：' + errCn(code), 4000); return true; }
+    if (code === 'BAD_DATA' || code === 'BAD_JSON' || code === 'BAD_CHARS' || code === 'BAD_SLOT') {
+      toast('同步被拒绝：' + errCn(code), 5000);
+      return true;
+    }
+    return false;
+  }
+  var backToAuthPending = false;
+  /* 回 ④ 登录页：wasm 游戏态没法原地退回，重载后冷启动正好落在 ④（token 已清，不会跳过） */
+  function backToAuth() {
+    if (AUTOSTART) return;        // ?autostart=1 的自动化流程不许自己重载，否则跑一半断
+    if (backToAuthPending) return;
+    backToAuthPending = true;
+    setTimeout(function () { try { location.reload(); } catch (e) {} }, 1000);
+  }
+
+  function clsNameSave(c) {
+    if (typeof c === 'string' && c) return c;
+    var i = parseInt(c, 10);
+    return CLASS_NAMES_SAVE[(isFinite(i) && i > 0 ? i : 0) % 3];
+  }
+
+  /* 3 个角色位：合并「服务器概要」与「本机 blob」，本机等级更高就信本机 */
+  function slotList() {
+    var out = [null, null, null];
+    var local = parseSlots();
+    var srv = serverChars || [];
+    for (var i = 0; i < 3; i++) {
+      var s = null;
+      for (var k = 0; k < srv.length; k++) {
+        if (srv[k] && (parseInt(srv[k].slot, 10) | 0) === i) s = srv[k];
+      }
+      var l = local[i];
+      var slv = s ? (parseInt(s.level, 10) || 1) : 0;
+      if (s && (!l || slv >= l.level)) {
+        out[i] = {
+          name: s.name || '勇者', clsName: clsNameSave(s.cls), level: slv,
+          play: l ? l.play : '--:--', from: 'srv'
+        };
+      } else if (l) {
+        out[i] = {
+          name: l.name, clsName: CLASS_NAMES_SAVE[l.cls % 3], level: l.level,
+          play: l.play, from: 'local'
+        };
+      }
+    }
+    return out;
+  }
+
+  /* 登录态但角色列表还没有权威来源时：不显示「三个空槽＋新建」（那会诱导新建覆盖别人的档） */
+  var charsState = 'ok';          // 'ok' 有权威列表 / 'loading' 正在取 / 'fail' 取不到
+  var charsRetryTimer = null;
+  function charsUnknown() { return !!(online && authToken && !cloudDead && charsState !== 'ok'); }
+
+  function paintAccountLine() {
+    var acct = document.getElementById('sl-account');
+    if (!acct) return;
+    var txt, cls;
+    if (cloudDead) {
+      txt = '登录已过期 · 只能继续本机存档';
+      cls = 'sl-account off';
+    } else if (online && authToken) {
+      if (charsState === 'loading') { txt = '正在从服务器获取角色…'; cls = 'sl-account on'; }
+      else if (charsState === 'fail') { txt = '离线/无法获取角色 · 只能继续用本机存档'; cls = 'sl-account off'; }
+      else {
+        txt = '已连接' + (authUser ? ' · ' + authUser : '') + '（存档随账号走）';
+        cls = 'sl-account on';
+      }
+    } else {
+      txt = '离线模式 · 存档只存在本机';
+      cls = 'sl-account off';
+    }
+    if (syncPending) txt += ' · 待同步';
+    acct.className = cls;
+    acct.textContent = txt;
+  }
+
+  function renderSlots() {
+    var box = document.getElementById('sl-cards');
+    if (!box) return;
+    var data = slotList();
+    var unknown = charsUnknown();
+    paintAccountLine();
+    box.innerHTML = '';
+    data.forEach(function (d, i) {
+      var card = document.createElement('div');
+      var locked = !d && unknown;
+      card.className = 'sl-card' + (d ? ' has' : '') + (locked ? ' locked' : '');
+      var badge = document.createElement('div');
+      badge.className = 'sl-badge';
+      badge.textContent = d ? String(d.level) : String(i + 1);
+      var info = document.createElement('div');
+      info.className = 'sl-info';
+      var nm = document.createElement('div');
+      nm.className = 'sl-name';
+      nm.textContent = d ? d.name : (locked ? '（未知角色位 ' + (i + 1) + '）' : '空角色位 ' + (i + 1));
+      var mt = document.createElement('div');
+      mt.className = 'sl-meta';
+      if (d) {
+        mt.textContent = d.clsName + ' · Lv.' + d.level
+          + (d.play && d.play !== '--:--' ? ' · 上次游玩 ' + d.play : ' · 云端存档');
+      } else if (locked) {
+        mt.textContent = charsState === 'loading'
+          ? '正在从服务器获取角色…'
+          : '角色列表没取到，先别新建（会用本机存档继续）';
+      } else {
+        mt.textContent = '点击新建角色';
+      }
+      info.appendChild(nm); info.appendChild(mt);
+      var act = document.createElement('div');
+      act.className = 'sl-act';
+      act.textContent = d ? '继续' : (locked ? '—' : '新建');
+      card.appendChild(badge); card.appendChild(info); card.appendChild(act);
+
+      var longTimer = null;
+      card.addEventListener('pointerdown', function (e) {
+        longTimer = setTimeout(function () {
+          longTimer = null;
+          if (!d) return;
+          // 文案必须与真实语义一致：本机存档清掉，同时把云端角色列表里这一位也删掉
+          if (confirm('删除角色「' + d.name + '」？\n本机存档和云端角色列表都会删掉。\n（云端完整存档会在你下次在这个位新建角色时被覆盖）')) {
+            try {
+              var raw = localStorage.getItem(SAVE_KEY) || '';
+              var ls = raw.split('\n').map(function (ln) {
+                return ln.indexOf('xsj_slot_' + (i + 1) + '=') === 0 ? 'xsj_slot_' + (i + 1) + '=' : ln;
+              });
+              localStorage.setItem(SAVE_KEY, ls.join('\n'));
+            } catch (err) {}
+            // confirm 之后同一次 pointerup 会落成 click → 直接进捏脸。短暂吃掉点击
+            clickGuardAt = Date.now();
+            renderSlots();          // 本机先清：卡片立刻消失
+            deleteCharSlot(i);      // 云端列表对齐（离线/列表不明时只提示，只删本机）
+          }
+        }, 700);
+        e.preventDefault();
+      }, { passive: false });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) {
+        card.addEventListener(ev, function () { if (longTimer) { clearTimeout(longTimer); longTimer = null; } }, { passive: true });
+      });
+      card.addEventListener('click', function (e) {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        if (Date.now() - clickGuardAt < 320) return;   // 删档后残留的那一下点击，忽略
+        if (locked) {
+          toast('角色列表还没取到，先别新建；本机已有存档可以直接进', 3600);
+          return;
+        }
+        pickSlot(i, slotList()[i]);
+      }, { passive: false });
+      box.appendChild(card);
+    });
+  }
+  var clickGuardAt = 0;
+
+  var slotDoneCb = null;
+  function openSlots(cb) {
+    slotDoneCb = cb || null;
+    var el = document.getElementById('slots');
+    if (!el) { if (cb) cb(); return; }
+    renderSlots();
+    el.classList.add('on');
+  }
+  function slotDone() {
+    var el = document.getElementById('slots');
+    if (el) {
+      el.classList.add('hide');
+      setTimeout(function () { el.classList.remove('on', 'hide'); }, 260);
+    }
+    if (slotDoneCb) { var f = slotDoneCb; slotDoneCb = null; f(); }
+  }
+
+  /* 选角：有档 → 直接进；空位 → 先捏脸（名字 2~16 字，职业固定战士） */
+  function pickSlot(idx0, d) {
+    if (d) { lastPickSlot = idx0; enterGame(idx0, 'load'); return; }
+    openCreator(function () { enterGame(idx0, 'new'); }, idx0);
+  }
+
+  /* ---------- ⑤ 角色创建（首次进入空位）/ 确认（已有存档）---------- */
+  var CHAR_KEY = 'xsj_char';
+  var charState = { name: '勇者', cls: 0, skin: 0, hair: 0, outfit: 0, body: 0 };
+  var CLASS_NAMES = ['战士', '法师', '游侠'];
+  var SKINS = ['#e8c8a0', '#d8b088', '#b98a62', '#8d6446'];
+  var HAIRS = ['短发', '长发', '马尾', '光头'];
+  var HAIR_COLORS = ['#241c18', '#4a2e1c', '#7a4a22', '#c8a050', '#3a3a44', '#8a8a9a'];
+  var OUTFITS = ['#3a5c96', '#8e2b20', '#2f6b4a', '#6b3f8e', '#8a7a5a', '#2a2a33'];
+  var BODIES = ['瘦', '匀称', '壮'];
+
+  function ccOpts(containerId, items, key, colors) {
+    var box = document.getElementById(containerId);
+    if (!box) return;
+    box.innerHTML = '';
+    items.forEach(function (label, i) {
+      var d = document.createElement('div');
+      d.className = 'cc-opt' + (colors ? ' sw' : '');
+      if (colors) { d.style.background = label; d.textContent = ''; }
+      else { d.textContent = label; }
+      d.addEventListener('pointerdown', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        charState[key] = i;
+        [].forEach.call(box.children, function (c, ci) { c.classList.toggle('sel', ci === i); });
+        drawCharPreview();
+      }, { passive: false });
+      if (i === charState[key]) d.classList.add('sel');
+      box.appendChild(d);
+    });
+  }
+
+  function drawCharPreview() {
+    var cv = document.getElementById('cc-preview');
+    if (!cv) return;
+    var g = cv.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.fillStyle = '#15121f';
+    g.fillRect(0, 0, cv.width, cv.height);
+    // 简化：按像素块画一个 30x44 的小人（预览用）
+    var px = 4; // 预览放大倍数
+    var ox = 22, oy = 30;
+    var skin = SKINS[charState.skin];
+    var outfit = OUTFITS[charState.outfit];
+    var hair = HAIR_COLORS[charState.hair];
+    var bodyW = [5, 6, 8][charState.body];
+    // 影子
+    g.fillStyle = 'rgba(0,0,0,.35)';
+    g.fillRect(ox - 2 * px, oy + 12 * px, (bodyW + 4) * px, 2 * px);
+    // 腿
+    g.fillStyle = '#2a2020';
+    g.fillRect(ox + 1 * px, oy + 8 * px, 2 * px, 5 * px);
+    g.fillRect(ox + (bodyW - 3) * px, oy + 8 * px, 2 * px, 5 * px);
+    // 身体
+    g.fillStyle = outfit;
+    g.fillRect(ox, oy + 3 * px, bodyW * px, 6 * px);
+    // 腰带
+    g.fillStyle = '#e6b422';
+    g.fillRect(ox, oy + 7 * px, bodyW * px, 1 * px);
+    // 头
+    g.fillStyle = skin;
+    g.fillRect(ox + 1 * px, oy - 2 * px, (bodyW - 2) * px, 5 * px);
+    // 头发（按发型）
+    g.fillStyle = hair;
+    if (charState.hair === 0) {
+      g.fillRect(ox + 1 * px, oy - 3 * px, (bodyW - 2) * px, 2 * px);
+    } else if (charState.hair === 1) {
+      g.fillRect(ox + 1 * px, oy - 3 * px, (bodyW - 2) * px, 3 * px);
+      g.fillRect(ox, oy - 1 * px, 1 * px, 4 * px);
+      g.fillRect(ox + (bodyW - 1) * px, oy - 1 * px, 1 * px, 4 * px);
+    } else if (charState.hair === 2) {
+      g.fillRect(ox + 1 * px, oy - 3 * px, (bodyW - 2) * px, 2 * px);
+      g.fillRect(ox + (bodyW - 1) * px, oy - 1 * px, 1 * px, 5 * px);
+    } else {
+      g.fillRect(ox + 1 * px, oy - 3 * px, (bodyW - 2) * px, 1 * px);
+    }
+    // 眼睛
+    g.fillStyle = '#20181c';
+    g.fillRect(ox + 2 * px, oy + 0 * px, 1 * px, 1 * px);
+    g.fillRect(ox + (bodyW - 3) * px, oy + 0 * px, 1 * px, 1 * px);
+    // 职业标记
+    g.fillStyle = ['#c8b8a0', '#7fb0e8', '#8ad09a'][charState.cls % 3];
+    g.fillRect(ox + (bodyW - 1) * px + 1, oy + 4 * px, 2, 8);
+  }
+
+  function nameLen(s) { return Array.from ? Array.from(s).length : String(s).length; }
+
+  /* 名字 2~16 字（中文可以）；职业固定「战士」（游戏侧现存职业就先不扩） */
+  function openCreator(cb, idx0) {
+    var el = document.getElementById('creator');
+    if (!el) { if (cb) cb(); return; }
+    charState.cls = 0;
+    ccOpts('cc-class', ['战士'], 'cls');
+    ccOpts('cc-skin', SKINS, 'skin', true);
+    ccOpts('cc-hair', HAIRS, 'hair');
+    ccOpts('cc-outfit', OUTFITS, 'outfit', true);
+    ccOpts('cc-body', BODIES, 'body');
+    var nameEl = document.getElementById('cc-name');
+    var tipEl = el.querySelector('.cc-tip');
+    if (tipEl) { tipEl.textContent = '名字 2~16 个字，职业固定「战士」，外观会存在本机'; tipEl.style.color = ''; }
+    // 已有存档则回填
+    try {
+      var prev = JSON.parse(localStorage.getItem(CHAR_KEY) || 'null');
+      if (prev) {
+        charState = Object.assign(charState, prev, { cls: 0 });
+        if (nameEl && prev.name) nameEl.value = prev.name;
+      }
+    } catch (e) {}
+    drawCharPreview();
+    el.classList.add('on');
+    var btn = document.getElementById('cc-start');
+    var done = function (e) {
+      if (e) { e.preventDefault(); e.stopPropagation(); }
+      var nm = nameEl ? String(nameEl.value || '').trim() : '';
+      var n = nameLen(nm);
+      if (n < 2 || n > 16) {
+        if (tipEl) { tipEl.textContent = '名字要 2~16 个字（中文可以）'; tipEl.style.color = '#e6b422'; }
+        return;                      // 不合格就留在捏脸页，别把空名字写进存档
+      }
+      charState.name = Array.from ? Array.from(nm).slice(0, 16).join('') : nm.slice(0, 16);
+      charState.cls = 0;
+      try { localStorage.setItem(CHAR_KEY, JSON.stringify(charState)); } catch (err) {}
+      el.classList.add('hide');
+      setTimeout(function () { el.classList.remove('on', 'hide'); }, 260);
+      if (creatorDone) btn.removeEventListener('pointerdown', creatorDone);
+      creatorDone = null;
+      if (cb) cb();
+    };
+    if (creatorDone) btn.removeEventListener('pointerdown', creatorDone);
+    creatorDone = done;
+    btn.addEventListener('pointerdown', done, { passive: false });
+  }
+  var creatorDone = null;
+
+  /* ==================================================================
+     开场流程状态机（index.html owner: flow）
+       ① logo（傲绝）→ ② 反盗版声明 → ③ 加载页 → ④ 登录/注册 → ⑤ 选角 → ⑥ 进游戏
+     ------------------------------------------------------------------
+     工程决定（重要，别改回去）：
+       Rust **只在 wasm setup 里读一次** xsj_choice（src/main.rs:492 ~ 505），
+       而「选角」在 ⑤。所以 ③ 只做引擎字节的真实预加载（XHR onprogress 真数字），
+       真正的 load('xsj.wasm') 放到 enterGame()（⑤ 之后）：
+         否则 ⑤ 选的角色根本不会被 Rust 读进去，还会被 autosave 写串槽。
+       加载页依然一直亮到 xsj_ready()（门闩 window.__xsjReady 语义一个字没动），
+       用户看到的就是「进度条走完 → 生成素材/准备光照 → 进入世界」。
+     ================================================================== */
+  var QS = location.search || '';
+  var AUTOSTART = /[?&]autostart=1/.test(QS);
+  var STAGE_NAME = 'logo';
+  var lastPickSlot = 0;
+
+  function setStage(n) { STAGE_NAME = n; }
+
+  /* ---------- ③ 引擎字节预加载（只下载，不实例化）---------- */
+  var engineBytes = false;
+  /* ③ 下好的 wasm 字节留在内存里（ArrayBuffer，2.9MB 左右），⑥ 用 blob URL 直接喂给 load()，
+     不再发起第二遍 xsj.wasm 网络请求。不写 localStorage（2.9MB 会撑爆配额）。
+     只缓存 RES[0]（引擎本体）；enterGame() → bootWasm() 造完 blob 就置 null 释放。 */
+  var engineBuf = null;
+  var engineBlobUrl = '';   // 当前活着的 blob URL：成功实例化或回落时都要 revoke
+
+  function dropEngineBuf() { engineBuf = null; }
+
+  function revokeEngineBlob() {
+    if (!engineBlobUrl) return;
+    try { URL.revokeObjectURL(engineBlobUrl); } catch (e) {}
+    engineBlobUrl = '';
+  }
+
+  function preloadEngine(cb) {
+    if (engineBytes) { if (cb) cb(true); return; }
+    setProgress(0.02, '加载引擎…');
+    Promise.all(RES.map(loadOne)).then(function (oks) {
+      var allOk = true;
+      for (var i = 0; i < oks.length; i++) if (oks[i] === false) allOk = false;
+      if (allOk && oks[0] && oks[0].byteLength) engineBuf = oks[0];
+      engineBytes = true;
+      setProgress(0.92, '引擎已就绪');
+      if (cb) cb(allOk);
+    });
+  }
+
+  /* ---------- ① logo 页：版本号（读不到就省略，绝不外链、绝不阻塞）---------- */
+  function showVersion() {
+    var el = document.getElementById('cover-ver');
+    if (!el) return;
+    try {
+      fetch('version.json', { cache: 'no-store' }).then(function (r) {
+        if (!r || !r.ok) throw new Error('no version');
+        return r.text();
+      }).then(function (t) {
+        var v = '';
+        try { v = String((JSON.parse(t) || {}).version || ''); } catch (e) { v = String(t || '').trim().slice(0, 24); }
+        v = v.trim();
+        if (!v) return;
+        el.textContent = (v.charAt(0) === 'v' ? '' : 'v') + v;
+      }).catch(function () { /* 没有 version.json 就不显示版本号 */ });
+    } catch (e) {}
+  }
+
+  var noticeTimer = null;
+  var splashDone = false;
+
+  /* ---------- ① → ② ---------- */
+  function gotoNotice() {
+    if (splashDone) return;
+    splashDone = true;
+    if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = null; }
+    setStage('notice');
+    var nt = document.getElementById('notice');
+    if (cover) cover.classList.add('hide');
+    if (nt) nt.classList.add('on');
+    if (AUTOSTART) setTimeout(noticeOk, 120);      // 自动化：别卡在门槛上
+  }
+
+  /* ---------- ② → ③：只有点「我已知悉，继续」才继续 ---------- */
+  function noticeOk() {
+    if (STAGE_NAME !== 'notice') return;
+    var nt = document.getElementById('notice');
+    if (nt) nt.classList.remove('on');
+    startGame();
+  }
+
+  /* ① 的点击跳过（保留 tapper 这个名字：部署自检按它 grep） */
+  var tapper = function (e) {
+    if (e && e.target && e.target.id === 'fs-btn') return;
+    if (STAGE_NAME === 'logo') gotoNotice();
+  };
+  if (cover) {
+    cover.addEventListener('pointerdown', tapper, { passive: true });
+    cover.addEventListener('touchstart', tapper, { passive: true });
+    cover.addEventListener('click', tapper, { passive: true });
+  }
+  window.addEventListener('keydown', function (e) {
+    if (!e) return;
+    if (STAGE_NAME === 'logo' && (e.key === ' ' || e.key === 'Enter')) { gotoNotice(); return; }
+    if (STAGE_NAME === 'notice' && e.key === 'Enter') { noticeOk(); return; }
+  });
+  // 终极兜底只在 ① 生效：② 必须点按钮、④⑤ 不能被"随便摸一下"顶掉
+  ['pointerup', 'touchend', 'mouseup', 'click'].forEach(function (ev) {
+    window.addEventListener(ev, function (e) {
+      if (STAGE_NAME !== 'logo') return;
+      if (e && e.target && e.target.id === 'fs-btn') return;
+      gotoNotice();
+    }, { passive: true });
+  });
+
+  /* ---------- ② → ③：进加载页（全屏手势就来自这个按钮点击）---------- */
+  function startGame() {
+    if (started) return;
+    started = true;
+    window.__xsjDiagStarted = true;
+    setStage('loading');
+    // ① 关键路径优先：先切 UI 并开始加载（任何异常都不能挡住这里）
+    try {
+      if (cover) cover.classList.add('hide');
+      var nt = document.getElementById('notice');
+      if (nt) nt.classList.remove('on');
+      if (loadingEl) loadingEl.classList.add('on');
+      setProgress(0.01, '正在初始化…');
+    } catch (e) {}
+    // ② 全屏尽力而为：仍在用户手势同步栈里调用，异常绝不影响加载
+    try { goFullscreen(); } catch (e) {}
+    setTimeout(function () { try { goFullscreen(); } catch (e) {} }, 0);
+    showIosHint();
+    // ③ 至少亮 0.6s：真机网速快时进度条会一闪而过，看不出"在加载"
+    var tBoot = Date.now();
+    preloadEngine(function () {
+      var wait = 620 - (Date.now() - tBoot);
+      setTimeout(toAuth, wait > 0 ? wait : 0);
+    });
+  }
+
+  /* ==================================================================
+     ④ 登录 / 注册（/sj/api/*）
+     红线：health.php 探活失败、超时、404、非 JSON、任何网络错误
+           → 一律「离线模式」，允许用本机 localStorage 存档继续玩。
+           后端没上线时这条路径就是唯一路径，必须走得通。
+     ================================================================== */
+  var TOKEN_KEY = 'xsj_token';
+  var TOKEN_USER_KEY = 'xsj_token_user';
+  var CHARS_CACHE_KEY = 'xsj_chars_cache';
+  // 默认按当前目录算 /sj/api/（/sj/ 与 /sj/index.html 都能算对）；?api=xxx 可覆盖
+  var API_BASE = (function () {
+    try {
+      var dir = String(location.pathname || '/').replace(/[^/]*$/, '');
+      return dir + 'api/';
+    } catch (e) { return 'api/'; }
+  })();
+  (function () {
+    var m = /[?&]api=([^&]+)/.exec(QS);
+    if (m) { try { API_BASE = decodeURIComponent(m[1]); } catch (e) {} }
+  })();
+
+  var online = false;        // health.php 结果
+  var authToken = '';
+  var authUser = '';
+  var serverChars = null;    // 服务器角色概要：[{slot,name,cls,level}]
+  var authBusy = false;
+
+  function readToken() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+  function writeToken(tk) {
+    authToken = tk || '';
+    try { tk ? localStorage.setItem(TOKEN_KEY, tk) : localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+  }
+  function readUser() { try { return localStorage.getItem(TOKEN_USER_KEY) || ''; } catch (e) { return ''; } }
+  function writeUser(u) {
+    authUser = u || '';
+    try { u ? localStorage.setItem(TOKEN_USER_KEY, u) : localStorage.removeItem(TOKEN_USER_KEY); } catch (e) {}
+  }
+  function cacheChars(list) {
+    if (!authUser) return;
+    try { localStorage.setItem(CHARS_CACHE_KEY + ':' + authUser, JSON.stringify(list || [])); } catch (e) {}
+  }
+  function readCharsCache() {
+    if (!authUser) return null;
+    try {
+      var v = localStorage.getItem(CHARS_CACHE_KEY + ':' + authUser);
+      return v ? JSON.parse(v) : null;
+    } catch (e) { return null; }
+  }
+
+  /* 一次 HTTP：异常/超时/非 JSON 全部归一成 {ok:false, err:'NET'} —— 永不 throw */
+  function api(path, body, cb) {
+    var done = false;
+    function fin(res) { if (done) return; done = true; try { cb(res); } catch (e) {} }
+    var opt = { method: body ? 'POST' : 'GET', cache: 'no-store', headers: {} };
+    if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+    var tm = setTimeout(function () { fin({ ok: false, err: 'NET', why: 'timeout' }); }, 5000);
+    try {
+      fetch(API_BASE + path, opt).then(function (r) {
+        return r.text().then(function (t) {
+          clearTimeout(tm);
+          var j = null;
+          try { j = JSON.parse(t); } catch (e) {}
+          if (!j || typeof j !== 'object') fin({ ok: false, err: 'NET', why: 'http' + (r ? r.status : '?') });
+          else fin(j);
+        });
+      }).catch(function (e) {
+        clearTimeout(tm);
+        fin({ ok: false, err: 'NET', why: String((e && e.message) || e) });
+      });
+    } catch (e) {
+      clearTimeout(tm);
+      fin({ ok: false, err: 'NET', why: String(e) });
+    }
+  }
+
+  /* 错误码 → 中文人话（后端契约固定，见 web/api/_lib.php） */
+  var ERR_CN = {
+    USER_EXISTS: '这个用户名已经被注册了',
+    NO_USER: '没有这个用户名',
+    BAD_PASS: '用户名或密码错误',   // 后端把"用户不存在"和"密码错"统一成 BAD_PASS，防用户名枚举
+    BAD_USER: '用户名要 2~16 个字（中文/字母/数字/下划线）',
+    BAD_TOKEN: '登录过期了，请重新登录',
+    BAD_SLOT: '这个角色位不存在',
+    TOO_BIG: '存档太大，服务器不收',
+    RATE: '操作太频繁了，等一分钟再试',
+    BAD_JSON: '服务器没看懂这次请求',
+    BAD_DATA: '存档内容不合法',
+    BAD_CHARS: '角色信息不合法',
+    BAD_CONTENT_TYPE: '服务器接口版本不对',
+    METHOD_NOT_ALLOWED: '服务器接口版本不对',
+    SERVER: '服务器开小差了',
+    NET: '连不上服务器，可点「离线继续」'
+  };
+  function errCn(code) { return ERR_CN[code] || ('出错了：' + (code || '未知')); }
+
+  function setAuthState(txt, cls) {
+    var el = document.getElementById('au-state');
+    if (!el) return;
+    el.textContent = txt;
+    el.className = 'au-state' + (cls ? ' ' + cls : '');
+  }
+  function setAuthErr(msg) {
+    var el = document.getElementById('au-err');
+    if (el) el.textContent = msg || '';
+  }
+  function setAuthBusy(b, msg) {
+    authBusy = !!b;
+    var l = document.getElementById('au-login'), r = document.getElementById('au-reg');
+    if (l) l.disabled = authBusy;
+    if (r) r.disabled = authBusy;
+    if (msg) setAuthErr(msg);
+  }
+
+  function probeHealth(cb) {
+    api('health.php', null, function (res) {
+      cb(!!(res && res.ok && (res.db === 'ok' || res.db === undefined)));
+    });
+  }
+
+  /* ③ → ④ */
+  function toAuth() {
+    setStage('auth');
+    setProgress(0.92, '等待登录…');
+    var el = document.getElementById('auth');
+    if (!el) { gotoChars(null); return; }
+    el.classList.add('on');
+    writeUser(readUser());
+    var u = document.getElementById('au-user');
+    if (u && !u.value) { try { u.value = authUser; } catch (e) {} }
+    setAuthErr('');
+    setAuthState('正在连接服务器…', '');
+    // 同步时撞到 BAD_TOKEN → 清 token 后重载，冷启动落回这里，把原因说清楚
+    var reauthMsg = '';
+    try {
+      if (localStorage.getItem('xsj_reauth') === '1') {
+        localStorage.removeItem('xsj_reauth');
+        reauthMsg = '登录已过期，请重新登录';
+        setAuthErr(reauthMsg);
+      }
+    } catch (e) {}
+    probeHealth(function (ok) {
+      online = ok;
+      if (!ok) {
+        // 红线：探活失败也照样能往下走
+        setAuthState('离线模式 · 存档只存在本机', 'off');
+        setAuthErr('连不上服务器，直接点「离线继续」也能玩');
+        if (AUTOSTART) setTimeout(offlineGo, 80);
+        return;
+      }
+      setAuthState('已连接服务器', 'on');
+      if (reauthMsg) setAuthErr(reauthMsg);
+      var tk = readToken();
+      if (!tk) { if (AUTOSTART && !reauthMsg) setTimeout(offlineGo, 80); return; }
+      // 有 token：用只读接口验一下，BAD_TOKEN 就清掉重新登录（④ 不跳过）
+      setAuthBusy(true, '正在恢复登录…');
+      api('load.php', { token: tk, slot: 0 }, function (res) {
+        setAuthBusy(false);
+        if (res && res.ok) { writeToken(tk); gotoChars(null); return; }
+        if (res && res.err === 'BAD_TOKEN') {
+          writeToken('');
+          setAuthState('已连接服务器', 'on');
+          setAuthErr('登录已过期，请重新登录');
+          return;
+        }
+        online = false;
+        setAuthState('服务器暂时不可用 · 可离线继续', 'off');
+        if (AUTOSTART && !reauthMsg) setTimeout(offlineGo, 80);
+      });
+    });
+  }
+
+  function offlineGo() {
+    if (STAGE_NAME !== 'auth') return;
+    online = false;
+    var el = document.getElementById('auth');
+    if (el) el.classList.remove('on');
+    setAuthErr('');
+    gotoChars(null);
+  }
+
+  function doAuth(kind) {
+    if (authBusy) return;
+    if (!online) { offlineGo(); return; }
+    var uEl = document.getElementById('au-user');
+    var pEl = document.getElementById('au-pass');
+    var user = uEl ? String(uEl.value || '').trim() : '';
+    var pass = pEl ? String(pEl.value || '') : '';
+    if (nameLen(user) < 2 || nameLen(user) > 16) { setAuthErr('用户名要 2~16 个字（中文/字母/数字/下划线）'); return; }
+    if (pass.length < 6 || pass.length > 64) { setAuthErr('密码要 6~64 位'); return; }
+    setAuthErr('');
+    setAuthBusy(true, kind === 'reg' ? '正在注册…' : '正在登录…');
+    api(kind === 'reg' ? 'reg.php' : 'login.php', { user: user, pass: pass }, function (res) {
+      setAuthBusy(false);
+      if (res && res.ok && res.token) {
+        writeToken(String(res.token));
+        writeUser(user);
+        setAuthState('已连接服务器 · ' + user, 'on');
+        if (pEl) pEl.value = '';
+        gotoChars(res.chars || []);
+        return;
+      }
+      var code = (res && res.err) ? res.err : 'NET';
+      if (code === 'NET') {
+        online = false;
+        setAuthState('离线模式 · 存档只存在本机', 'off');
+        setAuthErr('连不上服务器，可点「离线继续」');
+        return;
+      }
+      setAuthErr(errCn(code));
+    });
+  }
+
+  /* ④ → ⑤ */
+  function gotoChars(chars) {
+    setStage('chars');
+    var el = document.getElementById('auth');
+    if (el) el.classList.remove('on');
+    if (chars && chars.length !== undefined) {
+      serverChars = chars;
+      cacheChars(chars);
+      charsState = 'ok';
+    } else if (online && authToken && !cloudDead) {
+      // 进 ⑤：先用本地缓存顶上（不白屏），随后 chars.php 的权威列表会覆盖它
+      var cached = readCharsCache();
+      if (cached && cached.length) {
+        serverChars = cached;
+        charsState = 'ok';
+      } else {
+        // 缓存缺失/损坏：绝不能渲染成「三个空槽＋新建」——那是诱导用户新建覆盖云端档
+        serverChars = null;
+        charsState = 'loading';
+      }
+    } else {
+      serverChars = [];
+      charsState = 'ok';      // 离线：本机 blob 就是唯一权威，照旧允许新建
+    }
+    setProgress(0.94, '读取角色…');
+    openSlots(function () {});
+    // login/reg 刚带回的列表就是服务端最新，不用再问一次
+    if (!(chars && chars.length !== undefined)) fetchChars();
+    if (AUTOSTART) setTimeout(autoPickSlot, 150);
+  }
+
+  /* 服务端权威角色列表 → 本地缓存 + 选角界面（覆盖式，不 merge：
+     换设备/清缓存后本地那三个空槽必须被服务端真实列表覆盖掉） */
+  function applyCharsPayload(list) {
+    serverChars = (list && list.length !== undefined) ? list : [];
+    cacheChars(serverChars);
+    charsState = 'ok';
+    if (charsRetryTimer) { clearTimeout(charsRetryTimer); charsRetryTimer = null; }
+    renderSlots();
+  }
+
+  var charsFetching = false;
+  /* chars.php 的只读分支：POST {token} → {ok, chars:[{slot,name,cls,level}]}
+     · ok        → 覆盖缓存 + 渲染（权威）
+     · BAD_TOKEN → 交给既有 cloudErr（停写云 / 清 token / 回 ④）
+     · 其它失败  → 降级：本地缓存顶上；缓存也没有就锁住「新建」（unknown 卡片）+ load.php 兜底 */
+  function fetchChars(cb) {
+    if (!online || !authToken || cloudDead) { if (cb) cb('off'); return; }
+    if (charsFetching) { if (cb) cb('busy'); return; }
+    charsFetching = true;
+    var fin = function (st) { charsFetching = false; if (typeof cb === 'function') cb(st); };
+    if (!serverChars || !serverChars.length) { charsState = 'loading'; renderSlots(); }
+    api('chars.php', { token: authToken }, function (res) {
+      if (res && res.ok && res.chars && res.chars.length !== undefined) {
+        applyCharsPayload(res.chars);
+        fin('ok');
+        return;
+      }
+      if (res && res.err === 'BAD_TOKEN') {
+        charsState = 'fail';
+        renderSlots();
+        cloudErr(res, 'chars');          // 既有逻辑：回登录页并提示过期
+        fin('dead');
+        return;
+      }
+      // 断网 / 404 / 老服务端没有只读分支
+      var cached = readCharsCache();
+      if (cached && cached.length) {
+        serverChars = cached;
+        charsState = 'ok';
+        renderSlots();
+        fin('cache');
+        return;
+      }
+      charsState = 'fail';
+      renderSlots();
+      recoverChars();                     // 最后手段：load.php 逐槽问一遍
+      fin('fallback');
+    });
+  }
+
+  /* 只读 chars 接口拿不到时的兜底：load.php 也是只读的 —— 逐槽探一次就能把
+     「这个位到底有没有角色」问清楚。顺便把探到的 updated_at 记进 meta，
+     避免下一步同步把本机更新的槽当成「云端更新」冲掉。 */
+  function recoverChars() {
+    if (!online || !authToken || cloudDead) { charsState = 'fail'; renderSlots(); return; }
+    var found = [null, null, null];
+    var done = 0, okCount = 0;
+    var finish = function () {
+      if (done < 3) return;
+      if (okCount < 3) {
+        // 只要有一个槽没问到，就不能断言"空位是空的"→ 禁新建，本机存档继续玩
+        charsState = 'fail';
+        var part = [];
+        for (var q = 0; q < 3; q++) if (found[q]) part.push(found[q]);
+        if (part.length) serverChars = part;   // 问到的照常显示，没问到的位保持锁定
+      } else {
+        charsState = 'ok';
+        var out = [];
+        for (var i = 0; i < 3; i++) if (found[i]) out.push(found[i]);
+        serverChars = out;
+        cacheChars(out);
+      }
+      renderSlots();
+    };
+    for (var i = 0; i < 3; i++) (function (slot) {
+      api('load.php', { token: authToken, slot: slot }, function (res) {
+        done++;
+        if (res && res.ok) {
+          okCount++;
+          var at = (typeof res.updated_at === 'number') ? res.updated_at : 0;
+          touchMeta(slot, at, slotRawValue(slot));   // 以本机现值作为基线：同版本时本机说了算
+          if (hasSave(res.data)) {
+            var sv = srvSlotValue(res.data, slot);
+            found[slot] = summaryFromSlotValue(slot, sv) || { slot: slot, name: '勇者', cls: '战士', level: 1 };
+          }
+        } else {
+          cloudErr(res, 'load');
+        }
+        finish();
+      });
+    })(i);
+    // 兜底：8 秒还没回齐就别一直吊着「正在获取」
+    if (charsRetryTimer) clearTimeout(charsRetryTimer);
+    charsRetryTimer = setTimeout(function () {
+      charsRetryTimer = null;
+      if (charsState === 'loading') { charsState = 'fail'; renderSlots(); }
+    }, 8000);
+  }
+
+  /* chars.php 写接口回来后刷新角色列表（写接口回的就是权威全量列表） */
+  function refreshFromCharsPayload(res) {
+    if (!res || !res.ok || !res.chars || res.chars.length === undefined) return;
+    applyCharsPayload(res.chars);
+  }
+
+  /* ?autostart=1：自动选第一个有角色的位；全空就 1 号位新建「勇者」 */
+  function autoPickSlot() {
+    if (STAGE_NAME !== 'chars') return;
+    if (charsState === 'loading') { setTimeout(autoPickSlot, 200); return; }  // 等 recoverChars 落地
+    var list = slotList();
+    for (var i = 0; i < 3; i++) {
+      if (list[i]) { pickSlot(i, list[i]); return; }
+    }
+    if (charsUnknown()) return;   // 服务器角色列表没取到：别自动新建（可能覆盖别人的档）
+    try {
+      localStorage.setItem(CHAR_KEY, JSON.stringify({ name: '勇者', cls: 0, skin: 0, hair: 0, outfit: 0, body: 0 }));
+    } catch (e) {}
+    enterGame(0, 'new');
+  }
+
+  /* ==================================================================
+     ⑤ → ⑥：把该角色写进**现有存档键**，再实例化 wasm
+       · load：先拉 load.php → 只把**这个槽**的单槽值合并进 xsj_save_v1（别的槽一行不动）
+       · new ：xsj_char 已写好 → xsj_choice=new:N，Rust 自己在该槽开新档
+     ================================================================== */
+  function applyServerSave(idx0, data) {
+    var pendingReset = false;
+    try { pendingReset = localStorage.getItem('xsj_reset_pending') === '1'; } catch (e) {}
+    if (pendingReset) {
+      // 用户刚在本机点过「重置存档」：本机说了算，云端副本等下一次同步覆盖
+      try { localStorage.removeItem('xsj_reset_pending'); } catch (e) {}
+      return false;
+    }
+    if (!hasSave(data)) return false;         // {} 不算存档
+    var slotVal = srvSlotValue(data, idx0);
+    if (!slotVal || slotVal.indexOf('|') <= 0) return false;
+    // 老单档格式（v1|…）一旦被 putSlotValue 重建就没了，先留一份
+    backupBlob('pre_cloud_' + (idx0 + 1));
+    putSlotValue(idx0, slotVal);              // 只覆盖 idx0 这一槽，另外两槽保留
+    return true;
+  }
+
+  /* 新角色：把 3 个位的概要整体推给 chars.php（后端是全量替换，所以列表不全时宁可不推） */
+  function pushCharSummaries(idx0, name) {
+    if (!online || !authToken || cloudDead) return;
+    var list = slotList();
+    var out = [];
+    for (var i = 0; i < 3; i++) {
+      var d = (i === idx0)
+        ? { name: name, clsName: '战士', level: 1 }
+        : list[i];
+      if (!d) continue;
+      out.push({
+        slot: i,
+        name: String(d.name || '勇者').slice(0, 16),
+        cls: String(d.clsName || '战士').slice(0, 8),
+        level: Math.max(1, parseInt(d.level, 10) || 1)
+      });
+    }
+    if (charsState !== 'ok') return;   // 列表来源不可靠时别推、也别缓存（chars.php 是全量替换，会抹掉别人）
+    serverChars = out;
+    cacheChars(out);
+    api('chars.php', { token: authToken, chars: out }, function (res) {
+      if (res && res.ok) { refreshFromCharsPayload(res); return; }
+      cloudErr(res, 'chars');
+    });
+  }
+
+  function enterGame(idx0, kind) {
+    if (STAGE_NAME === 'booting' || STAGE_NAME === 'game') return;
+    setStage('booting');
+    lastPickSlot = idx0;
+    var slot = idx0 + 1;                 // 服务器 slot 0..2 ↔ 游戏存档槽 1..3
+    slotDone();                          // 收起选角面板
+    if (loadingEl) loadingEl.classList.add('on');
+    setProgress(0.94, kind === 'new' ? '创建角色…' : '读取云端存档…');
+
+    var finish = function () {
+      // 关键顺序：先落盘（blob + 选择键），再让 wasm 起来 —— Rust 只在 setup 里读一次
+      try { localStorage.setItem(CHOICE_KEY, (kind === 'load' ? 'load:' : 'new:') + slot); } catch (e) {}
+      bootWasm();
+    };
+
+    if (kind === 'load') {
+      if (online && authToken && !cloudDead) {
+        api('load.php', { token: authToken, slot: idx0 }, function (res) {
+          if (res && res.ok && hasSave(res.data)) {
+            var srvAt = (typeof res.updated_at === 'number') ? res.updated_at : 0;
+            var m = metaOf(idx0);
+            var localVal = slotRawValue(idx0);
+            var srvVal = srvSlotValue(res.data, idx0);
+            if (localVal && m && m.srv >= srvAt && localVal !== srvVal) {
+              // 云端这一槽自上次同步后没变、本机变过 → 本机更新：先留着，稍后上行
+              setSyncPending(true);
+            } else {
+              applyServerSave(idx0, res.data);
+              touchMeta(idx0, srvAt, slotRawValue(idx0));
+            }
+          } else if (res && res.ok) {
+            // 云端这个位还是空的（含 {}），本机有存档 → 立刻接上账号，别等 25s 定时同步
+            if (slotRawValue(idx0)) { setSyncPending(true); syncUp(); }
+          } else {
+            cloudErr(res, 'load');     // BAD_TOKEN 等：提示 + 停写云，但本机存档照旧能玩
+          }
+          finish();
+        });
+      } else {
+        finish();
+      }
+    } else {
+      var nm = '勇者';
+      try {
+        var c = JSON.parse(localStorage.getItem(CHAR_KEY) || 'null');
+        if (c && c.name) nm = String(c.name);
+      } catch (e) {}
+      pushCharSummaries(idx0, nm);
+      finish();
+    }
+  }
+
+  /* 实例化 wasm：xsj_ready() 之前加载页绝不消失（门闩在 __xsjFadeLoading 里） */
+  var wasmBooted = false;
+  /* blob 路径的明确超时：这么久之内**一声 xsj_stage 心跳都没有** → 判实例化失败，回落网络。
+     移动端编译/实例化更慢，给宽一点。判据是心跳，不是 canvas.width（后者恒为 300，见 1310 行注释）。 */
+  var IS_MOBILE_UA = /Android|iPhone|iPad|iPod|Mobile/i.test(UA);
+  var WASM_BLOB_TIMEOUT = IS_MOBILE_UA ? 9000 : 7000;
+  /* 字节能不能直接当 wasm 用：magic \0asm +（有 WebAssembly.validate 就再验一遍）。
+     不合格就别硬喂 blob，直接回落到原 URL —— 这条改进绝不许把进游戏搞挂。 */
+  function engineBufUsable(buf) {
+    try {
+      if (!buf || buf.byteLength < 8) return false;
+      var h = new Uint8Array(buf, 0, 4);
+      if (!(h[0] === 0x00 && h[1] === 0x61 && h[2] === 0x73 && h[3] === 0x6d)) return false;
+      if (typeof WebAssembly !== 'undefined' && typeof WebAssembly.validate === 'function') {
+        return WebAssembly.validate(new Uint8Array(buf)) === true;
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  function bootWasm() {
+    if (wasmBooted) return;
+    wasmBooted = true;
+    setProgress(0.96, '生成素材…');
+    if (typeof load !== 'function') { fail('mq_js_bundle.js 未加载（load() 不存在）'); return; }
+    var boot = function () {
+      setTimeout(function () {
+        var blobTimer = 0;          // blob 路径超时（只在"确认失败"或"确认成功"时清）
+        var beatIv = 0;             // 80ms 心跳轮询（生命周期独立于 blobTimer）
+        var fellBack = false;
+        var beatBase = engineBeats; // 本次尝试的心跳基线（回落网络时刷新，别把上一次的算进来）
+        var aliveDone = false;      // onEngineAlive 只生效一次
+        // 引擎"真的起来了"的唯一可靠判据：本次尝试之后收到过 stage 心跳，或门闩已响
+        var engineAlive = function () {
+          return engineBeats > beatBase || xsjReadyFlag === true;
+        };
+        var stopBeatPoll = function () { if (beatIv) { clearInterval(beatIv); beatIv = 0; } };
+        var stopBlobTimer = function () { if (blobTimer) { clearTimeout(blobTimer); blobTimer = 0; } };
+        // 原路径（第二遍网络请求）：失败回落的兜底，也是没缓存时的正常路径
+        var loadFromNet = function () {
+          try { load('xsj.wasm?v=' + BUILD); }
+          catch (e) { fail(String((e && (e.stack || e.message)) || e)); }
+        };
+        // 确认成功（blob 路径和网络路径共用）：清看门狗、释放 blob、排队淡出
+        // 注意：淡出依旧受 xsj_ready() 门闩约束，这里只是"允许淡出"
+        var onEngineAlive = function () {
+          if (aliveDone) return;
+          aliveDone = true;
+          stopBlobTimer();
+          stopBeatPoll();
+          revokeEngineBlob();                     // 实例化完成 → 立刻释放 blob URL（engineBlobUrl 置空）
+          setProgress(1, '准备就绪');
+          setTimeout(function () {
+            if (typeof window.__xsjFadeLoading === 'function') window.__xsjFadeLoading();
+            else if (loadingEl) loadingEl.classList.add('hide');
+            setStage('game');
+          }, 220);
+        };
+        // 回落：清 blob、console.warn 说清原因、走原 URL。只允许回落一次。
+        var fallbackNet = function (why) {
+          if (fellBack) return;
+          fellBack = true;
+          stopBlobTimer();
+          if (engineAlive()) { onEngineAlive(); return; }   // 撞车保护：其实已经起来了，别回落
+          console.warn('[xsj] ③ 缓存的 wasm 字节没能直接实例化（' + why
+            + '），回落到 load(\'xsj.wasm?v=\' + BUILD)：多一次网络请求，但游戏照常能进');
+          revokeEngineBlob();
+          beatBase = engineBeats;                 // 网络路径重新数心跳
+          setProgress(0.96, '正在加载引擎（重试）…');  // 回落绝不许把加载页写成"成功"
+          loadFromNet();
+        };
+        var blobUrl = '';
+        if (engineBuf && engineBufUsable(engineBuf)) {
+          try {
+            blobUrl = URL.createObjectURL(new Blob([engineBuf], { type: 'application/wasm' }));
+          } catch (e) {
+            blobUrl = '';
+            console.warn('[xsj] createObjectURL 失败（' + ((e && e.message) || e) + '），直接走网络加载');
+          }
+        } else if (engineBuf) {
+          console.warn('[xsj] ③ 缓存的字节不是合法 wasm（magic/validate 不通过），直接走网络加载');
+        }
+        // 到这里字节已经进了 blob（或判定不可用），别再占着那份 ArrayBuffer
+        dropEngineBuf();
+        if (blobUrl) {
+          engineBlobUrl = blobUrl;
+          try { load(blobUrl); }
+          catch (e) { fallbackNet('load(blob) 抛错：' + ((e && (e.message || e)) || 'unknown')); }
+          // miniquad 的 load() 没有返回值，编译/实例化错误被它自己 console.error 吞掉，
+          // 所以只能靠超时+心跳兜底：WASM_BLOB_TIMEOUT 内一声 xsj_stage 都没有 → 判失败，回落网络
+          blobTimer = setTimeout(function () {
+            blobTimer = 0;
+            fallbackNet('blob URL 实例化超时 ' + WASM_BLOB_TIMEOUT + 'ms 未收到任何 xsj_stage 心跳');
+          }, WASM_BLOB_TIMEOUT);
+        } else {
+          loadFromNet();
+        }
+        // 心跳轮询：判据是 engineAlive()（stage 心跳 / 门闩），不是 canvas.width（恒为 300）。
+        // 生命周期独立于 blobTimer —— 只有"确认成功"(onEngineAlive) 或"确认失败"(fallbackNet)
+        // 才清它，绝不在这里提前 clearTimeout(blobTimer)（那正是回落逻辑变死代码的根因）。
+        beatIv = setInterval(function () {
+          if (engineAlive()) onEngineAlive();
+        }, 80);
+      }, 60);
+    };
+    // 等 Hz 探测落定（~150~350ms）再实例化：Rust 启动时读一次 xsj_hz_x10
+    if (typeof window.__xsjWhenHz === 'function') window.__xsjWhenHz(boot);
+    else boot();
+    startSaveSync();
+  }
+
+  /* 本机 blob → chars 概要（真正的等级成长要能同步到账号，否则换设备只看到 Lv.1） */
+  function localSummaries() {
+    var local = parseSlots();
+    var out = [];
+    for (var i = 0; i < 3; i++) {
+      var d = local[i];
+      if (!d) continue;
+      out.push({ slot: i, name: String(d.name || '勇者').slice(0, 16),
+        cls: CLASS_NAMES_SAVE[d.cls % 3], level: Math.max(1, d.level | 0) });
+    }
+    return out;
+  }
+  function sig(list) {
+    return (list || []).map(function (c) {
+      return (parseInt(c.slot, 10) | 0) + '|' + String(c.name || '') + '|' + String(c.cls || '') + '|' + (parseInt(c.level, 10) || 1);
+    }).sort().join(',');
+  }
+  /* 仅在"本机有数据且与服务器不同"时推 chars.php（全量替换接口，别乱推空表） */
+  function syncCharSummaries() {
+    if (!online || !authToken || cloudDead) return;
+    if (charsState !== 'ok') return;       // 服务器列表来源不明时不推（全量替换会抹掉别的角色位）
+    var local = localSummaries();
+    if (!local.length) return;
+    var srv = serverChars || [];
+    var merged = [];
+    for (var i = 0; i < 3; i++) {
+      var l = null, sv = null;
+      for (var k = 0; k < local.length; k++) if (local[k].slot === i) l = local[k];
+      for (var j = 0; j < srv.length; j++) if ((parseInt(srv[j].slot, 10) | 0) === i) sv = srv[j];
+      var pick = (l && (!sv || (l.level | 0) >= (parseInt(sv.level, 10) || 0))) ? l : sv;
+      if (!pick) continue;
+      merged.push({ slot: i, name: String(pick.name || '勇者').slice(0, 16),
+        cls: String(pick.cls || '战士').slice(0, 8),
+        level: Math.max(1, parseInt(pick.level, 10) || 1) });
+    }
+    if (!merged.length || sig(merged) === sig(srv)) return;
+    serverChars = merged;
+    cacheChars(merged);
+    api('chars.php', { token: authToken, chars: merged }, function (res) {
+      if (res && res.ok) { refreshFromCharsPayload(res); return; }
+      cloudErr(res, 'chars');
+    });
+  }
+
+  /* 长按删档后把云端角色列表也对齐：chars.php 是全量替换，所以只把这一位去掉、
+     别的位原样带回（列表来源不明时不推，免得把别人的角色位抹掉） */
+  function deleteCharSlot(idx0) {
+    if (!online || !authToken || cloudDead) {
+      toast('离线：只删了本机存档', 3600);
+      return;
+    }
+    if (charsState !== 'ok') {
+      toast('云端角色列表没取到，只删了本机存档', 4200);
+      return;
+    }
+    var srv = serverChars || [];
+    var out = [];
+    for (var i = 0; i < srv.length; i++) {
+      if (srv[i] && (parseInt(srv[i].slot, 10) | 0) !== idx0) out.push(srv[i]);
+    }
+    applyCharsPayload(out);           // 先本地落地 + 渲染，不等网络
+    api('chars.php', { token: authToken, chars: out }, function (res) {
+      if (res && res.ok) { refreshFromCharsPayload(res); syncCharSummaries(); return; }
+      cloudErr(res, 'chars');
+    });
+  }
+
+  /* ==================================================================
+     上行：**只传当前槽**（lastPickSlot），并用 load.php 的 updated_at 判冲突
+       · 云端这一槽比上次对过的更新 → 用云端的（下行只合并这一槽）
+       · 否则本机说了算 → 上行本机这一槽
+     失败 → 「待同步」+ 退避重试 10s / 30s / 120s（最多 3 次）
+     ================================================================== */
+  var syncTimer = null;
+  var syncRetry = 0;
+  var syncRetryTimer = null;
+  var syncBusy = false;
+
+  function cancelRetry() {
+    if (syncRetryTimer) { clearTimeout(syncRetryTimer); syncRetryTimer = null; }
+    syncRetry = 0;
+  }
+  function stopSaveSync() {
+    if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
+    if (syncRetryTimer) { clearTimeout(syncRetryTimer); syncRetryTimer = null; }
+  }
+  function scheduleRetry() {
+    if (cloudDead) return;
+    if (syncRetry >= 3) return;                       // 三次都失败：保持在「待同步」，等下次定时/前台
+    var wait = [10000, 30000, 120000][syncRetry] || 120000;
+    syncRetry++;
+    if (syncRetryTimer) clearTimeout(syncRetryTimer);
+    syncRetryTimer = setTimeout(function () { syncRetryTimer = null; syncUp(); }, wait);
+  }
+
+  /* 真正上行这一槽 */
+  function pushSlot(idx0, val, srvAt) {
+    api('save.php', { token: authToken, slot: idx0,
+      data: { v: 2, slot: idx0, value: val } }, function (res) {
+      if (res && res.ok) {
+        var at = (typeof res.updated_at === 'number') ? res.updated_at : (srvAt || 0);
+        touchMeta(idx0, at, slotRawValue(idx0));
+        cancelRetry();
+        setSyncPending(false);
+        return;
+      }
+      if (res && res.err === 'TOO_BIG') {          // 太大重试也没用：单独提示，不重试
+        cloudErr(res, 'save');
+        setSyncPending(false);
+        return;
+      }
+      cloudErr(res, 'save');                        // BAD_TOKEN → 清 token / 停写云 / 回 ④
+      if (cloudDead) return;
+      setSyncPending(true);
+      scheduleRetry();
+    });
+  }
+
+  function syncUp() {
+    if (cloudDead || !online || !authToken) return;
+    if (syncBusy) return;
+    var idx0 = lastPickSlot | 0;
+    var localVal = slotRawValue(idx0);
+    var m = metaOf(idx0);
+    var baseline = m ? (parseInt(m.srv, 10) || 0) : 0;
+    var localChanged = !m || (localVal !== String(m.fp || ''));
+    syncBusy = true;
+    api('load.php', { token: authToken, slot: idx0 }, function (res) {
+      syncBusy = false;
+      if (!res || !res.ok) {
+        cloudErr(res, 'load');
+        if (cloudDead) return;
+        setSyncPending(!!localVal);
+        scheduleRetry();
+        return;
+      }
+      var srvAt = (typeof res.updated_at === 'number') ? res.updated_at : 0;
+      var srvVal = hasSave(res.data) ? srvSlotValue(res.data, idx0) : '';
+      if (srvVal && srvAt > baseline) {
+        // 云端更新（含「换设备/清缓存后第一次同步」）→ 下行合并这一槽，别的槽不动
+        if (localVal && localVal !== srvVal && localChanged) stashConflict(idx0, localVal, srvVal);
+        if (localVal !== srvVal) {
+          backupBlob('pre_sync_' + (idx0 + 1));
+          putSlotValue(idx0, srvVal);
+        }
+        touchMeta(idx0, srvAt, slotRawValue(idx0));
+        cancelRetry();
+        setSyncPending(false);
+        syncCharSummaries();
+        return;
+      }
+      // 云端没更新 / 更新的是别的设备无关槽 → 本机上行
+      if (!localVal) {
+        // 本机这一槽是空的：不上行空值（会把云端清掉，还会让 save.php 补出一条假角色）
+        touchMeta(idx0, srvAt || baseline, '');
+        syncCharSummaries();
+        return;
+      }
+      if (!localChanged && srvVal === localVal) { syncCharSummaries(); return; }   // 已经对过，不用重复传
+      pushSlot(idx0, localVal, srvAt);
+      syncCharSummaries();
+    });
+  }
+  function startSaveSync() {
+    if (syncTimer) return;
+    if (cloudDead) return;
+    syncTimer = setInterval(syncUp, 25000);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') syncUp();
+    });
+  }
+
+  /* ---------- ④ / ② 的按钮绑定 ---------- */
+  (function bindFlow() {
+    var ok = document.getElementById('nt-ok');
+    if (ok) ok.addEventListener('click', function (e) { if (e) e.stopPropagation(); noticeOk(); }, { passive: false });
+    var lg = document.getElementById('au-login');
+    if (lg) lg.addEventListener('click', function (e) { if (e) e.stopPropagation(); doAuth('login'); }, { passive: false });
+    var rg = document.getElementById('au-reg');
+    if (rg) rg.addEventListener('click', function (e) { if (e) e.stopPropagation(); doAuth('reg'); }, { passive: false });
+    var of = document.getElementById('au-offline');
+    if (of) of.addEventListener('click', function (e) { if (e) e.stopPropagation(); offlineGo(); }, { passive: false });
+    var ue = document.getElementById('au-user');
+    if (ue) ue.addEventListener('keydown', function (e) {
+      // 用户名敲回车 → 跳到密码框（手机上少点一次）
+      if (e && e.key === 'Enter') {
+        e.preventDefault();
+        var pe2 = document.getElementById('au-pass');
+        if (pe2) { try { pe2.focus(); } catch (err) {} }
+      }
+    });
+    var pe = document.getElementById('au-pass');
+    if (pe) pe.addEventListener('keydown', function (e) {
+      if (e && e.key === 'Enter') { e.preventDefault(); doAuth('login'); }
+    });
+  })();
+
+  /* ---------- 开场：① 显示版本号，1.5s（自动化 0.2s）后自动进 ② ---------- */
+  showVersion();
+  noticeTimer = setTimeout(gotoNotice, AUTOSTART ? 200 : 1500);
+})();
+</script>
+</body>
+</html>

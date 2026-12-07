@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<title>GPU PROBE</title>
+<style>
+  html,body{margin:0;padding:0;background:#0b0a10;color:#c9f7d0;
+    font:13px/1.45 ui-monospace,"Courier New",monospace;-webkit-user-select:text;user-select:text;}
+  #bar{position:sticky;top:0;display:flex;gap:8px;padding:8px;background:#14121c;border-bottom:2px solid #3d3550;}
+  #bar button{flex:1;padding:12px 6px;font:700 15px/1 monospace;background:#2b2440;color:#e8e4f0;
+    border:2px solid #6f5cff;border-radius:6px;}
+  #bar button:active{background:#6f5cff;color:#fff;}
+  #page{font:700 11px/1 monospace;color:#8f87a8;align-self:center;white-space:nowrap;}
+  #out{padding:10px 12px 90px;white-space:pre-wrap;word-break:break-all;font-size:13px;}
+  #out b{color:#ffd479;}
+  .k{color:#7fd1ff;}
+  .v{color:#c9f7d0;}
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="prev">◀ 上页</button>
+  <span id="page">1/1</span>
+  <button id="next">下页 ▶</button>
+  <button id="copy">复制</button>
+</div>
+<pre id="out">probe running…</pre>
+<script>
+(function () {
+  var lines = [];
+  var PER = 11;                 /* 每屏行数：留够大字可读 */
+  var page = 0;
+  var out = document.getElementById('out');
+  var pageEl = document.getElementById('page');
+
+  function add(k, v) { lines.push(k + ': ' + v); }
+  function render() {
+    var pages = Math.max(1, Math.ceil(lines.length / PER));
+    if (page > pages - 1) page = pages - 1;
+    var slice = lines.slice(page * PER, page * PER + PER);
+    out.textContent = slice.join('\n');
+    pageEl.textContent = (page + 1) + '/' + pages + ' (' + lines.length + '行)';
+  }
+  function dump() { return lines.join('\n'); }
+
+  document.getElementById('prev').onclick = function () { if (page > 0) { page--; render(); } };
+  document.getElementById('next').onclick = function () { page++; render(); };
+  document.getElementById('copy').onclick = function () {
+    var t = dump();
+    try { navigator.clipboard.writeText(t).then(function(){ out.textContent = '已复制到剪贴板。\n\n' + out.textContent; },
+                                                 function(){ out.textContent = '复制失败（无权限）\n\n' + out.textContent; }); }
+    catch (e) { out.textContent = '复制异常: ' + e + '\n\n' + out.textContent; }
+  };
+
+  function fmt(n) { return (n === undefined || n === null) ? '不可得' : String(n); }
+
+  function probe() {
+    add('PROBE', 'v1 ' + new Date().toISOString());
+    add('UA', navigator.userAgent);
+    add('DPR', fmt(window.devicePixelRatio));
+    add('inner', window.innerWidth + 'x' + window.innerHeight);
+    add('screen', screen.width + 'x' + screen.height + ' avail=' + screen.availWidth + 'x' + screen.availHeight);
+    add('orient', (screen.orientation && screen.orientation.type) || 'n/a');
+    add('cores', fmt(navigator.hardwareConcurrency));
+    add('deviceMemory', navigator.deviceMemory === undefined ? '不可得' : navigator.deviceMemory + 'GB');
+    add('maxTouch', fmt(navigator.maxTouchPoints));
+    add('colorDepth', fmt(screen.colorDepth));
+    add('standalone', String((navigator.standalone === true) ||
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)));
+
+    /* ---- WebGL ---- */
+    var cv = document.createElement('canvas');
+    var gl = null, kind = 'none';
+    try { gl = cv.getContext('webgl2'); if (gl) kind = 'webgl2'; } catch (e) {}
+    if (!gl) { try { gl = cv.getContext('webgl'); if (gl) kind = 'webgl1'; } catch (e) {} }
+    if (!gl) { try { gl = cv.getContext('experimental-webgl'); if (gl) kind = 'webgl1'; } catch (e) {} }
+    add('GL_kind', kind);
+    if (!gl) {
+      add('GL', '不可得（无 WebGL 上下文）');
+    } else {
+      var P = gl;
+      function gp(n, name) { try { return P.getParameter(P[name]); } catch (e) { return 'err'; } }
+      add('GL_VERSION', gp(1, 'VERSION'));
+      add('GLSL', gp(1, 'SHADING_LANGUAGE_VERSION'));
+      add('VENDOR', gp(1, 'VENDOR'));
+      add('RENDERER', gp(1, 'RENDERER'));
+      var dbg = null; try { dbg = gl.getExtension('WEBGL_debug_renderer_info'); } catch (e) {}
+      if (dbg) {
+        add('UNMASKED_VENDOR', gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL));
+        add('UNMASKED_RENDERER', gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL));
+      } else { add('UNMASKED_RENDERER', '不可得(no WEBGL_debug_renderer_info)'); }
+      add('MAX_TEXTURE_SIZE', gp(1, 'MAX_TEXTURE_SIZE'));
+      add('MAX_TEXTURE_IMAGE_UNITS', gp(1, 'MAX_TEXTURE_IMAGE_UNITS'));
+      add('MAX_VARYING_VECTORS', gp(1, 'MAX_VARYING_VECTORS'));
+      add('MAX_VERTEX_UNIFORM_VECTORS', gp(1, 'MAX_VERTEX_UNIFORM_VECTORS'));
+      add('MAX_FRAGMENT_UNIFORM_VECTORS', gp(1, 'MAX_FRAGMENT_UNIFORM_VECTORS'));
+      add('MAX_RENDERBUFFER_SIZE', gp(1, 'MAX_RENDERBUFFER_SIZE'));
+      add('MAX_CUBE_MAP_TEXTURE_SIZE', gp(1, 'MAX_CUBE_MAP_TEXTURE_SIZE'));
+      if (kind === 'webgl2') {
+        add('MAX_SAMPLES', gp(1, 'MAX_SAMPLES'));
+        add('MAX_3D_TEXTURE_SIZE', gp(1, 'MAX_3D_TEXTURE_SIZE'));
+        add('MAX_DRAW_BUFFERS', gp(1, 'MAX_DRAW_BUFFERS'));
+        add('MAX_UNIFORM_BLOCK_SIZE', gp(1, 'MAX_UNIFORM_BLOCK_SIZE'));
+        add('MAX_COMBINED_TEXTURE_IMAGE_UNITS', gp(1, 'MAX_COMBINED_TEXTURE_IMAGE_UNITS'));
+      }
+      /* 扩展 */
+      var exts = [
+        ['EXT_color_buffer_float', '浮点RT'],
+        ['EXT_color_buffer_half_float', '半浮RT'],
+        ['EXT_texture_filter_anisotropic', '各向异性'],
+        ['OES_texture_float_linear', '浮点线性'],
+        ['WEBGL_compressed_texture_astc', 'ASTC'],
+        ['WEBGL_compressed_texture_etc', 'ETC2'],
+        ['WEBGL_compressed_texture_etc1', 'ETC1'],
+        ['WEBGL_compressed_texture_s3tc', 'S3TC/DXT'],
+        ['WEBGL_compressed_texture_s3tc_srgb', 'S3TC_srgb'],
+        ['WEBGL_compressed_texture_pvrtc', 'PVRTC'],
+        ['EXT_disjoint_timer_query_webgl2', 'GPU计时W2'],
+        ['EXT_disjoint_timer_query', 'GPU计时W1'],
+        ['KHR_parallel_shader_compile', '并行编译'],
+        ['WEBGL_multi_draw', 'multi_draw'],
+        ['OES_vertex_array_object', 'VAO']
+      ];
+      var on = [], off = [];
+      exts.forEach(function (e) {
+        var ok = false; try { ok = !!gl.getExtension(e[0]); } catch (err) {}
+        (ok ? on : off).push(e[1]);
+      });
+      add('EXT_yes', on.length ? on.join(',') : '无');
+      add('EXT_no', off.length ? off.join(',') : '无');
+      /* 各向异性上限（手机常见 2~16） */
+      var ani = null; try { ani = gl.getExtension('EXT_texture_filter_anisotropic'); } catch (e) {}
+      add('ANISO_MAX', ani ? gl.getParameter(ani.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : '不可得');
+    }
+
+    /* ---- WebGPU ---- */
+    add('WebGPU_nav', String(!!navigator.gpu));
+    if (!navigator.gpu) {
+      add('WebGPU', '不可得（navigator.gpu 不存在）');
+      finish();
+      return;
+    }
+    navigator.gpu.requestAdapter().then(function (ad) {
+      if (!ad) { add('WebGPU', '有 navigator.gpu 但 requestAdapter 返回 null'); finish(); return; }
+      var info = ad.info || {};
+      add('GPU_vendor', fmt(info.vendor));
+      add('GPU_arch', fmt(info.architecture));
+      add('GPU_device', fmt(info.device));
+      add('GPU_desc', fmt(info.description));
+      var L = ad.limits || {};
+      add('GPU_blimits', 'tex2D=' + fmt(L.maxTextureDimension2D) + ' computeWG=' + fmt(L.maxComputeWorkgroupStorageSize)
+        + ' storageBuf=' + fmt(L.maxStorageBufferBindingSize));
+      /* 真实申请一个空设备，能成功才算"可用" */
+      return ad.requestDevice().then(function (dev) {
+        add('WebGPU_device', dev ? 'OK（requestDevice 成功）' : '失败');
+        finish();
+      }).catch(function (e) { add('WebGPU_device', '失败: ' + e); finish(); });
+    }).catch(function (e) { add('WebGPU', 'requestAdapter 异常: ' + e); finish(); });
+  }
+
+  function finish() {
+    /* 结论粗判 */
+    var t = dump();
+    function num(re) { var m = t.match(re); return m ? +m[1] : 0; }
+    var mts = num(/MAX_TEXTURE_SIZE: (\d+)/);
+    var vary = num(/MAX_VARYING_VECTORS: (\d+)/);
+    var floatRT = /EXT_yes: [^\n]*浮点RT/.test(t);
+    var astc = /EXT_yes: [^\n]*ASTC/.test(t);
+    var etc2 = /EXT_yes: [^\n]*ETC2/.test(t);
+    add('---', '----------------');
+    add('判定_全屏后处理', floatRT ? '可（有浮点RT）' : '受限（无浮点RT，用 RGBA8 近似）');
+    add('判定_多光源', vary >= 16 && mts >= 4096 ? '可（varying≥16 与纹理≥4096）' : '需降级');
+    add('判定_高清图集', mts >= 8192 ? '可 8K 图集' : (mts >= 4096 ? '可 4K 图集' : '仅 ≤2K 图集'));
+    add('判定_压缩纹理', [astc ? 'ASTC' : '', etc2 ? 'ETC2' : ''].filter(Boolean).join('+') || '不可用（走 PNG/原生 RGBA）');
+    render();
+  }
+
+  try { probe(); } catch (e) { add('FATAL', String(e)); render(); }
+})();
+</script>
+</body>
+</html>

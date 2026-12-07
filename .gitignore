@@ -1,0 +1,7 @@
+/target
+/samples
+/tmp
+*.log
+*.png
+!/web/*.png
+!/docs/*.png

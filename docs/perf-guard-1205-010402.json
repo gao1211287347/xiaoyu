@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "stamp": "1205-010402",
+  "commit": "nogit",
+  "frames": 60,
+  "repeat": 2,
+  "threshold_pct": 12,
+  "compare_to": "1205-003904",
+  "build": "1205-004407",
+  "wasm": { "bytes": 2826975, "md5": "4092ff69d18ae1fa1ee14c599a466228" },
+  "binary_mtime": "12-05 01:00:39",
+  "env": { "runner": "xvfb-run + native release", "gl": "Mesa llvmpipe (software)", "tier_pinned": 1,
+           "caveat": "软件 GL 绝对帧率无意义，只比同机前后两次的相对变化" },
+  "verdict": "PASS",
+  "cases": [
+    {"case":"phone_q0","size":"1242x2688","quality":0,"ok":true,"fps":10,"wall_ms":6172,"wall_min":6172,"wall_max":8579,"fps_min":10,"fps_max":11,"tris":15702,"lights":11,"scene":0.54,"chunks":9,"mobs":24,"rss_kb":321156,"delta_pct":-28.8},
+    {"case":"phone_q1","size":"1242x2688","quality":1,"ok":true,"fps":9,"wall_ms":7679,"wall_min":7679,"wall_max":11320,"fps_min":9,"fps_max":9,"tris":15702,"lights":7,"scene":0.67,"chunks":9,"mobs":24,"rss_kb":341452,"delta_pct":-29.8},
+    {"case":"phone_q2","size":"1242x2688","quality":2,"ok":true,"fps":7,"wall_ms":9474,"wall_min":9474,"wall_max":9500,"fps_min":7,"fps_max":7,"tris":15702,"lights":11,"scene":0.90,"chunks":9,"mobs":24,"rss_kb":439188,"delta_pct":-30.8},
+    {"case":"portrait_q1","size":"414x896","quality":1,"ok":true,"fps":44,"wall_ms":1664,"wall_min":1664,"wall_max":1714,"fps_min":44,"fps_max":49,"tris":15702,"lights":6,"scene":0.75,"chunks":9,"mobs":22,"rss_kb":260508,"delta_pct":-23.6}
+  ]
+}

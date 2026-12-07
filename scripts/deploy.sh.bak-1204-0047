@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# 部署 /sj (Rust+macroquad wasm 游戏) 到 https://iqiv.cn/sj/
+# 可重复执行；任何步骤失败立即退出；不在服务器留大文件。
+# 用法: bash scripts/deploy.sh [--skip-build] [--no-nginx]
+set -euo pipefail
+
+ROOT="/root/workspace/xsj"
+WEB="$ROOT/web"
+SERVER_HOST="<deploy-host>"
+SERVER_PORT="51453"
+SERVER_USER="root"
+REMOTE_DIR="/www/wwwroot/ascv.cn/sj"
+REMOTE_TGZ="/tmp/sj-deploy.tgz"
+PUBLIC_URL="https://iqiv.cn/sj/"
+SSH_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=15)
+
+SKIP_BUILD=0
+NO_NGINX=0
+for a in "$@"; do
+  case "$a" in
+    --skip-build) SKIP_BUILD=1 ;;
+    --no-nginx)   NO_NGINX=1 ;;
+    *) echo "未知参数: $a" >&2; exit 2 ;;
+  esac
+done
+
+log() { printf '[deploy] %s\n' "$*"; }
+die() { printf '[deploy][FAIL] %s\n' "$*" >&2; exit 1; }
+
+export SSHPASS='<REDACTED>'
+command -v sshpass >/dev/null || die "缺少 sshpass"
+command -v curl    >/dev/null || die "缺少 curl"
+
+# 网络抖一下不该让部署整体失败：ssh/scp 各重试 3 次（远端脚本都是幂等的）
+rscp() { # <本地> <远端路径>
+  local i
+  for i in 1 2 3; do
+    sshpass -e scp "${SSH_OPTS[@]}" -P "$SERVER_PORT" "$1" "$SERVER_USER@$SERVER_HOST:$2" >/dev/null 2>&1 && return 0
+    log "scp 失败（第 $i/3 次），3s 后重试 ..."; sleep 3
+  done
+  return 1
+}
+rssh() { # <远端命令>
+  local i
+  for i in 1 2 3; do
+    sshpass -e ssh "${SSH_OPTS[@]}" -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" "$1" && return 0
+    log "ssh 失败（第 $i/3 次），3s 后重试 ..."; sleep 3
+  done
+  return 1
+}
+
+STAGE="$(mktemp -d /tmp/xsj-stage.XXXXXX)"
+LOCAL_TGZ="$(mktemp /tmp/xsj-deploy.XXXXXX.tgz)"
+cleanup() {
+  rm -rf "$STAGE" "$LOCAL_TGZ"
+  # 远端临时包清理（尽力而为，不因失败中断）
+  sshpass -e ssh "${SSH_OPTS[@]}" -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" \
+    "rm -f $REMOTE_TGZ" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+# ---------- 1. 构建 ----------
+WASM="$ROOT/target/wasm32-unknown-unknown/release/xsj.wasm"
+if [ "$SKIP_BUILD" -eq 0 ]; then
+  log "构建 wasm ..."
+  ( cd "$ROOT" && PATH="$HOME/.cargo/bin:$PATH" cargo build --release --target wasm32-unknown-unknown ) \
+    || die "cargo build 失败（本地构建有问题，未做任何远端变更）"
+else
+  log "跳过构建（--skip-build）"
+fi
+[ -s "$WASM" ] || die "wasm 不存在或为空: $WASM"
+LOCAL_BYTES="$(stat -c%s "$WASM")"
+log "wasm 体积: ${LOCAL_BYTES} 字节"
+
+# ---------- 1.4 页面自检（关键绑定/插件必须在）----------
+if [ -f "$ROOT/scripts/verify-page.sh" ]; then
+  if ! bash "$ROOT/scripts/verify-page.sh" "$ROOT/web/index.html"; then
+    die "页面自检失败：index.html 缺关键绑定/插件，拒绝部署"
+  fi
+fi
+
+# ---------- 1.5 bundle 补丁（幂等）----------
+if [ -f "$ROOT/scripts/patch-bundle.mjs" ]; then
+  node "$ROOT/scripts/patch-bundle.mjs" || log "bundle 补丁跳过"
+fi
+
+# ---------- 2. staging ----------
+STAMP="$(date +%m%d-%H%M%S)"
+if git -C "$ROOT" rev-parse --short HEAD >/dev/null 2>&1; then
+  STAMP="$STAMP-$(git -C "$ROOT" rev-parse --short HEAD)"
+fi
+log "build stamp: $STAMP"
+
+cp -f "$WASM" "$STAGE/xsj.wasm"
+[ -s "$STAGE/xsj.wasm" ] || die "staging 中 wasm 拷贝失败"
+[ -f "$WEB/index.html" ] || die "缺少 $WEB/index.html"
+[ -s "$WEB/mq_js_bundle.js" ] || die "缺少 $WEB/mq_js_bundle.js"
+cp -f "$WEB/index.html" "$STAGE/index.html"
+cp -f "$WEB/mq_js_bundle.js" "$STAGE/mq_js_bundle.js"
+# 任意其他静态资源（favicon/图标/字体）一并带上
+for f in "$WEB"/*; do
+  b="$(basename "$f")"
+  case "$b" in
+    index.html|mq_js_bundle.js|nginx-sj.conf) continue ;;
+    *.orig.js|*.bak|*.bak-*|*.md|*.txt|*.swp|*.tmp) log "跳过非发布文件: $b"; continue ;;
+  esac
+  cp -rf "$f" "$STAGE/$b"
+done
+# 游戏资源（字体/贴图）随包发布
+if [ -d "$ROOT/assets" ]; then
+  cp -rf "$ROOT/assets" "$STAGE/assets"
+  log "assets: $(du -sh "$ROOT/assets" | cut -f1)"
+fi
+# 版本号击穿：把 __BUILD__ 换成时间戳+commit
+sed -i "s/__BUILD__/$STAMP/g" "$STAGE/index.html"
+grep -q "$STAMP" "$STAGE/index.html" || die "index.html 版本号替换失败"
+chmod -R a+rX "$STAGE"
+find "$STAGE" -type f -exec chmod 644 {} +
+find "$STAGE" -type d -exec chmod 755 {} +
+
+tar czf "$LOCAL_TGZ" -C "$STAGE" .
+TGZ_BYTES="$(stat -c%s "$LOCAL_TGZ")"
+log "打包完成: ${TGZ_BYTES} 字节"
+[ "$TGZ_BYTES" -lt 8000000 ] || die "部署包 >8MB（${TGZ_BYTES}），拒绝上传以保护服务器磁盘"
+
+# ---------- 3. 上传 ----------
+log "上传到服务器 ${SERVER_USER}@${SERVER_HOST}:${REMOTE_TGZ} ..."
+rscp "$LOCAL_TGZ" "$REMOTE_TGZ" || die "scp 上传失败（重试 3 次仍失败）"
+
+# ---------- 4. nginx（仅 /sj 独立 conf） ----------
+if [ "$NO_NGINX" -eq 0 ]; then
+  log "同步 /sj nginx 配置 ..."
+  rscp "$ROOT/scripts/nginx-sj.conf" "/tmp/sj-nginx.conf" || die "scp nginx conf 失败"
+  rssh '
+set -e
+EXT=/www/server/panel/vhost/nginx/extension/ascv.cn
+DST=$EXT/sj-static.conf
+mkdir -p "$EXT"
+BAK=""
+if [ -f "$DST" ]; then
+  if cmp -s /tmp/sj-nginx.conf "$DST"; then
+    echo "[nginx] conf 无变化，跳过 reload"
+    rm -f /tmp/sj-nginx.conf
+    exit 0
+  fi
+  BAK="$DST.bak-$(date +%m%d-%H%M)"
+  cp -f "$DST" "$BAK"
+  echo "[nginx] 旧 conf 备份: $BAK"
+fi
+install -m 644 /tmp/sj-nginx.conf "$DST"
+rm -f /tmp/sj-nginx.conf
+# 注意：nginx -t 的退出码不能被管道吞掉，这里显式判定
+if NGXOUT=$(/www/server/nginx/sbin/nginx -t 2>&1); then
+  echo "$NGXOUT" | tail -2
+  /www/server/nginx/sbin/nginx -s reload
+  echo "[nginx] reload OK (conf=$DST${BAK:+ backup=$BAK})"
+else
+  echo "$NGXOUT" | tail -6
+  echo "[nginx][FAIL] nginx -t 不通过，回滚"
+  if [ -n "$BAK" ]; then cp -f "$BAK" "$DST"; else rm -f "$DST"; fi
+  exit 1
+fi' || die "远端 nginx 配置步骤失败"
+fi
+
+# ---------- 5. 解压到目标目录 ----------
+log "解压到 $REMOTE_DIR ..."
+sshpass -e ssh "${SSH_OPTS[@]}" -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" "
+set -e
+mkdir -p '$REMOTE_DIR'
+# 清掉历史遗留的非发布文件（避免把备份/补丁副本暴露到线上）
+rm -f '$REMOTE_DIR/mq_js_bundle.orig.js'
+tar xzf '$REMOTE_TGZ' -C '$REMOTE_DIR'
+rm -f '$REMOTE_TGZ'
+chown -R www:www '$REMOTE_DIR'
+chmod -R a+rX '$REMOTE_DIR'
+chmod 755 '$REMOTE_DIR'
+echo '[remote] files:'
+ls -la '$REMOTE_DIR'
+df -h / | tail -1
+" || die "远端解压/授权失败"
+
+# ---------- 6. 校验 ----------
+log "校验线上 ..."
+CODE=""
+for i in 1 2 3 4 5; do
+  CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 "$PUBLIC_URL" || echo 000)"
+  [ "$CODE" = "200" ] && break
+  sleep 1.5
+done
+[ "$CODE" = "200" ] || die "首页不是 200（实际 $CODE）: $PUBLIC_URL"
+
+WASM_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "${PUBLIC_URL}xsj.wasm" || echo 000)"
+[ "$WASM_CODE" = "200" ] || die "wasm 不可下载（实际 $WASM_CODE）"
+REMOTE_BYTES="$(curl -s --max-time 90 "${PUBLIC_URL}xsj.wasm" | wc -c | tr -d ' ')"
+[ "$REMOTE_BYTES" = "$LOCAL_BYTES" ] || die "wasm 字节不一致: 本地 $LOCAL_BYTES / 线上 $REMOTE_BYTES"
+CTYPE="$(curl -sI --max-time 30 "${PUBLIC_URL}xsj.wasm" | tr -d '\r' | awk -F': ' 'tolower($1)=="content-type"{print $2}' | tail -1)"
+JS_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${PUBLIC_URL}mq_js_bundle.js" || echo 000)"
+[ "$JS_CODE" = "200" ] || die "mq_js_bundle.js 不可下载（实际 $JS_CODE）"
+
+printf '\n===== 部署成功 =====\n'
+printf 'URL        : %s (HTTP %s)\n' "$PUBLIC_URL" "$CODE"
+printf 'wasm       : %s 字节（本地=线上一致）, content-type=%s\n' "$REMOTE_BYTES" "${CTYPE:-<none>}"
+printf 'loader js  : HTTP %s\n' "$JS_CODE"
+printf 'build      : %s\n' "$STAMP"
+printf '远端目录   : %s\n' "$REMOTE_DIR"
+printf '包/临时文件: 已清理（本地 staging + %s）\n' "$REMOTE_TGZ"

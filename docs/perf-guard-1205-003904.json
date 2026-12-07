@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "stamp": "1205-003904",
+  "commit": "nogit",
+  "frames": 60,
+  "repeat": 3,
+  "threshold_pct": 12,
+  "compare_to": "1204-191001",
+  "binary_mtime": "12-05 00:35:46",
+  "env": { "runner": "xvfb-run + native release", "gl": "Mesa llvmpipe (software)", "tier_pinned": 1,
+           "caveat": "软件 GL 绝对帧率无意义，只比同机前后两次的相对变化" },
+  "verdict": "FAIL",
+  "cases": [
+    {"case":"phone_q0","size":"1242x2688","quality":0,"ok":true,"fps":9,"wall_ms":8663,"wall_min":8663,"wall_max":8736,"fps_min":7,"fps_max":9,"tris":15702,"lights":11,"scene":0.54,"chunks":9,"mobs":24,"rss_kb":324312,"delta_pct":7.7},
+    {"case":"phone_q1","size":"1242x2688","quality":1,"ok":true,"fps":6,"wall_ms":10936,"wall_min":10936,"wall_max":12204,"fps_min":4,"fps_max":6,"tris":15702,"lights":9,"scene":0.67,"chunks":9,"mobs":24,"rss_kb":378416,"delta_pct":14.1},
+    {"case":"phone_q2","size":"1242x2688","quality":2,"ok":true,"fps":4,"wall_ms":13694,"wall_min":13694,"wall_max":15752,"fps_min":4,"fps_max":5,"tris":15702,"lights":15,"scene":0.90,"chunks":9,"mobs":24,"rss_kb":440980,"delta_pct":14.0},
+    {"case":"portrait_q1","size":"414x896","quality":1,"ok":true,"fps":37,"wall_ms":2178,"wall_min":2178,"wall_max":2518,"fps_min":35,"fps_max":37,"tris":15702,"lights":5,"scene":0.75,"chunks":9,"mobs":22,"rss_kb":268688,"delta_pct":1.5}
+  ]
+}
