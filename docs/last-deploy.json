@@ -1,14 +1,14 @@
 {
-  "stamp": "1207-075550",
-  "built_at": "2026-12-07T07:54:13+08:00",
-  "built_at_epoch": 1796601253,
-  "deployed_at": "2026-12-07T07:56:10+08:00",
+  "stamp": "1207-082833-c83c149",
+  "built_at": "2026-12-07T08:28:32+08:00",
+  "built_at_epoch": 1796603312,
+  "deployed_at": "2026-12-07T08:28:51+08:00",
   "confirmed": true,
   "unconfirmed_reasons": [],
   "wasm_bytes": 3002751,
-  "wasm_md5": "d8ed72de1d373e64128c90a2f1211d1e",
-  "wasm_sha256": "aea914cac94668ec6c15d4b1cd144559a08e4a1bbbba3435fdb711fc7777ff14",
-  "live_html_bytes": 141127,
-  "tgz_bytes": 1281989,
+  "wasm_md5": "5cac8f8ed2d6b138ca27a2e414d93131",
+  "wasm_sha256": "3349c83d1c667546326d7e2b18b249a40bbb8e8b10d028d81d4e67d3a5bb562c",
+  "live_html_bytes": 141143,
+  "tgz_bytes": 1282076,
   "url": "https://iqiv.cn/sj/"
 }

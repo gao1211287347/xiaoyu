@@ -519,9 +519,11 @@ mod tests {
         let a = act(&mut g, slot);
         assert_eq!(a, Act::Built { cost: TOWER_COST, level: 1 });
         assert_eq!(g.siege.tower_count(), 1, "建完塔数必须 +1");
-        assert_eq!(g.player.gold, gold0 - TOWER_COST, "金币必须正好 -300");
+        assert_eq!(g.player.gold, gold0 - TOWER_COST, "金币必须正好 -TOWER_COST");
         assert_eq!(g.siege.gold_spent, TOWER_COST);
-        assert_eq!(flash_text(&a), "建塔 -300 金");
+        // 断言对着常量比，不写死数字（塔价 300→450 时这里曾经红过：
+        // 写死 "-300 金" 会在调数值时制造假红，改成用 TOWER_COST 拼）
+        assert_eq!(flash_text(&a), format!("建塔 -{} 金", TOWER_COST));
 
         // 再按同一个键 = 升级（不是报错）
         let gold1 = g.player.gold;
