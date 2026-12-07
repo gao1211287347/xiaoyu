@@ -13,7 +13,7 @@
 //! xsj_slot_3=
 //! ```
 //!
-//! ## 单槽段序（**19 段，`|` 分隔；这就是存档格式，只许在末尾追加**）
+//! ## 单槽段序（**22 段，`|` 分隔；这就是存档格式，只许在末尾追加**）
 //!
 //! | # | 段 | 常量 | 编码 |
 //! |---|---|---|---|
@@ -36,6 +36,13 @@
 //! | 17 | 背包 | [`SEG_BAG`] | `件;件;...`，空串=空包 |
 //! | 18 | 个人最佳 | [`SEG_BEST`] | `连杀,最短通关秒,击杀,通关次数`，全 0=空串 |
 //! | 19 | 村庄设施 | [`SEG_VILLAGE`] | `铁匠,猎人,祭坛,仓库`，全 0=空串 |
+//! | 20 | 技能树 | [`SEG_SKILLS`] | `位图~槽1,槽2,槽3,槽4`（`skills::encode_skills` 的 `\|` 换成 `~`） |
+//! | 21 | 关卡星级 | [`SEG_STARS`] | `"33021000"` 8 位，每关一位 `0..=3`，全 0=空串 |
+//! | 22 | 商店强化 | [`SEG_SHOP`] | `a,b,c,d`，全 0=空串（E 批填内容） |
+//!
+//! **第 20~22 段是"亡灵杀手"批追加的**：19 段（含）以前的老档读出来是
+//! `skills = 默认 4 技能` / `stars = 全 0` / `shop = 全 0`，其余字段一个字都不变
+//! （单测 `old_19_segment_save_loads_with_defaults`）。
 //!
 //! 段总数 = [`SEG_TOTAL`]。**解码一律按具名常量取，不许再写裸下标 `nth(18)`**
 //! （D9：任何插在村庄之前的新段会让旧写法静默错位 —— `bag_cap` 掉回 20 → 连带吃背包）。
@@ -160,10 +167,24 @@ pub const SEG_EQ_TRINKET: usize = 15;
 pub const SEG_BAG: usize = 16;
 /// 单槽段序：个人最佳
 pub const SEG_BEST: usize = 17;
-/// 单槽段序：村庄设施（**最后一段**）
+/// 单槽段序：村庄设施（第 19 段；**旧格式的最后一段**）
 pub const SEG_VILLAGE: usize = 18;
+/// 单槽段序：技能树（第 20 段，`game::skills::encode_skills`）
+pub const SEG_SKILLS: usize = 19;
+/// 单槽段序：8 关星级（第 21 段，`"33021000"`）
+pub const SEG_STARS: usize = 20;
+/// 单槽段序：商店永久强化（第 22 段，`"0,0,0,0"`；E 批填内容）
+pub const SEG_SHOP: usize = 21;
 /// 单槽段总数（`encode_slot` 必须正好产出这么多段）
-pub const SEG_TOTAL: usize = 19;
+///
+/// 19 → 22（亡灵杀手批：技能树 / 关卡星级 / 商店强化**追加在末尾**）。
+/// 老档（≤19 段）照常能读：缺段 → 默认值，见 [`decode_slot`]。
+pub const SEG_TOTAL: usize = 22;
+
+/// 商店永久强化的项数（第 22 段的字段数；E 批按这个数定表）
+pub const SHOP_SLOTS: usize = 4;
+/// 单项商店强化等级的**解码上限**（脏档夹紧用；写出时同样夹）
+pub const SHOP_MAX_LEVEL: u8 = 9;
 
 /// 槽位数量
 pub const SLOT_COUNT: usize = 3;
@@ -316,6 +337,21 @@ pub struct SaveData {
     // 编码成 `2,0,1,0` 这种紧凑串（11B 上限）；**全 0 → 空串**（新档/老档同字节数）。
     // 老档（12/16/17/18 段）没有这一段 → 读成全 0，不报错、不丢档。
     pub village_levels: [u8; crate::game::village::FACILITY_COUNT],
+    // ---- 技能树（第 20 段）：**跨局永久** ----
+    //
+    // 只存"解锁位图 + 4 个槽的 id"，不存名字/条件（那些是 `game::skills` 的常量）。
+    // 老档（≤19 段）没有这一段 → [`crate::game::skills::Skills::default`]（默认 4 技能全解锁，
+    // 每槽装第一个候选）—— 老玩家的操作习惯不因为加技能树而失效。
+    pub skills: crate::game::skills::Skills,
+    // ---- 关卡星级（第 21 段）：`"33021000"`，每关一位 0..=3 ----
+    //
+    // 全 0 = 还没通关（新档/老档），编码成**空串**（与第 19 段同一条约定：
+    // 新老档编码后字节数一致）。星级同时是技能解锁门槛（`game::levels`）。
+    pub stars: [u8; crate::game::levels::LEVEL_COUNT],
+    // ---- 商店永久强化（第 22 段）：`"0,0,0,0"`（E 批填内容） ----
+    //
+    // 本批只保证"占位 + 能存能读 + 老档读全 0"；具体哪四项由商店那批定。
+    pub shop: [u8; SHOP_SLOTS],
 }
 
 impl SaveData {
@@ -564,6 +600,100 @@ fn encode_slot(d: &SaveData) -> String {
         // 全 0（没有任何设施），不报错、不丢档（见单测 `old_blob_without_village_loads_as_zero`）。
         + "|"
         + &encode_village(&d.village_levels)
+        // 第 20 段（可选）：技能树。**同样追加在末尾**：≤19 段老档读到段缺失 →
+        // `Skills::default()`（现有 4 技能全解锁），不报错、不丢档。
+        + "|"
+        + &encode_skills_seg(&d.skills)
+        // 第 21 段（可选）：8 关星级 `"33021000"`。全 0 → 空串（新档/老档同字节数）。
+        + "|"
+        + &encode_stars(&d.stars)
+        // 第 22 段（可选）：商店强化 `"0,0,0,0"`。全 0 → 空串（E 批填内容）。
+        + "|"
+        + &encode_shop(&d.shop)
+}
+
+/// 第 20 段编码：**直接复用** `game::skills::encode_skills`，只把它内部的 `|` 换成 `~`。
+///
+/// 为什么必须换：[`encode_slot`] 的段分隔符就是 `|`，而 `encode_skills` 产出的形态是
+/// `"15|1,2,3,4"` —— 原样拼进来会被切成两段，把后面 2 段全部挤歪（实测 22 段变 23 段）。
+/// `~` 在存档格式里已经是"单件装备内部字段"的分隔符，不会与任何段冲突。
+fn encode_skills_seg(s: &crate::game::skills::Skills) -> String {
+    crate::game::skills::encode_skills(s).replace('|', "~")
+}
+
+/// 第 20 段解码：把 `~` 换回 `|` 再交给 `game::skills::decode_skills`（它自己对畸形输入
+/// 已经做了兜底：空串/非数字/越界 id/槽位不符 → 默认值，绝不 panic）。
+fn decode_skills_seg(tok: &str) -> crate::game::skills::Skills {
+    crate::game::skills::decode_skills(&tok.replace('~', "|"))
+}
+
+/// 第 21 段编码：8 位十进制，一位一关（`"33021000"`）。
+///
+/// 全 0 → **空串**：沿用第 19 段那条约定（"没有"只有一种表示，新档/老档字节数一致）。
+/// 每关夹到 `0..=3`，脏输入不许把星级写到天上。
+fn encode_stars(stars: &[u8; crate::game::levels::LEVEL_COUNT]) -> String {
+    if stars.iter().all(|&s| s == 0) {
+        return String::new();
+    }
+    let mut out = String::with_capacity(stars.len());
+    for s in stars.iter() {
+        // 一位一字：`0..=3`，`b'0' + 值`
+        out.push((b'0' + (*s).min(crate::game::levels::STAR_MAX)) as char);
+    }
+    out
+}
+
+/// 第 21 段解码：**容错优先**（段缺失/空串/`-`/短行/脏字符一律退化成 0，绝不 panic）。
+///
+/// 能吃：`"33021000"`（标准）、`"3,3,0"`（逗号写法）、`"3302"`（短行，后 4 关当 0）、
+/// `"33x0"`（脏字符跳过）、超长（截前 8 位）。
+fn decode_stars(s: &str) -> [u8; crate::game::levels::LEVEL_COUNT] {
+    let mut out = [0u8; crate::game::levels::LEVEL_COUNT];
+    let s = s.trim();
+    if s.is_empty() || s == "-" {
+        return out;
+    }
+    let mut n = 0;
+    for c in s.chars() {
+        if n >= out.len() {
+            break;
+        }
+        if let Some(v) = c.to_digit(10) {
+            out[n] = (v as u8).min(crate::game::levels::STAR_MAX);
+            n += 1;
+        }
+    }
+    out
+}
+
+/// 第 22 段编码：`a,b,c,d`（紧凑、无标签）。全 0 → 空串。
+fn encode_shop(shop: &[u8; SHOP_SLOTS]) -> String {
+    if shop.iter().all(|&v| v == 0) {
+        return String::new();
+    }
+    let mut out = String::with_capacity(11);
+    for (i, v) in shop.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!("{}", (*v).min(SHOP_MAX_LEVEL)));
+    }
+    out
+}
+
+/// 第 22 段解码：**容错优先**（缺失/空串/`-`/少字段 → 0；脏值夹到 `0..=SHOP_MAX_LEVEL`）。
+fn decode_shop(s: &str) -> [u8; SHOP_SLOTS] {
+    let mut out = [0u8; SHOP_SLOTS];
+    let s = s.trim();
+    if s.is_empty() || s == "-" {
+        return out;
+    }
+    for (i, part) in s.split(',').take(out.len()).enumerate() {
+        if let Ok(v) = part.trim().parse::<u8>() {
+            out[i] = v.min(SHOP_MAX_LEVEL);
+        }
+    }
+    out
 }
 
 /// 第 19 段编码：`铁匠铺,猎人小屋,祭坛,仓库`（紧凑、无标签），例 `2,0,1,0`。
@@ -762,6 +892,17 @@ fn decode_slot(s: &str) -> Option<SaveData> {
     // 第 18 段（可选）：个人最佳。**缺段 → 四项全 0**（12/16/17 段老档），不报错、不丢档。
     let (best_combo, best_run_t, best_kills, runs_cleared) =
         seg(SEG_BEST).map(decode_best).unwrap_or((0, 0.0, 0, 0));
+    // 第 20~22 段（可选，19 段老档都没有）：技能树 / 关卡星级 / 商店强化。
+    // **缺段一律给默认值**：技能 = `Skills::default()`（现有 4 技能全解锁），星级 = 全 0，
+    // 商店 = 全 0。这是"老档必须能读"的实现点，改这里前先看
+    // 单测 `old_19_segment_save_loads_with_defaults`。
+    let skills = seg(SEG_SKILLS)
+        .map(decode_skills_seg)
+        .unwrap_or_default();
+    let stars = seg(SEG_STARS)
+        .map(decode_stars)
+        .unwrap_or([0u8; crate::game::levels::LEVEL_COUNT]);
+    let shop = seg(SEG_SHOP).map(decode_shop).unwrap_or([0u8; SHOP_SLOTS]);
     // 防脏档：等级/强化必须合理，否则这一槽视为空
     if level == 0 || level > 999 || weapon_lv > 999 || gear_lv > 999 {
         return None;
@@ -794,6 +935,9 @@ fn decode_slot(s: &str) -> Option<SaveData> {
         best_kills,
         runs_cleared,
         village_levels,
+        skills,
+        stars,
+        shop,
     })
 }
 
@@ -906,6 +1050,10 @@ fn migrate_legacy(raw: &str) -> Option<SlotDb> {
         runs_cleared: 0,
         // 旧单档没有村庄 → 四个设施全 0
         village_levels: [0; crate::game::village::FACILITY_COUNT],
+        // 旧单档更没有技能树/星级/商店 → 技能取默认（4 个老技能），星级与商店全 0
+        skills: crate::game::skills::Skills::default(),
+        stars: [0; crate::game::levels::LEVEL_COUNT],
+        shop: [0; SHOP_SLOTS],
     });
     Some(db)
 }
@@ -1092,6 +1240,9 @@ mod tests {
             best_kills: 0,
             runs_cleared: 0,
             village_levels: [0; crate::game::village::FACILITY_COUNT],
+            skills: crate::game::skills::Skills::default(),
+            stars: [0; crate::game::levels::LEVEL_COUNT],
+            shop: [0; SHOP_SLOTS],
         }
     }
 
@@ -1158,13 +1309,20 @@ mod tests {
             (SEG_BAG, "背包"),
             (SEG_BEST, "个人最佳"),
             (SEG_VILLAGE, "村庄设施"),
+            (SEG_SKILLS, "技能树"),
+            (SEG_STARS, "关卡星级"),
+            (SEG_SHOP, "商店强化"),
         ];
         for (i, (v, label)) in table.iter().enumerate() {
             assert_eq!(*v, i, "第 {} 段「{}」的下标必须是 {}（文件头段序表）", i + 1, label, i);
         }
         assert_eq!(SEG_VILLAGE, 18, "村庄设施固定为第 19 段（0 基 18）");
         assert_eq!(SEG_BEST, 17, "个人最佳固定为第 18 段（0 基 17）");
-        assert_eq!(SEG_TOTAL, 19, "单槽段总数 = 19；加段必须同步这张表与文件头");
+        // 亡灵杀手批：19 段之后**只许追加**。这三条把"追加"钉死，谁想重排都会在这里炸。
+        assert_eq!(SEG_SKILLS, 19, "技能树固定为第 20 段（0 基 19）");
+        assert_eq!(SEG_STARS, 20, "关卡星级固定为第 21 段（0 基 20）");
+        assert_eq!(SEG_SHOP, 21, "商店强化固定为第 22 段（0 基 21）");
+        assert_eq!(SEG_TOTAL, 22, "单槽段总数 = 22；加段必须同步这张表与文件头");
 
         // ② 编码真的按这张表落位：给每段塞可区分的内容，逐段点名对比
         let mut d = sample();
@@ -1172,6 +1330,11 @@ mod tests {
         d.best_kills = 11;
         d.village_levels = [1, 2, 3, 2];
         d.bag = vec![equip(0, 2, 30.0, "段序之剑", &[(0, 5.0)])];
+        // 第 20~22 段也塞"可区分"的内容：段序歪了这几条立刻红
+        d.skills.unlocked_mask |= 1 << (5 - 1);
+        d.skills.equipped = [5, 2, 3, 4];
+        d.stars = [3, 3, 0, 2, 1, 0, 0, 0];
+        d.shop = [3, 1, 0, 2];
         let line = encode_slot(&d);
         let f: Vec<&str> = line.split('|').collect();
         assert_eq!(f.len(), SEG_TOTAL, "encode_slot 必须正好产出 {SEG_TOTAL} 段，实得 {}", f.len());
@@ -1197,11 +1360,149 @@ mod tests {
         assert_eq!(back.village_levels, [1, 2, 3, 2]);
         assert_eq!((back.best_combo, back.best_kills), (7, 11));
         assert_eq!(back.bag.len(), 1);
+        // ④ 第 20~22 段：编码落位 + 回读一致（追加段不许挤歪前面 19 段）
+        assert_eq!(
+            f[SEG_SKILLS],
+            encode_skills_seg(&d.skills),
+            "第 20 段 = 技能树（段内分隔符是 `~`）"
+        );
+        assert_eq!(f[SEG_STARS], "33021000", "第 21 段 = 8 关星级（一位一关）");
+        assert_eq!(f[SEG_SHOP], "3,1,0,2", "第 22 段 = 商店强化");
+        assert_eq!(back.skills, d.skills, "技能树回读一致");
+        assert_eq!(back.stars, [3, 3, 0, 2, 1, 0, 0, 0], "星级回读一致");
+        assert_eq!(back.shop, [3, 1, 0, 2], "商店回读一致");
+        // 前面 19 段一个都没动（追加段的唯一合法形态）
+        assert_eq!(f.len(), SEG_TOTAL);
+        assert_eq!(f[SEG_NAME], esc(&d.name));
+        assert_eq!(f[SEG_VILLAGE], "1,2,3,2");
+        assert_eq!(f[SEG_BEST], encode_best(&d));
     }
 
     #[test]
     fn dirty_slot_rejected() {
         assert!(decode_slot("x|0|0|0|0|0|0|0|0|0|0|0").is_none());
+    }
+
+    // ------------------------------------------------ 第 20~22 段：技能 / 星级 / 商店
+
+    /// ① 三段各自的往返：技能树（位图 + 4 槽 id）、8 关星级、商店强化
+    #[test]
+    fn save_segments_roundtrip() {
+        let mut d = sample();
+        // 解锁 id 5 / 7，并装到槽 1 / 槽 3（解码会校验"槽位对 + 已解锁"）
+        d.skills.unlocked_mask |= 1 << (5 - 1) | 1 << (7 - 1);
+        d.skills.equipped = [5, 2, 7, 4];
+        d.stars = [3, 3, 0, 2, 1, 0, 0, 0];
+        d.shop = [2, 0, 1, 3];
+        let line = encode_slot(&d);
+        let f: Vec<&str> = line.split('|').collect();
+        assert_eq!(f.len(), SEG_TOTAL, "22 段");
+        assert_eq!(
+            f[SEG_SKILLS],
+            encode_skills_seg(&d.skills),
+            "第 20 段必须直接复用 skills::encode_skills（`|`→`~`）"
+        );
+        assert!(
+            !f[SEG_SKILLS].contains('|'),
+            "第 20 段里不许再有 `|`（那会把整行切成 23 段）"
+        );
+        assert_eq!(f[SEG_STARS], "33021000", "第 21 段 = 一位一关");
+        assert_eq!(f[SEG_SHOP], "2,0,1,3", "第 22 段 = a,b,c,d");
+
+        let back = decode_slot(&line).expect("22 段整档要能解码");
+        assert_eq!(back.skills, d.skills, "技能树往返一致");
+        assert_eq!(back.stars, d.stars, "星级往返一致");
+        assert_eq!(back.shop, d.shop, "商店往返一致");
+        // 追加段不许挤歪前面 19 段
+        assert_eq!(back.level, d.level);
+        assert_eq!(back.gold, d.gold);
+        assert_eq!(back.lodes_mined, d.lodes_mined);
+        assert_eq!(back.village_levels, d.village_levels);
+
+        // 全 0 → 星级/商店写空串（新档与老档字节数一致）；技能默认那串永远非空
+        let line0 = encode_slot(&sample());
+        let f0: Vec<&str> = line0.split('|').collect();
+        assert!(f0[SEG_STARS].is_empty(), "全 0 星 → 第 21 段空串");
+        assert!(f0[SEG_SHOP].is_empty(), "全 0 商店 → 第 22 段空串");
+        let back0 = decode_slot(&line0).expect("默认档要能解码");
+        assert_eq!(back0.skills, crate::game::skills::Skills::default());
+        assert_eq!(back0.stars, [0; crate::game::levels::LEVEL_COUNT]);
+        assert_eq!(back0.shop, [0; SHOP_SLOTS]);
+
+        // 脏值：脏星级 / 脏商店 / 脏技能 / 段被删了一位，一律退化成默认，不 panic
+        for (idx, dirty) in [
+            (SEG_STARS, "9,9,x"),
+            (SEG_STARS, "333333333333333"),
+            (SEG_SHOP, "a,b"),
+            (SEG_SHOP, "-"),
+            (SEG_SKILLS, "abc"),
+        ] {
+            let mut f2: Vec<String> = line.split('|').map(|s| s.to_string()).collect();
+            f2[idx] = dirty.to_string();
+            let l = f2.join("|");
+            let d2 = decode_slot(&l).unwrap_or_else(|| panic!("脏第 {} 段不许丢整档", idx + 1));
+            assert_eq!(d2.level, d.level, "脏第 {} 段不许影响其它字段", idx + 1);
+            assert!(
+                d2.stars.iter().all(|&s| s <= crate::game::levels::STAR_MAX),
+                "星级脏值必须被夹到 0..=3"
+            );
+            assert!(
+                d2.shop.iter().all(|&s| s <= SHOP_MAX_LEVEL),
+                "商店脏值必须被夹到上限"
+            );
+            // 老技能永远在（坏档不许把 4 个现有技能弄没）
+            for id in 1..=4u8 {
+                assert!(d2.skills.is_unlocked(id), "脏档不许弄丢现有技能 {id}");
+            }
+        }
+    }
+
+    /// ② **19 段（含）以前的档必须能读**：技能默认、星级全 0、商店全 0，其余字段一字不变
+    #[test]
+    fn old_19_segment_save_loads_with_defaults() {
+        // 标准 19 段（村庄设施是最后一段）—— 亡灵杀手批之前的线上格式
+        let old19 = "老勇者|1|9|33.50|420|12|2|1|37|3|612.0|612.0|10,20,30;-4,7,91\
+                     |-|-|-||14,480.5,58,3|2,0,1,0";
+        let f: Vec<&str> = old19.split('|').collect();
+        assert_eq!(f.len(), 19, "前置：这颗老档正好 19 段");
+        let d = decode_slot(old19).expect("19 段老档必须能读");
+        assert_eq!(d.skills, crate::game::skills::Skills::default(), "缺第 20 段 → 技能默认");
+        assert_eq!(d.stars, [0; crate::game::levels::LEVEL_COUNT], "缺第 21 段 → 星级全 0");
+        assert_eq!(d.shop, [0; SHOP_SLOTS], "缺第 22 段 → 商店全 0");
+        // 其它字段一个不少
+        assert_eq!((d.name.as_str(), d.level, d.gold, d.shards), ("老勇者", 9, 420, 12));
+        assert_eq!(d.lodes_mined, vec![(10, 20, 30), (-4, 7, 91)]);
+        assert_eq!((d.best_combo, d.best_kills, d.runs_cleared), (14, 58, 3));
+        assert_eq!(d.village_levels, [2, 0, 1, 0]);
+
+        // 真走一遍"读取 → 升级回写 → 再读"：回写后是 22 段，默认值不许被凭空造出来
+        imp::write(&format!(
+            "xsj2\nxsj_slot_active=1\nxsj_slot_1={old19}\nxsj_slot_2=\nxsj_slot_3=\n"
+        ));
+        let d = load_slot(1).expect("19 段老 blob 必须能读");
+        store_slot(1, &d);
+        let back = load_slot(1).expect("回写后要能读");
+        assert_eq!(back.skills, crate::game::skills::Skills::default());
+        assert_eq!(back.stars, [0; crate::game::levels::LEVEL_COUNT]);
+        assert_eq!(back.shop, [0; SHOP_SLOTS]);
+        assert_eq!(back.village_levels, [2, 0, 1, 0], "回写不许丢村庄等级");
+        assert_eq!(back.best_combo, 14, "回写不许丢个人最佳");
+        assert!(last_read_err().is_none(), "老档读出来不许留失败原因");
+
+        // 更老的短档（12 段 / 16 段）同样不许 panic、不许丢档
+        for (tag, line) in [
+            ("12 段", "老勇者|1|7|33.50|420|12|2|1|37|3|612.0|612.0"),
+            (
+                "16 段",
+                "老勇者|1|9|33.50|420|12|2|1|37|3|612.0|612.0|10,20,30\
+                 |0~2~12.5~0:5.5~3:0.05~-~龙牙|1~1~9~1:50~-~-~玄铁甲|2~0~6.25~-~-~-~护心镜",
+            ),
+        ] {
+            let d = decode_slot(line).unwrap_or_else(|| panic!("{tag} 老档不许丢"));
+            assert_eq!(d.skills, crate::game::skills::Skills::default(), "{tag} 技能默认");
+            assert_eq!(d.stars, [0; crate::game::levels::LEVEL_COUNT], "{tag} 星级全 0");
+            assert_eq!(d.shop, [0; SHOP_SLOTS], "{tag} 商店全 0");
+        }
     }
 
     // ------------------------------------------------------------ 装备持久化

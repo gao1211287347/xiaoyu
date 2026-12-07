@@ -522,6 +522,8 @@ fn skill_dash(g: &mut Game) {
         );
         return;
     }
+    // 技能特效（C 批）：位移留残影 —— 冲刺的"速度感"主要靠这一层
+    fx::trail(g, g.player.pos + vec3(0.0, 0.6, 0.0), Color::from_rgba(150, 210, 255, 255));
     g.push_text(
         g.player.pos + vec3(0.0, 2.4, 0.0),
         "DASH".to_string(),
@@ -536,7 +538,8 @@ fn skill_heal(g: &mut Game) {
     g.player.hp = (g.player.hp + amount).min(g.player.hp_max);
     let pp = g.player.pos;
     g.push_ring(pp, 0.3, 2.6, 0.5, Color::new(0.5, 1.0, 0.6, 0.8), 3.0);
-    fx::ring(g, pp + vec3(0.0, 0.3, 0.0), Color::from_rgba(120, 220, 140, 255), 24, 5.0);
+    // 双层环：内圈紧亮 + 外圈散淡（治疗要"从身上散开"的感觉）
+    fx::ring2(g, pp + vec3(0.0, 0.3, 0.0), Color::from_rgba(120, 220, 140, 255));
     g.push_text(pp + vec3(0.0, 2.6, 0.0), format!("+{:.0} HP", amount), Color::from_rgba(140, 235, 160, 255));
 }
 
@@ -564,8 +567,17 @@ fn skill_shock(g: &mut Game) {
         }
     }
     g.push_ring(pp, 0.6, 6.2, 0.42, Color::new(0.45, 0.80, 1.0, 0.85), 4.0);
-    fx::ring(g, pp + vec3(0.0, 0.4, 0.0), Color::from_rgba(120, 200, 255, 255), 30, 11.0);
-    fx::burst(g, pp + vec3(0.0, 1.0, 0.0), Color::from_rgba(190, 230, 255, 255), 14, 6.0);
+    // 地面冲击波两层（外亮散 + 内暗慢）——「震波」的关键观感
+    fx::shockwave(g, pp + vec3(0.0, 0.05, 0.0), Color::from_rgba(120, 200, 255, 255));
+    // 冲击把碎屑向上抛（负重力 = 向上飘），与地面波形成"十字"方向
+    fx::burst_g(
+        g,
+        pp + vec3(0.0, 1.0, 0.0),
+        Color::from_rgba(190, 230, 255, 255),
+        12,
+        5.0,
+        -4.0,
+    );
     g.push_text(pp + vec3(0.0, 2.6, 0.0), "SHOCK".to_string(), Color::from_rgba(150, 210, 255, 255));
 }
 

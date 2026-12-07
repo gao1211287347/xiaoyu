@@ -1124,6 +1124,11 @@ mod tests {
             best_kills: 0,
             runs_cleared: 0,
             village_levels: [0; crate::game::village::FACILITY_COUNT],
+            // B 批（亡灵杀手：关卡/存档接线）追加的第 20~22 段。**只补字段，不改判据**：
+            // 守村模式照样不许动这三样（下面 `after == before` 仍然逐字比对）。
+            skills: crate::game::skills::Skills::default(),
+            stars: [0; crate::game::levels::LEVEL_COUNT],
+            shop: [0; crate::save::SHOP_SLOTS],
         };
         let before = norm_save(&g.save_snapshot());
         // 跑完一整场（赢）
@@ -1145,8 +1150,9 @@ mod tests {
             "守村模式不许改变存档字段体量（会话内模式）"
         );
         assert_eq!(after, before, "除了当局收益，存档内容一个字都不该变");
-        // 存档段总数是编译期常量：本改动没加段，这里断言它没被改多
-        assert_eq!(crate::save::SEG_TOTAL, 19);
+        // 存档段总数是编译期常量：19（村庄）→ 22（+技能树/星级/商店，B 批追加在末尾）。
+        // 守村模式没有加段，这里只钉住"段数没被再一次改多"。
+        assert_eq!(crate::save::SEG_TOTAL, 22);
         // 退出即清
         g.end_siege();
         assert_eq!(g.mode, GameMode::Normal);

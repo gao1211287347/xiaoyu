@@ -1118,3 +1118,10 @@ wasm 请求带 ?v=<戳>（浏览器 resource timing 实测，上一轮抓到 xsj
 - 存档编解码 `encode_skills/decode_skills`：`"<mask>|id,id,id,id"`；**解码对空串/非数字/超长/负号/高位垃圾/未解锁 id/槽位不符全部回落默认，不 panic**（测试里把 10 种坏输入都跑了一遍）。
 - 6 条单测全绿；`cargo test` **169 passed**（163+6）、wasm32 0 error、warning 4、verify-page 99/99。已提交（`git log` 最新一条）。
 **下一步**：B 批（关卡 8 关 + 星级 + 解锁链）与 C 批（技能特效管线）—— 子代理恢复就派，不恢复我继续按小切片自己写。
+12:00 lead: 【C 批（技能特效积木）我自己写完并接进现有技能；B 批（关卡）子代理在跑】
+**C 批交付**（`src/game/fx.rs` + `player.rs` + `main.rs`）：
+- 新增积木：`trail`（残影 2 颗、寿命 ≤0.18s、几乎不动）、`shockwave`（**两层**：10 颗外圈快而亮 + 6 颗内圈慢而暗，测试断言"内层必须更暗更慢"）、`ring2`（内 12 + 外 14，**旧 `ring` 行为不变**）、`burst_g`（可变重力，骨刺向上用负值）、`glow_boost_from_shots`（屏闪 0..1，**连放不超 1.0 防白屏**）。
+- **已接进现有 3 个技能**（不是空挂着）：`dash → trail`、`heal → ring2`、`shock → shockwave + burst_g`。（避免"写了 never used"的死代码。）
+- **加了永久验收钩子**：`XSJ_FX_DEMO=1` 每 45 帧自动轮放 shock/whirl/dash/heal，**走真实 `request_skill` 路径**（CD/蓝耗/伤害/特效全是真的），配合 `XSJ_SHOT` 就能同机位同帧号拍 before/after。
+- 5 条单测（含"旧 ring 12 颗没被改坏""内层更暗更慢""屏闪封顶 1.0"）。`cargo test` **174 passed**。
+**注意**：截图验证受限于"自动脚本按不到技能键" —— 我试了 `XSJ_CLICK_AT` 点技能栏，命中了但技能没放（蓝/CD/坐标），所以**特效的视觉证据还没拿到**，等 `XSJ_FX_DEMO` 跑通再拍（这轮先落代码与单测）。

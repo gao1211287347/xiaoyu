@@ -1217,6 +1217,10 @@ impl App {
                 }
             }
         }
+        // native 验收探针：XSJ_FX_DEMO=1 时按固定节奏自动放技能（走真实释放路径），
+        // 让"技能特效"可以用同一机位同一帧号拍 before/after。
+        #[cfg(not(target_arch = "wasm32"))]
+        self.game.fx_demo_tick();
         self.game.update(dt_game);
         // 命中识别（**只读** game 状态：对比上一帧 hp 掉了多少）——
         // 不碰 src/game/**，也不依赖 combat-ai 的 HitFx 契约（那套符号还不存在）。

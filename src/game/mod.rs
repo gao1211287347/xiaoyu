@@ -19,6 +19,8 @@ mod fx;
 pub mod lights;
 /// 技能树数据层（纯逻辑；A 批只落数据与解锁规则，玩法/特效在后续批次）
 pub mod skills;
+/// 关卡表 + 星级 + 解锁链（纯逻辑；本批只落数据与判定，世界/刷怪接线在后续批次）
+pub mod levels;
 mod monster;
 pub mod npc;
 mod player;
@@ -1360,6 +1362,19 @@ pub struct Game {
     class_synced: bool,
     /// 村庄设施等级（**跨局永久，进存档第 19 段；`start_run()` 绝不清零**）
     pub village: Village,
+    // ---- 亡灵杀手批（进存档第 20~22 段；`start_run()` 绝不清零）----
+    //
+    // 三者与 `village` 同一语义：**跨局永久**、`apply_save` 无条件覆盖、
+    // `new_game_in_slot` 清零。区别只是"谁在什么时候改它们"：
+    // * `skills` 由技能面板/解锁判定改（数据层在 `game::skills`）；
+    // * `stars` 由结算写（[`Game::set_level_stars`]，**只取 max，不降级**）；
+    // * `shop` 本批只是占位（E 批接商店）。
+    /// 技能树状态（解锁位图 + 4 槽当前装备）
+    pub skills: skills::Skills,
+    /// 8 关历史最高星级（每关 `0..=3`）
+    pub stars: [u8; levels::LEVEL_COUNT],
+    /// 商店永久强化等级（`crate::save::SHOP_SLOTS` 项；本批占位全 0）
+    pub shop: [u8; crate::save::SHOP_SLOTS],
     /// 最近一次「背包满 → 丢东西」的可读记录（A2 拾取丢旧件 / A3 读档截断）。
     /// `None` = 本局还没发生过丢弃。**只提供数据**，UI 下一批自己读来提示。
     pub last_bag_drop: Option<BagDrop>,
@@ -1471,6 +1486,11 @@ impl Game {
             next_id: 1,
             class_synced: false,
             village: Village::new(),
+            // 亡灵杀手批（第 20~22 段）：全新实例 = 默认技能树 / 0 星 / 0 强化。
+            // 与 `village` 同一条纪律：`Game::new` 是"全新 Lv.1 状态"，不许带任何槽的残留。
+            skills: skills::Skills::default(),
+            stars: [0; levels::LEVEL_COUNT],
+            shop: [0; crate::save::SHOP_SLOTS],
             last_bag_drop: None,
             last_run_end: None,
         };
@@ -1503,6 +1523,30 @@ impl Game {
     }
 
     // -------------------------------------------------------- 主循环
+
+    /// **native 验收探针**：`XSJ_FX_DEMO=1` 时每 45 帧自动放一个技能（shock→whirl→dash→heal 轮换）。
+    ///
+    /// 为什么需要它：技能特效只有"放出去"才看得见，而自动截图脚本按不了键；
+    /// 有了这个钩子，任何一批特效改动都能用同一机位同一帧号拍 before/after，
+    /// 而不是靠人手动试（本项目今晚已经有两次"以为生效其实没生效"的教训）。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn fx_demo_tick(&mut self) {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::OnceLock;
+        static ON: OnceLock<bool> = OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var("XSJ_FX_DEMO").is_ok()) {
+            return;
+        }
+        static F: AtomicU32 = AtomicU32::new(0);
+        let f = F.fetch_add(1, Ordering::Relaxed);
+        if f % 45 != 10 {
+            return;
+        }
+        // 走**真实释放路径**（`request_skill` → 正常 CD/蓝耗/伤害/特效），
+        // 不另造一套"演示专用"的技能调用 —— 否则截出来的东西不代表玩家看到的。
+        let slot = ((f / 45) % 4) as u8 + 1;
+        self.request_skill(slot);
+    }
 
     pub fn update(&mut self, dt: f32) {
         let dt = dt.clamp(0.0, 0.05);
@@ -1596,6 +1640,7 @@ impl Game {
             self.native_ai_probe(dt);
             self.native_ai_state_probe(dt);
             self.native_run_probe(dt);
+            self.native_level_probe();
         }
 
         self.stream_t += dt;
@@ -3056,7 +3101,121 @@ impl Game {
             runs_cleared: self.runs_cleared,
             // 村庄设施（第 19 段）：**跨局永久**，`start_run()` 绝不清零。
             village_levels: self.village.levels(),
+            // 技能树（第 20 段）/ 关卡星级（第 21 段）/ 商店强化（第 22 段）：
+            // 与村庄同一条"跨局永久"，`start_run()` 绝不清零，只由各自的入口改。
+            skills: self.skills,
+            stars: self.stars,
+            shop: self.shop,
         }
+    }
+
+    // ------------------------------------------------ 关卡星级（亡灵杀手批）
+
+    /// 当前可玩的关卡定义（= [`Game::unlocked_level`] 那一关；表越界兜底第 1 关）。
+    pub fn current_level(&self) -> &'static levels::LevelDef {
+        levels::level_def(self.unlocked_level()).unwrap_or(&levels::LEVELS[0])
+    }
+
+    /// 最高可玩关卡 id（1..=8；首关恒开，第 N 关要求第 N-1 关 ≥1 星）。
+    pub fn unlocked_level(&self) -> u8 {
+        levels::unlocked_level(&self.stars)
+    }
+
+    /// 8 关星级合计（技能/商店的"星数门槛"读它）。
+    pub fn total_stars(&self) -> u8 {
+        levels::total_stars(&self.stars)
+    }
+
+    /// 已通关（≥1 星）的关数。
+    pub fn cleared_levels(&self) -> u8 {
+        levels::cleared_count(&self.stars)
+    }
+
+    /// 记一关的成绩（**唯一允许改 `stars` 的入口**）。
+    ///
+    /// 取 max、**不降级**：重复打同一关打得再差也不会把历史星级抹掉
+    /// （结算面板显示的是"最好成绩"，与 `best_*` 四项同一语义）。
+    /// 返回该关**当前**星级（不是本局星级）。
+    pub fn set_level_stars(&mut self, level: u8, stars: u8) -> u8 {
+        if levels::level_def(level).is_none() {
+            return 0;
+        }
+        let i = level as usize - 1;
+        let before_next = levels::unlocked_level(&self.stars);
+        self.stars[i] = self.stars[i].max(stars.min(levels::STAR_MAX)).min(levels::STAR_MAX);
+        let cur = self.stars[i];
+        // 解锁是玩家唯一能感知的长期进度 → 那一刻打一行日志（不是每局都打）
+        let after_next = levels::unlocked_level(&self.stars);
+        if after_next > before_next {
+            let nm = levels::level_def(after_next).map(|d| d.name).unwrap_or("");
+            self.log(format!("第 {after_next} 关「{nm}」已解锁"));
+        }
+        cur
+    }
+
+    /// 结算入口：按本局结果算星级并记账（`set_level_stars` 的薄封装）。
+    ///
+    /// * `hp_frac`：通关时的 `hp/hp_max`
+    /// * `run_t`：本局用时（秒）
+    ///
+    /// 返回本局拿到的星级（0..=3；没通关一律 0，且**不写档**）。
+    pub fn record_level_result(
+        &mut self,
+        level: u8,
+        cleared: bool,
+        hp_frac: f32,
+        run_t: f32,
+    ) -> u8 {
+        let Some(def) = levels::level_def(level) else {
+            return 0;
+        };
+        let s = levels::stars_for(def, cleared, hp_frac, run_t);
+        if s == 0 {
+            return 0;
+        }
+        self.set_level_stars(level, s)
+    }
+
+    /// `[level]` 探针行（**纯函数**，native 探针与单测共用同一条格式）。
+    ///
+    /// ```
+    /// [level] id=3 stars=6 next=4 skills=5/12 shop=0,0,0,0
+    /// ```
+    /// 列义：`id` = 当前所在关（已通关数，至少 1）；`stars` = 8 关星级合计；
+    /// `next` = 最高可玩关（解锁链的产物）；`skills` = 已解锁 / 总数；
+    /// `shop` = 四项商店强化等级。
+    pub fn level_probe_line(&self) -> String {
+        let total = levels::total_stars(&self.stars);
+        format!(
+            "[level] id={} stars={} next={} skills={}/{} shop={},{},{},{}",
+            self.cleared_levels().max(1),
+            total,
+            self.unlocked_level(),
+            self.skills.unlocked_count(),
+            skills::SKILLS.len(),
+            self.shop[0],
+            self.shop[1],
+            self.shop[2],
+            self.shop[3]
+        )
+    }
+
+    /// `[level]` 探针（**native only**）：`XSJ_LEVEL_PROBE=1` 时每 60 帧一行。
+    /// 与 `[ai]` / `[gpu]` 探针同一条纪律：只读、不改变任何逻辑。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_level_probe(&self) {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::OnceLock;
+        static ON: OnceLock<bool> = OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var("XSJ_LEVEL_PROBE").is_ok()) {
+            return;
+        }
+        static FR: AtomicU32 = AtomicU32::new(0);
+        let f = FR.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        if f % 60 != 0 {
+            return;
+        }
+        println!("{}", self.level_probe_line());
     }
 
     /// 应用读档数据（重算上限并回满，避免出现 hp > hp_max 的怪状态）
@@ -3065,6 +3224,12 @@ impl Game {
         // 绝不沿用上一槽/上一局的等级。**必须在算背包容量之前**恢复（容量跟着仓库等级走）。
         self.village = Village::from_levels(d.village_levels);
         self.sync_village_bonus();
+        // 技能树 / 星级 / 商店：**无条件覆盖**（老档缺段 → `decode_slot` 已给默认值：
+        // 默认技能树、0 星、0 强化）。这里绝不做 `|=` 合并 —— 否则切槽会把上一槽的
+        // 星级与解锁带进新槽（和当年"新档继承旧槽设施等级"同一类串号 bug）。
+        self.skills = d.skills;
+        self.stars = d.stars;
+        self.shop = d.shop;
         // 本局复活数跟着祭坛等级走（读档 = 新的一局准备好了）
         let shrine_lv = self.village.level(Facility::Shrine);
         self.village.set_revives_left(shrine_lv);
@@ -3255,6 +3420,12 @@ impl Game {
         // `reset_world_state`（它末尾 `start_run()` 按祭坛等级发复活次数）之前。
         self.village = Village::new();
         self.sync_village_bonus();
+        // 技能树 / 星级 / 商店同理：**新档必须清零**（和上面村庄是同一个坑：
+        // 不清就把上一槽的星级、已解锁技能、商店强化落进新档 → 新角色一出生就满配）。
+        // 顺序要紧：清零必须在 `save_to_slot` 之前。
+        self.skills = skills::Skills::default();
+        self.stars = [0; levels::LEVEL_COUNT];
+        self.shop = [0; crate::save::SHOP_SLOTS];
         self.reset_world_state();
         self.save_to_slot(n);
         self.state_from_slot = Some(n); // 新档就是该槽的状态：此后 autosave 可写
@@ -3956,6 +4127,15 @@ mod save_slot_tests {
             runs_cleared: 3,
             // 有内容的档也带上村庄等级（让"读档不丢设施"这条在整档比对里被覆盖到）
             village_levels: [2, 0, 1, 0],
+            // 亡灵杀手批：技能树 / 星级 / 商店也带上（让"读档不丢这三样"覆盖到）
+            skills: {
+                let mut s = crate::game::skills::Skills::default();
+                s.unlocked_mask |= 1 << (5 - 1);
+                s.equipped = [5, 2, 3, 4];
+                s
+            },
+            stars: [3, 1, 0, 0, 0, 0, 0, 0],
+            shop: [1, 2, 0, 0],
         }
     }
 
@@ -4139,6 +4319,93 @@ mod save_slot_tests {
         assert_eq!(g2.village.levels(), [0u8; 4], "读回新档不该有设施等级");
         assert_eq!(g2.bag_cap(), 20, "读回新档背包容量应为 20");
         assert_eq!(g2.revives_left(), 0, "读回新档不该有复活次数");
+    }
+
+    ///  ***B 批（亡灵杀手：关卡 + 存档接线）***
+    /// 开新档必须把**技能树 / 星级 / 商店**清零（今晚踩过的同一个坑：新档继承旧槽）；
+    /// 且从该槽读回来也不许把旧槽的这三样捞回来。落盘那一份同样要是默认值。
+    #[test]
+    fn new_game_in_slot_clears_stars_and_skills() {
+        let _bak = SlotBackup::take();
+        save::clear_all();
+        let mut g = Game::new(0x5EED_2026);
+        let mut prof = Profile::default();
+        prof.name = "老角色".to_string();
+        g.new_game_in_slot(1, prof);
+        // 老玩家：解锁 id 5/7/9、装到槽 1、通关 3 关拿 6 星、商店升 2 项
+        g.skills.unlocked_mask |= 1 << (5 - 1) | 1 << (7 - 1) | 1 << (9 - 1);
+        g.skills.equipped = [5, 2, 7, 4];
+        g.set_level_stars(1, 3);
+        g.set_level_stars(2, 2);
+        g.set_level_stars(3, 1);
+        g.shop = [2, 1, 0, 0];
+        g.start_run();
+        g.save_to_slot(1);
+        let disk = save::load_slot(1).expect("1 号槽应有档");
+        assert_eq!(disk.stars, [3, 2, 1, 0, 0, 0, 0, 0], "前置：星级应先落进 1 号槽");
+        assert_eq!(disk.shop, [2, 1, 0, 0], "前置：商店应先落进 1 号槽");
+        assert!(disk.skills.is_unlocked(9), "前置：解锁位图应先落进 1 号槽");
+        assert_eq!(g.total_stars(), 6);
+        assert_eq!(g.unlocked_level(), 4, "前置：1~3 关有星 → 第 4 关已开");
+
+        // 同一槽开新档（选新角色）
+        let mut prof2 = Profile::default();
+        prof2.name = "新角色".to_string();
+        prof2.class = Class::Mage;
+        g.new_game_in_slot(1, prof2);
+
+        assert_eq!(g.stars, [0u8; 8], "开新档必须把 8 关星级清零");
+        assert_eq!(g.shop, [0u8; crate::save::SHOP_SLOTS], "开新档必须把商店清零");
+        assert_eq!(
+            g.skills,
+            skills::Skills::default(),
+            "开新档必须把技能树退回默认（4 个老技能）"
+        );
+        assert_eq!(g.total_stars(), 0, "新角色 0 星");
+        assert_eq!(g.unlocked_level(), 1, "新角色只能进第 1 关");
+        let now = save::load_slot(1).expect("1 号槽应有档");
+        assert_eq!(now.stars, [0u8; 8], "落盘的新档不许把旧槽星级带下去");
+        assert_eq!(now.shop, [0u8; crate::save::SHOP_SLOTS], "落盘的新档不许带商店");
+        assert_eq!(now.skills, skills::Skills::default(), "落盘的新档技能树要默认");
+
+        // 再从该槽 load 回来也不能把这三样捞回来
+        let mut g2 = Game::new(0x5EED_2026);
+        assert!(g2.load_from_slot(1), "1 号槽应能载入");
+        assert_eq!(g2.stars, [0u8; 8], "读回新档不该有星级");
+        assert_eq!(g2.shop, [0u8; crate::save::SHOP_SLOTS], "读回新档不该有商店强化");
+        assert_eq!(g2.skills, skills::Skills::default(), "读回新档技能树要默认");
+    }
+
+    /// ***B 批*** 星级记账：取 max、不降级；越界关卡不许 panic；探针行格式钉死。
+    #[test]
+    fn set_level_stars_never_downgrades_and_probe_line_is_stable() {
+        let mut g = Game::new(0x5EED_2026);
+        assert_eq!(g.set_level_stars(1, 3), 3);
+        assert_eq!(g.set_level_stars(1, 1), 3, "打得差也不许把 3 星降成 1 星");
+        assert_eq!(g.set_level_stars(1, 9), 3, "脏星级夹到 3");
+        assert_eq!(g.set_level_stars(0, 3), 0, "0 关不存在 → 0，不许 panic");
+        assert_eq!(g.set_level_stars(9, 3), 0, "第 9 关不存在 → 0，不许 panic");
+        // 解锁链：1 星第 1 关 → 第 2 关开
+        assert_eq!(g.unlocked_level(), 2);
+        assert_eq!(g.current_level().id, 2, "当前关 = 最高可玩关");
+        assert_eq!(g.current_level().name, "黄沙荒径");
+        assert_eq!(g.cleared_levels(), 1);
+        // 结算入口：没通关 0 星且不写档；满血 + 达标时间 = 3 星
+        assert_eq!(g.record_level_result(2, false, 1.0, 10.0), 0);
+        assert_eq!(g.stars[1], 0, "没通关不许写星级");
+        assert_eq!(g.record_level_result(2, true, 1.0, 90.0), 3, "满血 + 飞快 = 3 星");
+        assert_eq!(g.stars[1], 3);
+        assert_eq!(g.total_stars(), 6);
+        // 探针行（`XSJ_LEVEL_PROBE=1` 打的就是这一条）
+        g.skills.unlocked_mask |= 1 << (5 - 1);
+        let line = g.level_probe_line();
+        assert_eq!(
+            line,
+            "[level] id=2 stars=6 next=3 skills=5/12 shop=0,0,0,0",
+            "探针行格式与列义不许漂"
+        );
+        assert!(line.starts_with("[level] "), "探针前缀");
+        println!("{line}");
     }
 
     // ---------------------------------------------------------- 装备跨槽（串号 / 丢档）
@@ -4704,6 +4971,9 @@ mod bag_equip_tests {
             best_kills: 0,
             runs_cleared: 0,
             village_levels: [0; 4],
+            skills: crate::game::skills::Skills::default(),
+            stars: [0; crate::game::levels::LEVEL_COUNT],
+            shop: [0; crate::save::SHOP_SLOTS],
         };
         assert_eq!(d.bag.len(), 35);
         assert_eq!(g.bag_cap(), 20, "前置：仓库 0 级 → 20 格");
