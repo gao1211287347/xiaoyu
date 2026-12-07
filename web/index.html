@@ -2094,6 +2094,18 @@ window.__xsjTierFor = function (renderer, dpr, score, cap) {
     engineBlobUrl = '';
   }
 
+  /* WebGL 可用性：拿得到任何一个上下文才算有。
+     注意要试 disposable canvas —— 主 canvas 上先拿 context 会把引擎的上下文抢掉。 */
+  function hasWebGL() {
+    try {
+      var c = document.createElement('canvas');
+      var g = c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl');
+      return !!g;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function preloadEngine(cb) {
     if (engineBytes) { if (cb) cb(true); return; }
     setProgress(0.02, '加载引擎…');
@@ -2190,6 +2202,19 @@ window.__xsjTierFor = function (renderer, dpr, score, cap) {
     try { goFullscreen(); } catch (e) {}
     setTimeout(function () { try { goFullscreen(); } catch (e) {} }, 0);
     showIosHint();
+    // ③-b WebGL 前置检查：**没有 WebGL 就别进重试循环**
+    // 真机上见过两种：浏览器关了"硬件加速"、或内置浏览器的 WebGL 被厂商裁掉。
+    // 旧行为：wasm 能下能编译，但引擎建不出 GL 上下文 → 加载页卡在 96% 一直"正在加载引擎（重试）…"
+    // → 用户以为网慢，永远等不到。这里提前判定并给出可操作的提示。
+    if (!hasWebGL()) {
+      setProgress(1.0, '此浏览器无法运行 3D 渲染');
+      // 用既有的 `fail()`：它负责显示错误块、隐藏加载页、亮出「重试加载」按钮
+      fail('浏览器未启用 WebGL，游戏无法运行。\n\n' +
+        '可以试：① 浏览器设置里打开「硬件加速 / Hardware acceleration」\n' +
+        '        ② 换用 Chrome / Edge / Safari 最新版\n' +
+        '        ③ 手机上用系统自带浏览器或 Chrome，别用 App 内置浏览器');
+      return;
+    }
     // ③ 至少亮 0.6s：真机网速快时进度条会一闪而过，看不出"在加载"
     var tBoot = Date.now();
     preloadEngine(function () {
