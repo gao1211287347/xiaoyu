@@ -2120,6 +2120,27 @@ async fn main() {
             app.game.shop, app.game.player.shards
         );
     }
+    // `XSJ_SHOP_BUY_GEAR="0,2"` 逐个走 **`UiCmd::ShopBuyGear` → 真实分发 → `Game::buy_gear`**，
+    // 证明装备铺不是只有单测绿（native only，验收用；不改存档格式、不写盘）
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(v) = std::env::var("XSJ_SHOP_BUY_GEAR") {
+        for part in v.split(',') {
+            if let Ok(slot) = part.trim().parse::<u8>() {
+                app.apply_cmd(UiCmd::ShopBuyGear(slot));
+                if let Some(t) = app.ui.toasts_last() {
+                    println!("[shop-ui] buy_gear slot={} toast={}", slot, t);
+                }
+            }
+        }
+        println!(
+            "[shop-ui] after gear buys shards={} bag={} eq=({:?},{:?},{:?})",
+            app.game.player.shards,
+            app.game.player.items.len(),
+            app.game.player.eq_weapon.as_ref().map(|i| i.name.clone()),
+            app.game.player.eq_armor.as_ref().map(|i| i.name.clone()),
+            app.game.player.eq_trinket.as_ref().map(|i| i.name.clone()),
+        );
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_PROBE").is_ok() {
         let w = &app.game.world;

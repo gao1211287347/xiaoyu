@@ -1263,3 +1263,5 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 02:46 lead: 巡检：线上 200 / version.json 与留痕一致 / FRESH / 磁盘 39G。静默。
 02:56 lead: 巡检：线上 200 / FRESH / 内存 5.1G / 磁盘 39G。静默。
 03:15 lead: 巡检：线上 200（1208-012042）/ FRESH / 磁盘 39G。E4 装备铺**在写**（`shop.rs` 已改），当前 4 个编译错属中间态。
+03:27 lead: E4 **第一步（逻辑）已落并提交** `$(git log --oneline|head -1|cut -d' ' -f1)`：`shop.rs` 加装备铺（`GEAR_SLOTS=3` 武器/护甲/饰品、`gear_offers(level)` 价格随等级、`buy_gear` 唯一扣费处 + `"BAD_SLOT"/"NO_SHARDS"`、`gear_row_state` 供 UI 同源判定），**244 passed**（237+7）、warning 5、wasm 0 error、verify 99/99。
+**面板页签还没做**（`ui/shop_panel.rs` 无"装备铺"字样、`main.rs` 无 `ShopTab/ShopBuyGear`）→ 等它继续或我接管。先提交逻辑，避免明天丢代码。

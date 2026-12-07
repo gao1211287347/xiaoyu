@@ -943,8 +943,51 @@ impl Ui {
 
     // ------------------------------------------------------ 主绘制
 
+    /// 气泡提示的寿命推进（**这是全项目唯一一处**）。
+    ///
+    /// 为什么补它：`Ui::toast` 从加入那天起**只有入队、没有出队也没有绘制点** ——
+    /// 「建塔 -300 金」「买到 稀有 钢刃」「背包已满」这些玩家反馈全部静默消失
+    /// （2026-12-08 E4 验收时发现，属"代码在但没效果"那一类）。
+    fn tick_toasts(&mut self) {
+        let dt = get_frame_time();
+        for t in self.toasts.iter_mut() {
+            t.1 -= dt;
+        }
+        self.toasts.retain(|t| t.1 > 0.0);
+    }
+
+    /// 画气泡提示：屏幕下方居中、逐行上叠，最后 0.6 秒淡出。
+    fn draw_toasts(&mut self) {
+        if self.toasts.is_empty() {
+            return;
+        }
+        let ps = self.s().max(0.95);
+        let size = 9.0 * ps;
+        let pad = 6.0 * ps;
+        let sw = screen_width();
+        let sh = screen_height();
+        // 从技能栏上方起画，往上叠（最新的在最下面）
+        let mut y = sh - 96.0 * ps;
+        let msgs: Vec<(String, f32)> = self.toasts.iter().rev().cloned().collect();
+        for (msg, life) in msgs {
+            let a = (life / 0.6).clamp(0.0, 1.0);
+            let w = self.text_w(&msg, size);
+            let bx = (sw - (w + pad * 2.0)) * 0.5;
+            draw_rectangle(
+                bx,
+                y - size,
+                w + pad * 2.0,
+                size + pad,
+                Color::new(0.03, 0.02, 0.05, 0.72 * a),
+            );
+            self.text(&msg, bx + pad, y, size, Color::new(0.96, 0.93, 0.82, a));
+            y -= size + 8.0 * ps;
+        }
+    }
+
     pub fn update_and_draw(&mut self, g: &Game) -> UiCmd {
         probe::frame_start();
+        self.tick_toasts();
         self.scale = theme::ui_scale();
         self.pulse += get_frame_time();
         if is_key_pressed(KeyCode::F1) {
@@ -1016,6 +1059,8 @@ impl Ui {
         probe::sec("death");
         self.draw_death(g, &mut cmd);
         probe::sec("tail");
+        // 气泡提示**必须在最上层**（死亡卡/调试之后），否则会被面板压住
+        self.draw_toasts();
 
         if self.show_debug {
             self.draw_debug(g);
