@@ -2067,9 +2067,11 @@ async fn main() {
             let id: u8 = it.next().and_then(|t| t.trim().parse().ok()).unwrap_or(255);
             let times: u32 = it.next().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
             for _ in 0..times {
-                if let Err(code) = app.game.buy_shop(id) {
-                    println!("[shop-ui] buy id={} stopped: {}", id, code);
-                    break;
+                // 走**真实分发**（`UiCmd::ShopBuy` → `ui_cmd_action` → `apply_cmd` → `Game::buy_shop`），
+                // 不在这里直接调引擎：这样探针证明的是整条接线，而不是"我手写了一句 buy"
+                app.apply_cmd(UiCmd::ShopBuy(id));
+                if let Some(t) = app.ui.toasts_last() {
+                    println!("[shop-ui] buy id={} toast={}", id, t);
                 }
             }
         }

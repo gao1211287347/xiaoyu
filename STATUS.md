@@ -1216,3 +1216,12 @@ wasm 请求带 ?v=<戳>（浏览器 resource timing 实测，上一轮抓到 xsj
 **下一批要等用户的数据**：所有价格按"一关约赚 100 魂晶"假定，需实测；塔防难度与一局时长同样待手感。
 00:04 lead: 长跑门禁 **WARN**：`RSS 后半峰值 vs 前半峰值 +6.1% / +19.7MB，尾段抖动 10.1%`；tris 1.00x、最低 fps 35。
 判读：**天花板只抬 6.1%（19.7MB），远低于 25%/40MB 阈值**；尾段抖动 10% 是分配器来回（今晚已确认本机 RSS 会在 250~390MB 震荡）。按既定规则"只涨后平台 = 有界成本"，**不改判据**（今天已改 4 次），记为观察项。
+00:18 lead: 【E3 的一个**真手机 bug**被我"误报"的检查抓出来了】部署后 `STALE_SOURCE` 又报 `ui/mod.rs`/`shop_panel.rs` —— 我第一反应是"我刚改回临时 open、mtime 变了而已"，**差点当成误报去改检查脚本**。查 `git diff` 才发现：**E3 那个 agent 在我 commit 之后又补了一处改动**：
+`shop_panel::zone_blocked()` —— 414×896 上商店 4 行面板底边（≈550）**伸进 DOM 摇杆热区**（`y ≥ sh*0.54 = 484`），不挡住的话**手机上点最后两行的「购买」会被摇杆先吃掉**（web 端 DOM 层先接 pointerdown）。`ui/mod.rs:1488` 已把它接进 `stick_zone` 判据。
+→ `cargo test` **234 passed**、warning 5、wasm 0 error、verify 99/99 → 提交 `cc506a4` 并部署 **build 1208-001730**（wasm 3042605B，FRESH）。
+**教训两条**：①`STALE_SOURCE` 报的时候要先 `git diff` 看内容，别假设是 mtime 噪声（这次它救了一个真 bug）②agent 报"完成"之后仍在改文件 —— **部署前必须再看一次 `git status`**。
+00:24 lead: 巡检：线上 200（1208-001730）/ 磁盘 38G / 内存 4.3G / tests 234 绿。
+`STALE_SOURCE` 报 `src/main.rs` —— 查 `git status`：**`monster.rs`(+29/-7) 与 `main.rs`(+8/-3) 都有未提交改动**，说明寻路那路（d5939dab）在动；`main.rs` 那 8 行是**把 `[shop-ui]` 探针改成走真实分发**（`UiCmd::ShopBuy → apply_cmd → Game::buy_shop`），比原来"探针里直接调引擎"更能证明接线 —— 这个改法对。
+两组改动都还没报完成，我不碰；等它报了我再验（234+ 测试 / `mobs_near_village` 峰值 / `hp` 下降 / 性能预算数字）。
+00:30 lead: 巡检：线上 200（1208-001730）/ 磁盘 38G。`monster.rs` + `main.rs` 仍未提交，当前 `cargo test` 有 2 个编译错（寻路那路的中间态，我不碰）。
+00:38 lead: 巡检：线上 200（1208-001730）/ 磁盘 38G / 内存 5.1G。寻路那路仍在改（`monster.rs`+`mod.rs`+`main.rs` 三个文件未提交），编译已过、当前 **1 条测试红**（它自己的新用例在调）。

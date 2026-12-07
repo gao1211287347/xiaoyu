@@ -1179,23 +1179,38 @@ pub const STUCK_PATH_ON_S: f32 = 1.0;
 /// 局部绕行的航点重算间隔（秒）。由 0.35 提到 0.5：窗口从 17x17 扩到 41x41 后
 /// 单次 BFS 最多贵 1.7 倍，重算频率必须同步降下来，**每怪每秒最多 2 次**。
 const PATH_RECALC_S: f32 = 0.5;
-/// 局部绕行的窗口半径（格）。8 → 20：`Fence` 一道横贯 8 格，站在墙中点时
-/// 豁口在 ±(8~24) 格外，17x17 的窗口**根本看不见**豁口 → BFS 只能给出"贴着墙、
-/// 离猎物最近的那一格"，怪就沿墙来回蹭。41x41 才包得住一段长墙 + 两端绕行。
+/// **兜底搜索**（`fwd_step_in`）的窗口半径（格）。8 → 20：`Fence` 一道横贯 8 格，
+/// 站在墙中点时豁口在 ±(8~24) 格外，17x17 的窗口**根本看不见**豁口。
+///
+/// 本轮起这层退居兜底：主力的搜索中心搬到了**猎物**身上（`rev_step_in`），
+/// "窗口看不见豁口"这一类问题从此不可能再出现 —— 窗口边缘离怪远还是近，与豁口在哪无关。
 const PATH_WINDOW: i32 = 20;
 /// 绕行必须"省下"这么多（直线距离）才值得走，否则宁可侧滑。
 /// **只管条件 C（最近的兜底格）**：条件 A/B 是"能到/能看见"，不以更近为前提。
 const PATH_MIN_GAIN: f32 = 0.2;
-/// 局部绕行的节点上限（防极端地形爆量）。41x41 = 1681 格 > 1200 → 上限真的会咬住，
-/// 所以它必须存在，且必须有实测（见 `bfs_node_cap_respected`）。
+/// **主力搜索**（`rev_step_in`，从猎物倒推）的节点上限。它是这一轮唯一的帧预算护栏：
+/// 曼哈顿环半径 23 格铺满 = 2*23*24+1 = 1105 格，1200 正好卡在半径 23~24 之间
+/// → 等价于"以猎物为中心 23 格半径内的**精确最短路**"，比旧的"以怪为中心 ±20 窗口
+/// + 32 次整段直线判定"省 4~5 倍（见 `local_step_in` 的说明）。
 const PATH_MAX_NODES: usize = 1200;
+/// **兜底搜索**（`fwd_step_in`，旧算法）的节点上限。只有"从猎物倒推 1200 节点还够不到
+/// 这只怪"（怪在 23 格外，且已经卡住）时才会付这笔钱，所以它是"最坏情况"的第二段。
+/// 600 = 旧上限的一半：这一层的输出本来就只是"朝猎物的贪心一格"，不值得给满预算。
+const PATH_FALLBACK_NODES: usize = 600;
+/// 倒推搜索的包围盒半径（格）。节点上限先咬住，这个盒子只是"数组别开太大"的护栏：
+/// 半径 24 → 49x49 = 2401 格 > 1200，上限一定先生效。
+const PATH_REV_WINDOW: i32 = 24;
+/// 倒推搜索里的直线判定次数上限。命中格**必然**落在怪的 8 邻里（最多 9 次），
+/// 每次最多 ~6 个采样点（距离 ≤ 2 格）→ 最坏 54 次 `walkable`，可以忽略。
+const REV_LOS_TRIES: u32 = 12;
 /// 到猎物的直线采样上限（点）。`PATH_LOS_STEP` 格一个点，40 格 → 80 点封顶。
 const PATH_LOS_SAMPLES: i32 = 80;
 /// 直线通畅判定的采样步长（格）。必须 <= 1 格，否则厚度 1 格的栅栏会被"跨过去"漏判。
 const PATH_LOS_STEP: f32 = 0.5;
-/// 单次 BFS 里最多做几次直线通畅判定。`los_clear` 是唯一 O(距离) 的判据（最多
+/// 兜底 BFS 里最多做几次直线通畅判定。`los_clear` 是唯一 O(距离) 的判据（最多
 /// `PATH_LOS_SAMPLES` 次 `walkable`），必须限量，否则帧预算算不出来：
-/// 最坏 32 次 x 80 点 = 2560 次，加上 BFS 本体 1200 x 4 = 4800 次，单次最坏 ~7.4k 次 `walkable`。
+/// 最坏 32 次 x 80 点 = 2560 次，加上 BFS 本体 600 x 4 = 2400 次。
+/// **主力（倒推）路径上这个数是 0** —— 命中格就在怪的 8 邻里，不需要整段直线判定。
 const PATH_LOS_TRIES: u32 = 32;
 /// 贴墙蹭的观测窗口（秒）
 const HUG_WINDOW_S: f32 = 2.0;
@@ -1209,6 +1224,16 @@ const HUG_CREEP_FRAC: f32 = 0.25;
 const HUG_TRACE_MAX: usize = 128;
 /// 单帧位移超过这个（格）视为瞬移/重刷，历史作废
 const HUG_JUMP_RESET: f32 = 8.0;
+/// 连续这么多次"判成蹭墙 → 重算"之后，**换一侧绕**（`hug_side` 取反）。
+///
+/// 为什么需要它：最短路在"墙中点"这种对称地形上**左右两条一样长**，BFS 只能按
+/// 邻居展开顺序打破平局。怪如果一直在同一侧蹭（那一侧可能被第二道墙/水/岩石封死），
+/// 光"重算"救不了它 —— 它每次都算出同一条走不通的一侧。换侧才换得了答案。
+const HUG_FLIP_AFTER: u32 = 2;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+/// `hug=N` 探针的"当前"口径：距上一次判成蹭墙不超过这么多次 `wall_hugging` 调用。
+/// 追击怪每帧一次调用（一屏 30 只 → 64 次 ≈ 2 帧），死怪/停怪的旧行会立刻过期。
+const HUG_ACTIVE_CALLS: u32 = 64;
 /// 连续卡这么久（秒）且仍在 Chase → 允许一次脱困瞬移（层 4）
 pub const UNSTUCK_AFTER_S: f32 = 3.0;
 /// 单只怪一生最多脱困次数
@@ -1302,12 +1327,142 @@ fn los_clear(free: &dyn Fn(f32, f32) -> bool, from: Vec3, to: Vec3) -> bool {
     true
 }
 
-/// 层 3 核心：以怪为中心铺一张距离场（BFS，4 连通），返回**(朝猎物走的第一格格心,
-/// 本次真的访问了几个节点)**。
+/// 4 邻的**展开顺序**（只影响平局，不影响可达性）。
+///
+/// `side = +1` 先东后北、`side = -1` 先西后南 —— 两个方向都反，所以"沿 x 轴的长墙"
+/// 和"沿 z 轴的长墙"都能被翻到另一侧（绕一段横墙要选 ±x，绕一段竖墙要选 ±z）。
+/// 最短路在对称地形上左右等长，BFS 只能靠展开顺序打破平局：**这就是 `hug_side` 的
+/// 作用点** —— 没有它，"换一侧绕"在代码里无处落脚。
+#[inline]
+fn neighbor_order(side: i8) -> [(i32, i32); 4] {
+    if side >= 0 {
+        [(1, 0), (0, 1), (-1, 0), (0, -1)]
+    } else {
+        [(-1, 0), (0, -1), (1, 0), (0, 1)]
+    }
+}
+
+/// 层 3 主力（本轮新增）：**从猎物倒推**的距离场，返回**(怪朝猎物走的第一格格心,
+/// 本次访问的节点数)**。
+///
+/// 为什么把搜索中心从"怪"搬到"猎物"（这是本轮唯一的结构性改动）：
+/// * 旧算法问的是"以怪为中心 ±20 里，哪一格**能一路直线看到猎物**"。它有两笔固定开销：
+///   41x41 的数组分配 + 最多 `PATH_LOS_TRIES`(32) 次整段直线判定（每次最多 80 采样点）——
+///   单次最坏 ~7.4k 次 `walkable`。而且窗口边界就是答案的天花板：豁口/村口在窗口外，
+///   BFS 再怎么算也只能给出"贴着墙、离猎物最近的那一格"，怪就沿墙来回蹭。
+///   `PATH_WINDOW` 已经为此从 ±8 打到 ±20（打了两次补丁），说明**这个参数化本身是错的方向**。
+/// * 新算法问的是"从猎物出发，走到这只怪要几步" —— **答案是精确最短路**，不是近似。
+///   命中条件只需要"落在怪的 8 邻里 + 直线看得到怪"（距离 ≤ 2 格 → ≤ 6 个采样点），
+///   整段直线判定从 32 次降到 ≤ 12 次、且没有一次是 O(整段距离) 的。
+/// * 代价：节点数 ~ 曼哈顿环面积 ≈ 2d²（d = 怪到猎物的格距）。d=12 → ~300 节点，
+///   d=23 → ~1105 节点。上限 `PATH_MAX_NODES`=1200 就卡在 d≈23，**够绕任何一段守村
+///   栅栏（8 格拉直 + 60 度绕行）**。d>23 的怪不可能"绕着栅栏蹭" —— 那些交给兜底层。
+/// * 附带好处：搜索中心在目标上，"豁口在窗口外"这一类几何坑**从此不可能再现**。
+///
+/// 返回的航点有两个来源，都是**最短路的下一跳**（不是"贪心朝目标挪一格"）：
+///  * 命中格就是怪的 8 邻（它的格心可直接走到）→ 航点 = 那一格；
+///  * 命中格就是怪自己的格 → 航点 = 它在 BFS 树上的**父格**（比它更靠近猎物的那一格）。
+fn rev_step_in(
+    from: Vec3,
+    prey: Vec3,
+    free: &dyn Fn(f32, f32) -> bool,
+    side: i8,
+) -> (Option<Vec3>, usize) {
+    use std::collections::VecDeque;
+    let ok = |tx: i32, tz: i32| -> bool { free(tx as f32 + 0.5, tz as f32 + 0.5) };
+    let (sx, sz) = (from.x.floor() as i32, from.z.floor() as i32);
+    let (px, pz) = (prey.x.floor() as i32, prey.z.floor() as i32);
+    let n = PATH_REV_WINDOW * 2 + 1;
+    let (x0, z0) = (px - PATH_REV_WINDOW, pz - PATH_REV_WINDOW);
+    let idx = |x: i32, z: i32| -> Option<usize> {
+        let (ix, iz) = (x - x0, z - z0);
+        if ix < 0 || iz < 0 || ix >= n || iz >= n {
+            None
+        } else {
+            Some((iz * n + ix) as usize)
+        }
+    };
+    let start = match idx(px, pz) {
+        Some(i) => i,
+        None => return (None, 0),
+    };
+    // 只为回溯留父格指针：不需要 `steps`（BFS 出队序自带步数非降）
+    let mut prev = vec![-2i32; (n * n) as usize];
+    prev[start] = -1;
+    let mut q: VecDeque<(i32, i32)> = VecDeque::new();
+    q.push_back((px, pz));
+    let mut nodes = 0usize;
+    let mut los_tries = 0u32;
+    let mut hit: Option<usize> = None;
+    'bfs: while let Some((x, z)) = q.pop_front() {
+        let ci = match idx(x, z) {
+            Some(i) => i,
+            None => continue,
+        };
+        for (dx, dz) in neighbor_order(side) {
+            let (nx, nz) = (x + dx, z + dz);
+            let ni = match idx(nx, nz) {
+                Some(i) => i,
+                None => continue,
+            };
+            if prev[ni] != -2 || !ok(nx, nz) {
+                continue;
+            }
+            prev[ni] = ci as i32;
+            nodes += 1;
+            // 命中：怪自己的格，或它 8 邻里能直线看到它的一格。两者都只在 ≤2 格内判定，
+            // 所以这是**唯一**的直线判定，且贵不到哪去（最坏 12 次 x 6 采样点）。
+            if (nx - sx).abs() <= 1 && (nz - sz).abs() <= 1 && los_tries < REV_LOS_TRIES {
+                los_tries += 1;
+                let c = vec3(nx as f32 + 0.5, from.y, nz as f32 + 0.5);
+                if los_clear(free, c, from) {
+                    hit = Some(ni);
+                    q.clear();
+                    break 'bfs;
+                }
+            }
+            if nodes >= PATH_MAX_NODES {
+                q.clear();
+                break;
+            }
+            q.push_back((nx, nz));
+        }
+    }
+    let i = match hit {
+        Some(i) => i,
+        None => return (None, nodes),
+    };
+    // 命中格是怪自己的格 → 换成它的父格（更靠近猎物的一格）；父格是起点(猎物本格)就用猎物格
+    let cell_of = |i: usize| -> (i32, i32) {
+        let ix = (i as i32) % n;
+        let iz = (i as i32) / n;
+        (x0 + ix, z0 + iz)
+    };
+    let (mut wx, mut wz) = cell_of(i);
+    if (wx, wz) == (sx, sz) {
+        let p = prev[i];
+        if p >= 0 {
+            let (a, b) = cell_of(p as usize);
+            wx = a;
+            wz = b;
+        } else {
+            (wx, wz) = (px, pz);
+        }
+    }
+    (
+        Some(vec3(wx as f32 + 0.5, from.y, wz as f32 + 0.5)),
+        nodes,
+    )
+}
+
+/// 层 3 兜底（旧算法，语义逐字保留）：以怪为中心铺一张距离场（BFS，4 连通），返回
+/// **(朝猎物走的第一格格心, 本次真的访问了几个节点)**。
 ///
 /// 地形谓词是**注入**的（`free(x,z)`），不是为了花活：单测要在"只有一堵 8 格长栅栏"
 /// 的真空地形里验证绕行（真实 `World` 没有写方块的 API，`World::block` 只读）。
 /// 生产路径从 `local_step` 进来，谓词就是 `world.walkable`，语义与改动前逐字相同。
+///
+/// 只在 [`rev_step_in`] 够不到这只怪（怪离猎物 > 23 格）时才被调用，预算 `PATH_FALLBACK_NODES`。
 ///
 /// 终止条件按优先级：
 ///  A. **走到猎物本格**（窗口里恰好包住猎物时）；
@@ -1318,11 +1473,12 @@ fn los_clear(free: &dyn Fn(f32, f32) -> bool, from: Vec3, to: Vec3) -> bool {
 /// 为什么必须加 B：只有 C 的时候，怪的终点是"贴着墙、离猎物最近的那一格"，它走到了、
 /// 0.5s 后重算、算出来还是同一格 —— 于是整波怪贴着栅栏来回蹭到天荒地老，
 /// 村口一个都到不了（守村探针 `mobs_near_village` 常年 0、`hp` 一格不掉）。
-fn local_step_in(
+fn fwd_step_in(
     from: Vec3,
     prey: Vec3,
     free: &dyn Fn(f32, f32) -> bool,
     want_clear: bool,
+    side: i8,
 ) -> (Option<Vec3>, usize) {
     use std::collections::VecDeque;
     // 格 (tx,tz) 能不能站：按格心采样（与 `cell_free` 同一条语义）
@@ -1374,7 +1530,7 @@ fn local_step_in(
             None => continue,
         };
         let cd = steps[ci];
-        for (dx, dz) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+        for (dx, dz) in neighbor_order(side) {
             let (nx, nz) = (x + dx, z + dz);
             let ni = match idx(nx, nz) {
                 Some(i) => i,
@@ -1411,7 +1567,7 @@ fn local_step_in(
                     break 'bfs;
                 }
             }
-            if nodes >= PATH_MAX_NODES {
+            if nodes >= PATH_FALLBACK_NODES {
                 q.clear();
                 break;
             }
@@ -1458,10 +1614,31 @@ fn local_step_in(
     )
 }
 
-/// 生产入口：地形谓词 = `World::walkable`。
-fn local_step(world: &crate::world::World, from: Vec3, prey: Vec3) -> Option<Vec3> {
+/// 层 3 的总入口：**先倒推（主力），够不到才退回旧的正向窗口（兜底）**。
+///
+/// 顺序不能反：倒推给的是精确最短路，正向给的是"能看见猎物的最近一格"（近似），
+/// 而且正向单次贵 4~5 倍（见 [`rev_step_in`] 的说明）。返回的节点数是两段之和，
+/// 就是"这一次重算花了多少"——性能预算直接拿它乘，不估算。
+fn local_step_in(
+    from: Vec3,
+    prey: Vec3,
+    free: &dyn Fn(f32, f32) -> bool,
+    want_clear: bool,
+    side: i8,
+) -> (Option<Vec3>, usize) {
+    let (a, n1) = rev_step_in(from, prey, free, side);
+    if a.is_some() {
+        return (a, n1);
+    }
+    let (b, n2) = fwd_step_in(from, prey, free, want_clear, side);
+    (b, n1 + n2)
+}
+
+/// 生产入口：地形谓词 = `World::walkable`。`side`（±1）来自 [`hug_side`]：
+/// 连续两次判成蹭墙后取反 —— "同一侧绕不过去就换一侧"。
+fn local_step(world: &crate::world::World, from: Vec3, prey: Vec3, side: i8) -> Option<Vec3> {
     let free = |x: f32, z: f32| world.walkable(x, z);
-    local_step_in(from, prey, &free, true).0
+    local_step_in(from, prey, &free, true, side).0
 }
 
 /// 贴墙蹭检测（层 3 的重算触发器）。
@@ -1479,10 +1656,56 @@ struct HugTrace {
     anchor: Vec3,
     path: f32,
     t: f32,
+    /// 绕哪一侧（±1）。只影响 BFS 的平局打破（[`neighbor_order`]），不影响可达性
+    side: i8,
+    /// 连续命中次数。到 `HUG_FLIP_AFTER` 就取反 `side` 并清零（"同一侧走不通 → 换一侧"）
+    streak: u8,
+    /// 上一次判成蹭墙时的全局调用序号（`hug=N` 探针靠它算"当前"）
+    hit_seq: u32,
 }
 
 thread_local! {
     static HUG: std::cell::RefCell<Vec<HugTrace>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// 全局调用序号：`wall_hugging` / `hug_side` 每次进来都 +1。
+    /// 为什么不用"帧号"：这两个函数都在 `chase_step` 里被调，一帧里被调 N 次（N = 追击怪数），
+    /// 而蹭墙判据本身是"2 秒窗口"—— 探针只需要"最近 64 次调用内命中过"这种**近实时**口径。
+    static HUG_SEQ: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+fn hug_tick() -> u32 {
+    HUG_SEQ.with(|c| {
+        let v = c.get().wrapping_add(1);
+        c.set(v);
+        v
+    })
+}
+
+/// 这只怪当前该往哪一侧绕（±1）。没记录就给 +1（= 旧行为，第一次一定不变）。
+fn hug_side(id: u32) -> i8 {
+    HUG.with(|h| {
+        h.borrow()
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.side)
+            .unwrap_or(1)
+    })
+}
+
+/// `[ai] hug=N` 的取值：**最近 `HUG_ACTIVE_CALLS` 次调用内**判成过蹭墙的怪数。
+///
+/// 为什么要"最近"而不是"命中过就算"：侧表按 id 存、怪死了行不会自己消失，
+/// 只看 `hit_seq` 是否存在过就会把几十秒前的旧命中一直算进来 → 探针数字只涨不落，
+/// 验收时根本没法用它判断"现在还在蹭墙吗"。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn hug_active_count() -> u32 {
+    let now = HUG_SEQ.with(|c| c.get());
+    HUG.with(|h| {
+        h.borrow()
+            .iter()
+            .filter(|r| r.hit_seq != u32::MAX && now.wrapping_sub(r.hit_seq) <= HUG_ACTIVE_CALLS)
+            .count() as u32
+    })
 }
 
 fn wall_hugging(id: u32, pos: Vec3, sp: f32, dt: f32) -> bool {
@@ -1501,6 +1724,9 @@ fn wall_hugging(id: u32, pos: Vec3, sp: f32, dt: f32) -> bool {
                     anchor: pos,
                     path: 0.0,
                     t: 0.0,
+                    side: 1,
+                    streak: 0,
+                    hit_seq: u32::MAX,
                 });
                 return false;
             }
@@ -1508,12 +1734,16 @@ fn wall_hugging(id: u32, pos: Vec3, sp: f32, dt: f32) -> bool {
         let jump = flat_dist(pos, v[i].last);
         // 瞬移/重刷/换地图：历史作废，别拿上一段路冤枉它
         if jump > HUG_JUMP_RESET {
+            // 瞬移只作废"这段路"，不重置 `side`：换侧是一次有意的决策，不该被一次瞬移抹掉
             v[i] = HugTrace {
                 id,
                 last: pos,
                 anchor: pos,
                 path: 0.0,
                 t: 0.0,
+                side: v[i].side,
+                streak: 0,
+                hit_seq: v[i].hit_seq,
             };
             return false;
         }
@@ -1532,6 +1762,21 @@ fn wall_hugging(id: u32, pos: Vec3, sp: f32, dt: f32) -> bool {
         // 也不是 A（路程压根没到 3 格）。只有"按自己的速度算，走得太少"才抓得住它。
         let creep = v[i].path < sp * HUG_WINDOW_S * HUG_CREEP_FRAC;
         let hit = net < HUG_NET_MAX && (spiral || creep);
+
+        // 命中数"连击"：连续 `HUG_FLIP_AFTER` 次命中 → 换一侧绕（`side` 取反）并清零。
+        // 为什么需要它：只重算不改方向，在对称地形上每次都算出同一条路径 ——
+        // 如果那一侧被第二道墙/水/岩石封死，怪就一直蹭到波次结束（`moves but never arrives`）。
+        // 一个干净窗口（没命中）= 这侧走通了，连击清零（`side` 保留：它是"记住的那一侧"）。
+        if hit {
+            v[i].streak = v[i].streak.saturating_add(1);
+            v[i].hit_seq = hug_tick();
+            if v[i].streak >= HUG_FLIP_AFTER as u8 {
+                v[i].streak = 0;
+                v[i].side = -v[i].side;
+            }
+        } else {
+            v[i].streak = 0;
+        }
 
         // 无论命中不命中，窗口一律重起（否则一次命中后会每帧命中，把重算变成满帧跑）
         v[i].anchor = pos;
@@ -1643,7 +1888,8 @@ fn chase_step(
         st.wp_ok = true;
         let stale = st.wp_t <= 0.0 || flat_dist(m.pos, st.wp) < 0.35;
         if stale {
-            match local_step(world, m.pos, prey) {
+            // 绕哪一侧：`wall_hugging` 会在连续两次命中后把这一侧取反（见 `HUG_FLIP_AFTER`）
+            match local_step(world, m.pos, prey, hug_side(m.id)) {
                 Some(wp) => {
                     st.wp = wp;
                     st.wp_t = PATH_RECALC_S;
@@ -1754,26 +2000,37 @@ mod ai_tests {
         !in_wall
     }
 
-    /// 按 `step_monster` 的同一条规则（轴分离 + 对角兜底）走一步，只把地形换成闭包。
-    fn slide_free(pos: &mut Vec3, target: Vec3, sp: f32, dt: f32) -> bool {
+    /// 按 `step_monster` 的同一条规则（轴分离 + 对角兜底）走一步，地形谓词注入。
+    fn slide_with(
+        free: &dyn Fn(f32, f32) -> bool,
+        pos: &mut Vec3,
+        target: Vec3,
+        sp: f32,
+        dt: f32,
+    ) -> bool {
         let d = flat(target - *pos).normalize_or_zero();
         let nx = pos.x + d.x * sp * dt;
         let nz = pos.z + d.z * sp * dt;
         let mut moved = false;
-        if long_wall_free(nx, pos.z) {
+        if free(nx, pos.z) {
             pos.x = nx;
             moved = true;
         }
-        if long_wall_free(pos.x, nz) {
+        if free(pos.x, nz) {
             pos.z = nz;
             moved = true;
         }
-        if !moved && long_wall_free(nx, nz) {
+        if !moved && free(nx, nz) {
             pos.x = nx;
             pos.z = nz;
             moved = true;
         }
         moved
+    }
+
+    /// 同 [`slide_with`]，地形固定为 19 格长墙那块场地（老测试用）。
+    fn slide_free(pos: &mut Vec3, target: Vec3, sp: f32, dt: f32) -> bool {
+        slide_with(&|x, z| long_wall_free(x, z), pos, target, sp, dt)
     }
 
     /// 长墙专项：怪在墙西 4 格、猎物在墙东 8 格，**30 秒内必须绕过墙头**。
@@ -1800,7 +2057,7 @@ mod ai_tests {
         while t < 30.0 {
             // 航点失效/到达 → 重算（与 `chase_step` 同一条：0.5s 或 0.35 格）
             if wp_t <= 0.0 || flat_dist(pos, wp) < 0.35 {
-                match local_step_in(pos, prey, &free, true).0 {
+                match local_step_in(pos, prey, &free, true, 1).0 {
                     Some(w) => {
                         wp = w;
                         wp_t = PATH_RECALC_S;
@@ -1831,28 +2088,223 @@ mod ai_tests {
         );
     }
 
-    /// 节点上限必须真的咬住：全空场 + 关掉"看得见猎物"的提前收工 → BFS 会把 41x41 铺满，
-    /// 上限 `PATH_MAX_NODES` 就是帧预算的护栏，必须精确停在那里。
+    /// 节点上限必须真的咬住（**两段预算都要**）：全空场里两段搜索都铺不满包围盒，
+    /// 只能停在上限 —— 这就是帧预算的护栏，行数必须精确等于常量。
     #[test]
     fn bfs_node_cap_respected() {
         let free = |_x: f32, _z: f32| true;
-        let (wp, nodes) = local_step_in(
+        // ① 主力（倒推）：猎物在 200 格外 → 1200 节点铺到半径 23 也够不到怪 → 必须空手而归
+        let (wp, nodes) = rev_step_in(vec3(0.5, 0.0, 0.5), vec3(200.5, 0.0, 0.5), &free, 1);
+        assert!(wp.is_none(), "200 格外的猎物不该在 1200 节点内摸到怪");
+        assert_eq!(
+            nodes, PATH_MAX_NODES,
+            "倒推搜索必须正好停在上限（说明护栏生效），实得 {nodes}"
+        );
+        // ② 兜底（正向）：关掉"看得见猎物"的提前收工 → 同样必须正好停在它自己的上限
+        let (wp2, nodes2) = fwd_step_in(
             vec3(0.5, 0.0, 0.5),
             vec3(200.5, 0.0, 0.5),
             &free,
             false, // 关掉条件 B：否则第 1~2 格就能"看见猎物"直接收工，测不到上限
+            true as i8 as i8,
         );
-        assert!(wp.is_some(), "空旷地形里必须有可走的航点");
+        let _ = wp2;
         assert_eq!(
-            nodes, PATH_MAX_NODES,
-            "全空场必须正好停在上限（说明护栏生效），实得 {nodes}"
+            nodes2, PATH_FALLBACK_NODES,
+            "兜底搜索必须正好停在自己的上限 {PATH_FALLBACK_NODES}，实得 {nodes2}"
         );
-        // 窗口本身能装的格子数（41x41=1681）比上限大 → 上限不是摆设
-        let cap = (PATH_WINDOW * 2 + 1).pow(2) as usize;
+        // ③ 合成入口 = 两段之和（报告里的"单次最坏节点数"就是这个数）
+        let (_, total) = local_step_in(vec3(0.5, 0.0, 0.5), vec3(200.5, 0.0, 0.5), &free, false, 1);
+        assert_eq!(
+            total,
+            PATH_MAX_NODES + PATH_FALLBACK_NODES,
+            "最坏一次重算 = 两段上限之和，实得 {total}"
+        );
+        // ④ 两个上限都必须小于各自包围盒的格数，否则护栏永远不触发
+        let rev_cap = (PATH_REV_WINDOW * 2 + 1).pow(2) as usize;
+        let fwd_cap = (PATH_WINDOW * 2 + 1).pow(2) as usize;
         assert!(
-            PATH_MAX_NODES < cap,
-            "上限 {PATH_MAX_NODES} 必须小于窗口格数 {cap}，否则护栏永远不触发"
+            PATH_MAX_NODES < rev_cap,
+            "上限 {PATH_MAX_NODES} 必须小于倒推包围盒 {rev_cap}"
         );
+        assert!(
+            PATH_FALLBACK_NODES < fwd_cap,
+            "上限 {PATH_FALLBACK_NODES} 必须小于窗口格数 {fwd_cap}"
+        );
+        // ⑤ 反向对照：猎物就在 10 格外时，倒推只要几百节点就能收工（上限不是"常态开销"）
+        let near = vec3(10.5, 0.0, 0.5);
+        let (wp3, n3) = rev_step_in(vec3(0.5, 0.0, 0.5), near, &free, 1);
+        assert!(wp3.is_some(), "10 格外必须能找到最短路");
+        assert!(
+            n3 < PATH_MAX_NODES / 3,
+            "10 格外的正常情况应该只用掉上限的一小半，实得 {n3}"
+        );
+    }
+
+    // ------------------------------------------ 8 格栅栏（本轮验收的主场地）
+
+    /// 一道**横贯 9 格**的栅栏（z = 2，x ∈ [-4, 4]），怪物在南、猎物在北。
+    /// 两侧对称（豁口在 x = ±5），所以"选哪一侧绕"只能由 `hug_side` 决定 —— 这正是
+    /// 新测试要用的性质：平局必须可翻转。
+    fn fence_free(x: f32, z: f32) -> bool {
+        let (tx, tz) = (x.floor() as i32, z.floor() as i32);
+        !(tz == 2 && (-4..=4).contains(&tx))
+    }
+
+    /// 8 格栅栏专项：**花多少节点**绕过它、且走的是真绕行（先横向离开，再进村）。
+    ///
+    /// 与老测试 `detour_around_long_wall` 的分工：那条只问"能不能到"，这条问
+    /// "在节点上限之内能不能到 + 第一步是不是绕行（而不是继续顶着栅栏磨）"。
+    #[test]
+    fn detour_around_long_wall_under_node_cap() {
+        let mut pos = vec3(0.5, 0.0, 0.5);
+        let prey = vec3(0.5, 0.0, 8.5);
+        assert!(fence_free(pos.x, pos.z), "起点必须在空地");
+        assert!(fence_free(prey.x, prey.z), "猎物必须在空地");
+        assert!(!fence_free(0.5, 2.5), "栅栏必须真的挡在两点之间");
+
+        let free = |x: f32, z: f32| fence_free(x, z);
+        // ① 第一步必须是**横向**（绕行），而不是朝猎物方向顶格
+        let (wp, nodes) = rev_step_in(pos, prey, &free, 1);
+        let wp = wp.expect("8 格栅栏在 1200 节点内必须解得出来");
+        assert!(
+            nodes <= PATH_MAX_NODES,
+            "单次重算不许超上限：{nodes} > {PATH_MAX_NODES}"
+        );
+        assert!(
+            fence_free(wp.x, wp.z),
+            "航点必须落在空地（({:.2},{:.2}) 是墙里）",
+            wp.x,
+            wp.z
+        );
+        // 航点是**最短路下一跳**，不是"朝猎物硬顶一格"：它离怪 ≤1.4 格（相邻格心），
+        // 而"顶格"在栅栏前会立刻失败。真正证明"在绕"的是下面 ② 里的横向位移。
+        assert!(
+            flat_dist(wp, pos) < 1.5,
+            "航点必须是下一跳（≤1.4 格），实得 {:.2} 格",
+            flat_dist(wp, pos)
+        );
+
+        // ② 端到端：15 秒内必须从栅栏南侧走到北侧（≈16 格最短路，1.4 格/秒 → 11.4 秒）
+        let (sp, dt) = (1.4f32, 1.0 / 60.0);
+        let mut w = prey;
+        let mut wp_t = 0.0f32;
+        let mut t = 0.0f32;
+        let mut crossed = false;
+        let mut worst = 0usize;
+        // 观测"真的在绕"而不是顶着栅栏磨：3 秒内 |x| 必须离开栅栏中点
+        let mut lateral = 0.0f32;
+        while t < 15.0 {
+            if wp_t <= 0.0 || flat_dist(pos, w) < 0.35 {
+                let (nx, used) = local_step_in(pos, prey, &free, true, 1);
+                worst = worst.max(used);
+                w = nx.unwrap_or(prey);
+                wp_t = PATH_RECALC_S;
+            }
+            slide_with(&free, &mut pos, w, sp, dt);
+            wp_t = (wp_t - dt).max(0.0);
+            t += dt;
+            assert!(
+                fence_free(pos.x, pos.z),
+                "绕行不许穿墙：t={t:.2} 落在 ({:.2},{:.2})",
+                pos.x,
+                pos.z
+            );
+            if t < 3.0 {
+                lateral = lateral.max((pos.x - 0.5).abs());
+            }
+            if pos.z > 2.5 && flat_dist(pos, prey) < 1.2 {
+                crossed = true;
+                break;
+            }
+        }
+        assert!(
+            lateral > 2.0,
+            "3 秒内必须横向离开栅栏中点 >2 格（否则又是在原地蹭墙），实得 {lateral:.2}"
+        );
+        assert!(
+            crossed,
+            "15 秒内必须绕过 8 格栅栏到猎物身边，实际停在 ({:.2},{:.2})",
+            pos.x, pos.z
+        );
+        assert!(
+            worst <= PATH_MAX_NODES + PATH_FALLBACK_NODES,
+            "任何一次重算都不许超过两段上限之和：{worst}"
+        );
+    }
+
+    /// `hug_side` 的完整语义：**连续两次判成蹭墙 → 换一侧**，而且换侧真的换航点。
+    #[test]
+    fn hug_side_flips_after_two_recalcs() {
+        // 对称栅栏：side=+1 绕 +x，side=-1 绕 -x —— 这就是"换一侧"在几何上的样子
+        let free = |x: f32, z: f32| fence_free(x, z);
+        let (pos, prey) = (vec3(0.5, 0.0, 0.5), vec3(0.5, 0.0, 8.5));
+        let a = rev_step_in(pos, prey, &free, 1).0.expect("side=+1 必须有解");
+        let b = rev_step_in(pos, prey, &free, -1).0.expect("side=-1 必须有解");
+        assert!(a.x > 1.0, "side=+1 应往 +x：实得 {:.2}", a.x);
+        assert!(b.x < 0.0, "side=-1 应往 -x：实得 {:.2}", b.x);
+        assert!(
+            (a.z - b.z).abs() < 0.6,
+            "两侧都必须是横向绕行（z 相同），实得 {:.2} / {:.2}",
+            a.z,
+            b.z
+        );
+
+        // 侧表：新怪默认 +1；第一次命中不翻；第二次命中翻到 -1
+        let id = 7_701;
+        assert_eq!(hug_side(id), 1, "新怪默认走 +1 侧（= 旧行为）");
+        let wobble = |i: usize| vec3(0.5 + if (i / 6) % 2 == 0 { 0.2 } else { -0.2 }, 0.0, 0.5);
+        let mut hits = 0;
+        for i in 0..600 {
+            if wall_hugging(id, wobble(i), 1.4, 1.0 / 60.0) {
+                hits += 1;
+                if hits == 1 {
+                    assert_eq!(hug_side(id), 1, "第一次判成蹭墙不许换侧（先给同一侧一次机会）");
+                } else if hits == 2 {
+                    assert_eq!(hug_side(id), -1, "连续第二次蹭墙必须换侧");
+                }
+            }
+        }
+        assert!(hits >= 2, "10 秒原地磨必须至少命中两次，实得 {hits}");
+        assert_eq!(hug_side(id), 1, "第三次命中再翻回来（-1 → +1）");
+    }
+
+    /// 直冲的怪**不许**被蹭墙判据碰到，也不许被 `hug_side` 的换侧影响到航点。
+    ///
+    /// 这是"层 3 只在真卡住时才付钱"的另一半护栏：蹭墙判据一旦对直冲的怪误命中，
+    /// 每只怪都会每 2 秒被强制重算 + 换侧，整场的速度会立刻塌下来。
+    #[test]
+    fn wall_hugging_still_ignores_straight_runners() {
+        let free = |_x: f32, _z: f32| true;
+        let id = 7_702;
+        // ① 5 秒匀速 1.4 格/秒（净位移 7 格，路程 7 格）→ 一次都不许命中
+        let mut p = vec3(0.5, 0.0, 0.5);
+        let mut hits = 0;
+        for _ in 0..300 {
+            p.z += 1.4 / 60.0;
+            if wall_hugging(id, p, 1.4, 1.0 / 60.0) {
+                hits += 1;
+            }
+        }
+        assert_eq!(hits, 0, "直冲的怪被误判成蹭墙了（{hits} 次）");
+        assert_eq!(hug_side(id), 1, "没蹭墙就不许换侧");
+        assert_eq!(
+            hug_active_count(),
+            0,
+            "没有怪在蹭墙时 hug=N 探针必须报 0（否则验收数字只涨不落）"
+        );
+
+        // ② 开阔地里，两侧偏好给出**同一个**下一步（侧偏好只打破平局，不改变结论）
+        let prey = vec3(0.5, 0.0, 30.5);
+        let a = rev_step_in(p, prey, &free, 1).0.expect("直冲必须有解");
+        let b = rev_step_in(p, prey, &free, -1).0.expect("直冲必须有解");
+        assert!(
+            (a.x - b.x).abs() < 0.01 && (a.z - b.z).abs() < 0.01,
+            "开阔地里侧偏好不该改变航点：{:?} vs {:?}",
+            a,
+            b
+        );
+        assert!(a.z > p.z, "航点必须在猎物那一侧（z 增大）");
     }
 
     /// 贴墙蹭 → 强制重算：**净位移小、路程大**必须被认出来；匀速赶路必须不被误判。

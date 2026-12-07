@@ -1974,6 +1974,20 @@ impl Game {
         }
     }
 
+    /// `[ai] hug=/detour=` 两个新列（**纯只读**，不改变任何逻辑）：
+    ///
+    /// * `hug`    = 当前被判为"贴墙蹭"的怪数（口径见 `monster::hug_active_count`）
+    /// * `detour` = 正在走绕行航点的怪数（`MobStill::wp_ok`，即层 3 真的在带路）
+    ///
+    /// 两个数一起看才有意义：`detour` 高但 `hug` 也高 = 在绕、但绕不出去（换侧还没生效）；
+    /// `detour` 掉到 0 而 `near` 不涨 = 层 3 交白卷，问题在搜索而不在绕行。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ai_route_probe(&self) -> (u32, u32) {
+        let hug = monster::hug_active_count();
+        let detour = self.mob_still.iter().filter(|r| r.wp_ok).count() as u32;
+        (hug, detour)
+    }
+
     /// `[ai]` **状态分布 + 卡态**行：`XSJ_AI_PROBE=1` 时每 60 帧一条（native only）。
     ///
     /// ```
@@ -1999,8 +2013,9 @@ impl Game {
         let n: u32 = c.iter().sum();
         let (stuck, max_stuck) = self.ai_stuck_report();
         let v = self.ai_avg_speed(dt);
+        let (hug, detour) = self.ai_route_probe();
         println!(
-            "[ai] n={} idle={} alert={} chase={} attack={} flee={} dead={} stuck={} seek={} max_stuck_s={:.1} avg_speed={:.1}",
+            "[ai] n={} idle={} alert={} chase={} attack={} flee={} dead={} stuck={} seek={} max_stuck_s={:.1} avg_speed={:.1} hug={} detour={}",
             n,
             c[0],
             c[1],
@@ -2011,7 +2026,9 @@ impl Game {
             stuck,
             c[1] + c[2],
             max_stuck,
-            v
+            v,
+            hug,
+            detour
         );
         if stuck == 0 {
             return;
