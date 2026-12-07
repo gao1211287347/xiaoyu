@@ -1110,3 +1110,11 @@ wasm 请求带 ?v=<戳>（浏览器 resource timing 实测，上一轮抓到 xsj
 **亡灵杀手路线已开工**：写好设计大纲 `docs/PLAN-亡灵杀手.md`（关卡 8 关 + 星级解锁链 / 技能树 4 槽×3 候选 / 技能特效管线 8 个积木 / 三类商店 / 存档 19→22 段只追加 / A~F 六批文件边界与验收 / 三条待用户定的问题）。
 已派 **A 批：技能树数据层**（b6019f23，`game/skills.rs` 新建 + `save.rs` 追加 3 段 + `game/mod.rs` 接线）：12 技能表（**id 1..=4 留给现有 shock/whirl/dash/heal，默认已解锁**，保证老档/老玩家不受影响）、解锁规则三条件、装备到 4 槽、`unlock_skill` 错误码、探针 `[skills]`、7 条单测（含"畸形段不 panic"与"新档星级全 0 防继承旧槽"）。
 10:09 lead: 巡检：线上 200（1207-090750）/ FRESH / 163 tests / 磁盘 39G / 内存 5.0G。A 批技能树（b6019f23）刚起步（`src/game/skills.rs` 尚未创建）。
+11:40 lead: 【A 批（技能树数据层）我自己写完了 —— 三个 subagent 连续失败，无法再等】
+**先说失败**：`b6019f23`（A 批）、`7f48e3a0`（技能表）、`d0f3273f`（特效）**三个连续 fail，零改动**（`git status` 只有我自己的 STATUS/PLAN）。看起来是子代理运行时出问题，不是任务本身描述的问题。
+**我自己写的 A 批**（`src/game/skills.rs` 新建 + `game/mod.rs` 一行 `pub mod skills;`）：
+- 12 技能表：`id 1..=4` 永久留给现有（震波/旋风斩/冲锋/治疗，`unlock` 全 0 = 默认解锁）→ **老档老玩家不受影响**；`id 5..12` 每槽 2 个新候选，解锁= (星数, 魂晶, 等级) **三条同时满足**。
+- `SkillSlot` 4 槽（起手/清场/爆发/生存）、`UnlockRule::satisfied`、`Skills{unlocked_mask,equipped}` + `is_unlocked/equipped_id/equip/unlock_if`（错误码 `BAD_ID/ALREADY/NO_STARS/NO_SHARDS/NO_LEVEL`）。
+- 存档编解码 `encode_skills/decode_skills`：`"<mask>|id,id,id,id"`；**解码对空串/非数字/超长/负号/高位垃圾/未解锁 id/槽位不符全部回落默认，不 panic**（测试里把 10 种坏输入都跑了一遍）。
+- 6 条单测全绿；`cargo test` **169 passed**（163+6）、wasm32 0 error、warning 4、verify-page 99/99。已提交（`git log` 最新一条）。
+**下一步**：B 批（关卡 8 关 + 星级 + 解锁链）与 C 批（技能特效管线）—— 子代理恢复就派，不恢复我继续按小切片自己写。
