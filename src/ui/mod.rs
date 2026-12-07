@@ -1485,6 +1485,7 @@ impl Ui {
         let stick_zone = if self.run.zone_blocked(zx, zy, zw, zh)
             || self.bag.zone_blocked(zx, zy, zw, zh)
             || self.village.zone_blocked(zx, zy, zw, zh)
+            || self.shop_panel.zone_blocked(sw, sh, self.scale, zx, zy, zw, zh)
         {
             (0.0, 0.0, 0.0, 0.0) // w/h = 0 → JS 侧把 #stick-zone 设成 display:none
         } else {

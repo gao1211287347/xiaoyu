@@ -240,6 +240,19 @@ impl ShopHud {
         self.open && lay.covers(px, py)
     }
 
+    /// 摇杆热区是否被本面板挡住（与背包/村庄面板同一判据：算分离轴有交）。
+    ///
+    /// 为什么商店必须有自己的这一条：414×896 上 4 行面板底边（≈550）**伸进**了
+    /// DOM 触控层左下那块 `#stick-zone`（y ≥ sh*0.54 = 484）。不挡住的话，手机上点
+    /// 最后两行的「购买」会被摇杆热区先吃掉（web 端 DOM 层先接 pointerdown）。
+    pub fn zone_blocked(&self, sw: f32, sh: f32, s: f32, x: f32, y: f32, w: f32, h: f32) -> bool {
+        if !self.open {
+            return false;
+        }
+        let (rx, ry, rw, rh) = layout(sw, sh, s).rect;
+        !(x + w <= rx || x >= rx + rw || y + h <= ry || y >= ry + rh)
+    }
+
     /// 处理点击：点「购买」且买得起 → `ShopBuy(id)`；钱不够/已满级 → **什么都不发**；
     /// 点面板外 → 关（触屏上唯一的退出口）。
     pub fn input(
@@ -254,10 +267,21 @@ impl ShopHud {
         }
         // 吃掉"开面板那一次点击"（见 `CLICK_THROUGH_GUARD`）
         if get_time() - self.opened_at < CLICK_THROUGH_GUARD {
+            #[cfg(not(target_arch = "wasm32"))]
+            if std::env::var("XSJ_SHOP_UI_DBG").is_ok() {
+                println!("[shop-ui] guard t={:.3}", get_time() - self.opened_at);
+            }
             return;
         }
         let Some(p) = click_point() else { return };
-        match point_action(lay, shards, levels, p.x, p.y) {
+        let act = point_action(lay, shards, levels, p.x, p.y);
+        // 验收探针（native only）：`XSJ_SHOP_UI_DBG=1` 时每次拿到点击都打一行，
+        // 用来证明"面板内点击 → 判定 → UiCmd"这条链路真的被走到（而不是只有单测绿）。
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var("XSJ_SHOP_UI_DBG").is_ok() {
+            println!("[shop-ui] click ({:.1},{:.1}) -> {:?}", p.x, p.y, act);
+        }
+        match act {
             Outcome::Close => self.close(),
             Outcome::Cmd(c) => *cmd = c,
             Outcome::None => {}
@@ -619,6 +643,26 @@ mod shop_panel_tests {
         let i2 = row_of(2).unwrap();
         let (bx2, by2) = lay.buy_center(i2);
         assert_eq!(point_action(&lay, shards, &lv, bx2, by2), Outcome::None, "60 晶买不起锐目（80）");
+    }
+
+    #[test]
+    fn open_panel_blocks_stick_zone() {
+        // DOM 触控层左下热区：x ∈ [0, sw*0.46]，y ∈ [sh*0.54, sh]（与 `sync_touch_rects` 同一份算式）
+        let (sw, sh, s) = (414.0, 896.0, 0.5);
+        let zone = (0.0, sh * 0.54, sw * 0.46, sh * 0.46);
+        let closed = ShopHud::default();
+        assert!(!closed.zone_blocked(sw, sh, s, zone.0, zone.1, zone.2, zone.3), "关着不许挡摇杆热区");
+        let open = ShopHud {
+            open: true,
+            opened_at: 0.0,
+        };
+        // 面板底边走进热区 → 必须挡住（否则手机上点最后两行会被摇杆热区吃掉）
+        assert!(
+            open.zone_blocked(sw, sh, s, zone.0, zone.1, zone.2, zone.3),
+            "414×896 上面板与摇杆热区有交，必须挡"
+        );
+        // 完全不重叠的一块（右上角）不该被误伤
+        assert!(!open.zone_blocked(sw, sh, s, sw - 60.0, 0.0, 60.0, 40.0), "右上角不该被挡");
     }
 
     #[test]

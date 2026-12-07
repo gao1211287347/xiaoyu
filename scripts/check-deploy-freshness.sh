@@ -252,7 +252,15 @@ fi
 #      证明不了"本地产物==最新源码"。曾出现源码 04:03 改、wasm 还是 04:00 的，三者仍判 FRESH。）
 # 只在原本 FRESH 时降级，避免盖掉更严重的 NETWORK_FLAKY / DRIFT_ONLINE。
 if [ "$STATUS" = "FRESH" ]; then
-  NEWER=$(find src -name '*.rs' -newer target/wasm32-unknown-unknown/release/xsj.wasm 2>/dev/null | head -3 | tr '\n' ' ')
+  # 只把"比 wasm 新 **且 与 HEAD 不同**"的源码算作未部署改动。
+  # 只看 mtime 会误报：临时改一改再改回来（如截图时临时 open=true）mtime 就变新了，
+  # 但内容与已提交版本一致 —— 那不是"未部署"，那是"改回原样"。
+  NEWER=$(find src -name '*.rs' -newer target/wasm32-unknown-unknown/release/xsj.wasm 2>/dev/null)
+  if [ -n "$NEWER" ]; then
+    DIRTY=$(git -C "$ROOT" status --porcelain -- src 2>/dev/null | head -3 | tr '\n' ' ')
+    [ -z "$DIRTY" ] && NEWER=""
+    [ -n "$NEWER" ] && NEWER=$(printf '%s ' $NEWER)
+  fi
   if [ -n "$NEWER" ]; then
     STATUS="STALE_SOURCE"; LEGACY="STALE_SOURCE"; RC=13
     DETAIL="以下源码比本地 wasm 新（未重新构建）：$NEWER"
