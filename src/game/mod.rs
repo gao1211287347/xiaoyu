@@ -17,6 +17,8 @@ mod collide_probe;
 mod combat;
 mod fx;
 pub mod lights;
+/// 技能树数据层（纯逻辑；A 批只落数据与解锁规则，玩法/特效在后续批次）
+pub mod skills;
 mod monster;
 pub mod npc;
 mod player;

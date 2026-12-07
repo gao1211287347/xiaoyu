@@ -1074,3 +1074,39 @@ phase=wave wave=4 wleft=17 hp=96 towers=0/0 mobs_near_village=4
 **难度调的稳定性复核（两次 3600 帧）**：`run1 wave=5 wleft=8 hp=95`、`run2 phase=won wave=5 hp=92` —— **两次都掉血（95/92），且都能打完 5 波**。改前是"恒 100 且零伤"，现在"能赢但会掉 8~5 点血"，压力从 0 变成可感知。
 08:36 lead: 手机工具**状态前进了**：不再是"上次中断未确认"，现在报 **"手机锁着屏，DSH 不在锁屏状态下操作，请用户解锁后再说一声"** → 说明用户已处理那次中断确认，只差解锁。
 解锁后我做真机长测：后台屏开 `https://iqiv.cn/sj/?diag=1` → 读 `window.__xsjFps`（不抢占前台）。若用户希望更省事，也可以他自己开着页面，我读后台屏。
+09:10 lead: 【第一次用浏览器真跑线上页面，抓到一个真 bug】
+用 agent 浏览器打开 `https://iqiv.cn/sj/?autostart=1`：页面卡在 **`96% 正在加载引擎（重试）…`** 无限重试。
+排查：`document.createElement('canvas').getContext('webgl2')` 与 `webgl` **都是 null** → 这个浏览器没有 WebGL。
+→ 旧行为：wasm 能下（200/421ms）、能编译，但**引擎建不出 GL 上下文** → 加载页永远"正在加载引擎（重试）"，用户会以为是网慢。
+**修复**（`web/index.html`）：开机前加 `hasWebGL()` 预检（用一次性 canvas 试 webgl2/webgl/experimental，避免抢占主 canvas 的 context），失败则 `fail()` 出可操作提示（开硬件加速 / 换浏览器 / 别用 App 内置浏览器）并**停止重试**。
+**线上实测验证**（同一个没有 WebGL 的浏览器）：现在直接显示 `启动失败 / 浏览器未启用 WebGL，游戏无法运行…` + 三条建议，进度停在 100%。已提交 `$(git log --oneline|head -1|cut -d' ' -f1)` 并部署 **1207-090750**（FRESH）。
+**顺带记下能力**：本机 agent 浏览器**没有 WebGL**，所以不能在这里验渲染；但**页面逻辑/加载流程可以在这里真跑** —— 今天第一次用，就直接抓到这个 bug。
+09:14 lead: 巡检：线上 200（build 1207-090750-29159cf）/ FRESH / 163 tests / 磁盘 39G / 内存 4.8G。
+**顺手验了缓存击穿链（这块之前没验过）**：
+```
+线上 version.json      = {"version":"1207-090750-29159cf"}
+线上 index.html 内联戳 = 1207-090750-29159cf（deploy 时把 __BUILD__ 注入，本地源里保留占位符 ×2）
+wasm 请求带 ?v=<戳>（浏览器 resource timing 实测，上一轮抓到 xsj.wasm?v=1207-082833-...）
+```
+→ 三方戳一致 ⇒ **用户不会拿到旧 wasm**；这也是"部署了但用户还是旧版"这类玄学问题的解药。
+09:17 lead: 巡检：线上 200（b871442 版 / build 1207-090750）/ FRESH / 163 tests / 磁盘 39G / 内存 4.9G / git 3 提交。手机仍锁屏（"请用户解锁后再说一声"），真机长测继续挂着。
+**我停止再派新活**：待办清单里剩下的三项（真机长测 / HD 素材 / 合成趟优化）**都需要用户在场**（解锁手机 / 看过画面给方向），继续派只会制造返工 —— 今晚已经有 6 次"抢同一文件"的教训。
+09:27 lead: 巡检：线上 200 / FRESH / 163 tests / 磁盘 39G。
+**8 组冒烟回归（今夜大量改动后：AI 四层兜底 / ±20 BFS / 守村塔更弱 / WebGL 预检）**：
+```
+12345 896x414 mobs=17 fps=37   12345 414x896 mobs=16 fps=39
+777   896x414 mobs=15 fps=40   777   414x896 mobs=19 fps=39
+9001  896x414 mobs=22 fps=38   9001  414x896 mobs=21 fps=38
+31337 896x414 mobs=20 fps=43   31337 414x896 mobs=17 fps=38
+```
+→ 8 组全部存活（无崩溃/无 mobs=0/fps=0），怪数 15~22 正常。fps 37~43 是 llvmpipe 当晚负载下的水平（今夜报过 18~121，不可当产品指标），**但"每组都能跑完 400 帧"这件事本身说明没有回归性崩溃**。
+09:35 lead: 巡检：线上 200 / FRESH / 163 tests / 磁盘 39G / 内存 5.0G。**本轮不派活**（余下三项均需用户在场：解锁手机 / 试塔防压力 / 看 Standard 档画面），继续派只会返工 —— 今晚已有 6 次抢同一文件的教训。
+09:46 lead: 巡检：线上 200 / FRESH / 磁盘 39G。手机仍锁屏，真机长测继续挂着。保持静默（不派活、不改代码）。
+09:56 lead: 用户问"github 账号" —— 已答清：**只有本地仓库**（`/root/workspace/xsj/.git`，2.7MB），`git remote -v` 为空、**没有任何远端/账号/token、从未 push**；提交身份 `lead <lead@xsj.local>` 是我写的本地占位串，不对应任何服务。用户若要清掉随时 `rm -rf .git`（代码文件不受影响）。
+顺手验了仓库内容：`git fsck` 无错、跟踪 **109 个文件**（`web/` 14 个含 7 个 api php + `.user.ini`、`docs`+`scripts` 52 个），`.gitignore` 只排 `target/ samples/ tmp/ *.log *.png`（web/docs 的 png 已显式恢复），**没有误伤部署所需文件**。线上 200 / FRESH。
+10:05 lead: 【两个 token 验完 + 亡灵杀手路线开工】
+**GitHub token：有效**。`api.github.com/user` → 200，用户 **gao1211287347**（id 94899718）；scopes 极宽（repo / delete_repo / admin:org / workflow / copilot / packages…），rate limit 5000/h。**这是一个权限很大的 PAT，能删仓库**，建议按需换成细粒度 token（这点我只提示一次，不再啰嗦）。
+**ClawHub token（`clh_` 前缀）：服务找到了但没验成**。`clawhub.com` → 307 → **`clawhub.ai`**（标题 "ClawHub · Skills / Plugins"）。它的公开 API 可用（`/api/v1/search`、`/api/v1/trending` 都是 200），但 JS bundle 里只有这两个路由，**没有任何鉴权/上传端点**（`/api/v1/me` 等一律 404），所以无法用现有信息验证该 token 有效性。→ **需要用户说明用途**（例如"往 clawhub 发布一个 skill/插件"）或给出 API base，我再验。
+**亡灵杀手路线已开工**：写好设计大纲 `docs/PLAN-亡灵杀手.md`（关卡 8 关 + 星级解锁链 / 技能树 4 槽×3 候选 / 技能特效管线 8 个积木 / 三类商店 / 存档 19→22 段只追加 / A~F 六批文件边界与验收 / 三条待用户定的问题）。
+已派 **A 批：技能树数据层**（b6019f23，`game/skills.rs` 新建 + `save.rs` 追加 3 段 + `game/mod.rs` 接线）：12 技能表（**id 1..=4 留给现有 shock/whirl/dash/heal，默认已解锁**，保证老档/老玩家不受影响）、解锁规则三条件、装备到 4 槽、`unlock_skill` 错误码、探针 `[skills]`、7 条单测（含"畸形段不 panic"与"新档星级全 0 防继承旧槽"）。
+10:09 lead: 巡检：线上 200（1207-090750）/ FRESH / 163 tests / 磁盘 39G / 内存 5.0G。A 批技能树（b6019f23）刚起步（`src/game/skills.rs` 尚未创建）。
