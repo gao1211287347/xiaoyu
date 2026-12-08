@@ -1411,6 +1411,8 @@ pub struct Game {
     pub story_end_shown: bool,
     /// 首次死亡是否已经播过指引（`GUIDE_LINES[3]`；只播一次，避免反复说教）
     pub first_death_seen: bool,
+    /// 首次击杀 BOSS 是否已经播过指引（`GUIDE_LINES[5]`）
+    pub first_boss_seen: bool,
 
     // ---- 内部状态 ----
     /// 上一帧从 Camera3D 推断出的相机朝向（让 WASD 相对相机）
@@ -1568,6 +1570,7 @@ impl Game {
             quest_claimed: quest::Claimed::new(),
             story_end_shown: false,
             first_death_seen: false,
+            first_boss_seen: false,
             cam_yaw: std::cell::Cell::new(0.0),
             cam_yaw_user: 0.0,
             spawn_t: 0.0,

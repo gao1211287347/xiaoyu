@@ -140,7 +140,14 @@ fn kill_monster(g: &mut Game, idx: usize) {
         g.player.shards += 1;
         g.unlock(crate::game::Achievement::BossSlay);
         g.log("击败深渊领主！");
+        // 横幅**永远写奖励**（`boss_award_matches_banner` 这条单测就是钉这个的：
+        // 曾经出现过"+1 魂晶"只是文案、没有发放代码的假数字）。
+        // 首杀额外补一句指引 —— 走日志，不抢横幅，免得把奖励顶掉。
         g.show_banner("击败 深渊领主", "奖励 +90 金币 +1 魂晶 +220 经验");
+        if !g.first_boss_seen {
+            g.first_boss_seen = true;
+            g.log(format!("阿婆说过：{}", super::dialogue::GUIDE_LINES[5]));
+        }
     }
     // 「一局」的进度钩子放最后：段推进 / 关底 BOSS 收尾（横幅要盖过上面那条）
     g.run_on_kill(id);
