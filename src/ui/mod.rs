@@ -1059,6 +1059,9 @@ impl Ui {
         if self.draw_npc_hint(g) {
             cmd = UiCmd::Talk;
         }
+        // 对话条：**只读** `g.talk`（推进在 `npc::update` 里做，UI 一个字都不写回）
+        probe::sec("talk");
+        self.draw_talk(g);
 
         probe::sec("bigmap");
         self.draw_bigmap(g);
@@ -1888,6 +1891,13 @@ impl Ui {
     fn bag_update_and_draw(&mut self, g: &Game, cmd: &mut UiCmd) {
         let s = self.s();
         let (bx, by, bw, bh) = self.bag_button_rect();
+        // 诊断用：`XSJ_BAG_DBG=1` 打按钮矩形 + 本帧点击（我查"背包点不开"时加的一次性探针，
+        // 结论是"链路是通的、是注入探针的一次性语义不靠谱"，留着方便下次看几何）
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var("XSJ_BAG_DBG").is_ok() {
+            println!("[bag-dbg] rect=({:.1},{:.1},{:.1},{:.1}) open={} click={:?}",
+                bx, by, bw, bh, self.bag.is_open(), run::click_point());
+        }
         // 按钮本身：像素框 + 一行字（开着的反色，一眼看出状态）
         let open = self.bag.is_open();
         let (fill, edge, fg) = if open {
@@ -2363,6 +2373,75 @@ impl Ui {
 
     /// 靠近 NPC 时的交互提示（触屏点一下也能对话）
     /// 靠近 NPC 的交互面板；返回 true 表示玩家点了面板（触屏交互入口）
+    /// 对话条几何：`(x, y, w, h)`。
+    ///
+    /// 位置取两个约束里**更严**的那个，保证「不压摇杆 / 不压技能栏」：
+    /// ① 与其它面板同口径的底边预留 `47.0 * ps.max(1.0)`（`shop_panel` / `bag` 同款）；
+    /// ② 常驻摇杆的顶边（`draw_stick`：圆心距底 `112*s`、半径 `58*s`，再留 6px 间隙）——
+    ///    414×896 竖屏（`s=0.6`）下 ② 更严：底边 = 896 − 102 − 6 ≈ 788，
+    ///    离技能栏顶（849）还有 61px、离摇杆顶（794）还有 6px。
+    ///
+    /// 高度按 **2 行** 留（`46.0 * ps`：行高 `15*ps` × 2 + 上下留白）。
+    fn talk_rect(&self) -> (f32, f32, f32, f32) {
+        let s = self.s();
+        let ps = s.max(0.85);
+        let h = 46.0 * ps;
+        let reserve = 47.0 * ps.max(1.0);
+        let joystick_top = (112.0 + 58.0) * s + 6.0;
+        let bottom = screen_height() - reserve.max(joystick_top);
+        let w = screen_width() - 36.0 * s;
+        (18.0 * s, bottom - h, w, h)
+    }
+
+    /// NPC 对话条（打字机）。文案/名字/音高全部来自 `dialogue`，这里**没有**任何一个字符串常量。
+    fn draw_talk(&mut self, g: &Game) {
+        let Some(t) = g.talk.as_ref() else { return };
+        let s = self.s();
+        let ps = s.max(0.85);
+        let (x, y, w, h) = self.talk_rect();
+        let pad = 10.0 * ps;
+        let size = 12.0 * ps;
+        let lead = 15.0 * ps;
+
+        widgets::pixel_frame(x, y, w, h, theme::night(), theme::ink(), 2.0 * s);
+        widgets::corner_marks(x, y, w, h, theme::gold(), 10.0 * s);
+
+        // 【名字】不参与打字（整块立刻出现），只有台词逐字露出
+        let head = format!("【{}】", t.name());
+        let head_w = self.text_w(&head, size);
+        let shown = format!("{}{}", head, t.visible_text());
+        let lines = self.wrap_affix(&shown, size, w - pad * 2.0);
+        // 2 行是上限；实际只有 1 行时**整块垂直居中**（否则下面空一片，看着像没画完）
+        let n = lines.len().clamp(1, 2) as f32;
+        let base = y + (h - lead * n) * 0.5 + size;
+        if let Some(l0) = lines.first() {
+            if l0.starts_with(&head) {
+                self.text(&head, x + pad, base, size, theme::gold());
+                self.text(&l0[head.len()..], x + pad + head_w, base, size, theme::paper());
+            } else {
+                self.text(l0, x + pad, base, size, theme::paper());
+            }
+        }
+        if let Some(l1) = lines.get(1) {
+            // 第 2 行超出部分直接截掉：条高只留 2 行，宁可少露也不糊成一团
+            self.text(l1, x + pad, base + lead, size, theme::paper());
+        }
+        // 看完 → 右下角一个呼吸的 ▼（告诉玩家"再点一次"）。
+        // **不用字形**：像素字体里没有 ▼/▽，画成文字会静默消失；这里用三个顶点现画。
+        if t.done {
+            let pulse = (get_time() as f32 * 3.0).sin() * 0.5 + 0.5;
+            let c = Color::new(0.98, 0.82, 0.25, 0.30 + 0.60 * pulse);
+            let r = 4.0 * ps;
+            let (ax, ay) = (x + w - pad - r, y + h - 8.0 * ps);
+            draw_triangle(
+                vec2(ax - r, ay - r * 0.7),
+                vec2(ax + r, ay - r * 0.7),
+                vec2(ax, ay + r * 0.7),
+                c,
+            );
+        }
+    }
+
     fn npc_hint_rect(&self) -> (f32, f32, f32, f32) {
         let s = self.s();
         let w = 300.0 * s;
@@ -2379,15 +2458,27 @@ impl Ui {
         }
         let s = self.s();
         let npc = &g.npcs[idx];
-        let (title, sub) = match npc.kind {
-            crate::game::NpcKind::Smith => (
-                format!("{} · 强化武器", npc.name()),
-                format!("{} 魂晶（你有 {}）→ 按 F", 8, g.player.shards),
-            ),
-            crate::game::NpcKind::Merchant => (
-                format!("{} · 补满状态", npc.name()),
-                format!("{} 金币（你有 {}）→ 按 F", 25, g.player.gold),
-            ),
+        // 说话中：这张卡片改成"对话操作提示"，否则玩家会以为按 F 直接买
+        let talking = g.talk.is_some();
+        let typing = g.talk.as_ref().map(|t| !t.done).unwrap_or(false);
+        let (title, sub) = if talking {
+            let sub = if typing {
+                "F / 再点一次：跳过打字 · Esc 关掉"
+            } else {
+                "F / 再点一次：接着办事 · Esc 关掉"
+            };
+            (format!("{} · {}", npc.title(), npc.name()), sub.to_string())
+        } else {
+            match npc.kind {
+                crate::game::NpcKind::Smith => (
+                    format!("{} · 强化武器", npc.title()),
+                    format!("{} 魂晶（你有 {}）→ 按 F", 8, g.player.shards),
+                ),
+                crate::game::NpcKind::Merchant => (
+                    format!("{} · 补满状态", npc.title()),
+                    format!("{} 金币（你有 {}）→ 按 F", 25, g.player.gold),
+                ),
+            }
         };
         let (x, y, w, h) = self.npc_hint_rect();
         widgets::pixel_frame(x, y, w, h, theme::night(), theme::ink(), 2.0 * s);
@@ -2397,9 +2488,11 @@ impl Ui {
         let sw2 = self.text_w(&sub, 10.0 * s);
         self.text(&sub, x + (w - sw2) * 0.5, y + 40.0 * s, 10.0 * s, theme::paper_dim());
         // 村庄入口提示：站在村里（近 NPC）就能看到"设施可以升"，不用先发现右上角按钮
-        let vtip = "V / 右下「村庄」：升级村庄设施";
-        let vw = self.text_w(vtip, 9.0 * s);
-        self.text(&vtip, x + (w - vw) * 0.5, y + 55.0 * s, 9.0 * s, theme::mint());
+        if !talking {
+            let vtip = "V / 右下「村庄」：升级村庄设施";
+            let vw = self.text_w(vtip, 9.0 * s);
+            self.text(&vtip, x + (w - vw) * 0.5, y + 55.0 * s, 9.0 * s, theme::mint());
+        }
         self.text("点击此面板 / 按 F", x + 10.0 * s, y + h - 6.0 * s, 8.0 * s, theme::paper_dim());
 
         // 面板可点击（手机没有 F 键）

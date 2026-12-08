@@ -1853,6 +1853,13 @@ impl App {
     /// `UiCmd` 的唯一副作用入口：先 `ui_cmd_action`（纯、穷尽）再按 `CmdAction` 分派（穷尽）。
     /// 两道 match 都没有 `_`，所以"枚举有变体、main 没接"在编译期就被拦住。
     fn apply_cmd(&mut self, cmd: UiCmd) {
+        // `XSJ_CMD_LOG=1`：把每条真正到达 main 的指令打出来（native only）。
+        // 起因：2026-12-08 用户报"背包/技能点不开"，而探针注入的点击会被**更早的消费者**
+        // 吃掉（`click_point` 的注入是"一次性"的），光看截图分不清"没点到"和"没接线"。
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var("XSJ_CMD_LOG").is_ok() {
+            println!("[cmd] {:?}", cmd);
+        }
         match ui_cmd_action(cmd) {
             CmdAction::Nothing => {}
             CmdAction::Attack => self.game.request_attack(),
@@ -2090,6 +2097,29 @@ async fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_SKILLS_OPEN").is_ok() {
         app.ui.skills_panel.toggle();
+    }
+    // 对话条验收（**native only**，`XSJ_*` 一律不许进 wasm 分支）：
+    //   `XSJ_TALK=0..3` 开局走**真实交互路径**（`npc::interact` + `npc::advance_talk`）
+    //   说第 N 句并推完打字 —— 截图里就能同时看到「【老闫】…」整条与右下 ▼。
+    //   不直接写 `game.talk` 的手工值，全部走真接口。
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(v) = std::env::var("XSJ_TALK") {
+        let line: u8 = v.trim().parse().unwrap_or(0);
+        if let Some((idx, _)) = game::npc::nearest(&app.game) {
+            let k: game::dialogue::NpcKind = app.game.npcs[idx].kind.into();
+            app.game.talk_line[k.index() as usize] = line % game::dialogue::LINES_PER_NPC as u8;
+            game::npc::interact(&mut app.game, idx);
+            // 推完打字（真实的 dt 推进路径；native 的 `sfx` 是空函数）
+            for _ in 0..240 {
+                game::npc::advance_talk(&mut app.game, 0.05);
+            }
+            println!(
+                "[talk-ui] npc={:?} line={} done={}",
+                k,
+                app.game.talk.as_ref().map(|t| t.line_i).unwrap_or(9),
+                app.game.talk.as_ref().map(|t| t.done).unwrap_or(false)
+            );
+        }
     }
     // 商店面板验收（native only，与上面 `XSJ_SKILLS_OPEN` 同款）：
     //   `XSJ_SHOP_OPEN=1`      启动即打开商店面板（截图取证用）

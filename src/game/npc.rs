@@ -23,10 +23,16 @@ pub struct Npc {
 }
 
 impl Npc {
+    /// 名字只有一个来源：`dialogue::npc_name`（文案批的红线：UI/实体都不许写死名字）。
     pub fn name(&self) -> &'static str {
+        super::dialogue::npc_name(self.kind.into())
+    }
+
+    /// 头衔（`铁匠` / `行商`），与 `name()` 拼成「铁匠 · 老闫」。
+    pub fn title(&self) -> &'static str {
         match self.kind {
-            NpcKind::Smith => "铁匠·老张",
-            NpcKind::Merchant => "行商·阿岚",
+            NpcKind::Smith => "铁匠",
+            NpcKind::Merchant => "行商",
         }
     }
 }
@@ -92,6 +98,17 @@ pub fn nearest(g: &Game) -> Option<(usize, f32)> {
 }
 
 pub fn update(g: &mut Game, dt: f32) {
+    // 打字机推进与玩家位置无关：先推进，再处理交互（UI 只读，节奏由这里定）
+    advance_talk(g, dt);
+    if g.player.dead {
+        // 死了就别把「对话条」带进下一局（会话内状态，不必存档配合）
+        g.talk = None;
+    }
+    // Esc：**任何时刻**都能关（红线：对话不许卡住输入）
+    if g.talk.is_some() && is_key_pressed(KeyCode::Escape) {
+        g.talk = None;
+    }
+
     for n in g.npcs.iter_mut() {
         n.bob += dt;
         n.cd = (n.cd - dt).max(0.0);
@@ -106,6 +123,11 @@ pub fn update(g: &mut Game, dt: f32) {
     if !want_talk || g.npcs[idx].cd > 0.0 {
         return;
     }
+    // 说话中：交互键只推进对话，不能被"脚下有矿脉"抢走（否则关不掉）
+    if g.talk.is_some() {
+        interact(g, idx);
+        return;
+    }
     // 同一个交互键：脚下有矿脉就先采集（矿脉优先于闲聊）
     if g.try_mine_lode() {
         return;
@@ -113,13 +135,65 @@ pub fn update(g: &mut Game, dt: f32) {
     interact(g, idx);
 }
 
-/// 与指定 NPC 交互（键盘 F 和触屏面板共用同一套逻辑）
+/// 推进当前对话的**打字机**（只动 `g.talk`，不动别的状态），返回本帧新露出的字数。
+///
+/// 发声在这里而不是 UI 里：`advance()` 返回的字数是"这一帧真的多了几个字"的
+/// 唯一依据 —— 每跨过一个「2 字桶」响一声，所以掉帧时不会连放、卡顿时也不会空放。
+pub fn advance_talk(g: &mut Game, dt: f32) -> usize {
+    let Some(t) = g.talk.as_mut() else { return 0 };
+    let before = t.shown;
+    let n = t.advance(dt);
+    if n == 0 {
+        return 0;
+    }
+    if t.shown / 2 != before / 2 {
+        crate::input::sfx(t.sfx_id()); // 20 + voice
+    }
+    n
+}
+
+/// 与指定 NPC 交互（键盘 F / T / 触屏面板共用同一套逻辑）。
+///
+/// **先对话、后交易**（文案批口径）：没有进行中的 `Talk` 时，这一下只开对话，
+/// 不做任何交易；对话看完（`Talk::done`）之后**再点一次**才进 [`trade`]。
+/// 打字中再按一次 = 跳过打字（`skip`），`Esc` 直接关（见 [`update`]）——
+/// 任何时刻输入都不会被卡住。
 pub fn interact(g: &mut Game, idx: usize) {
     if idx >= g.npcs.len() || g.npcs[idx].cd > 0.0 || g.player.dead {
         return;
     }
     g.npcs[idx].cd = 0.35;
 
+    // ① 已经在说话：这一下只推进/关闭对话，绝不触发交易
+    if g.talk.is_some() {
+        let typing = g.talk.as_ref().map(|t| !t.done).unwrap_or(false);
+        if typing {
+            if let Some(t) = g.talk.as_mut() {
+                t.skip(); // 打字中 → 立刻全显
+            }
+            return;
+        }
+        // ② 已看完 → 关对话 + 交易
+        g.talk = None;
+        trade(g, idx);
+        return;
+    }
+
+    // ③ 没在说话 → 开这一轮的那句对话（轮换推进，不做交易）
+    let kind: super::dialogue::NpcKind = g.npcs[idx].kind.into();
+    let line_i = g.talk_line[kind.index() as usize] as usize;
+    g.talk_line[kind.index() as usize] = super::dialogue::rotate_line(line_i as u8, kind);
+    let t = super::dialogue::Talk::start(kind, line_i);
+    // 起始音：一声"啵"，让人知道谁在说话（之后每 2 个字一声，见 `advance_talk`）
+    crate::input::sfx(t.sfx_id());
+    g.talk = Some(t);
+}
+
+/// 真正执行交易（对话看完之后的**第二次**交互才走到这里）。
+pub fn trade(g: &mut Game, idx: usize) {
+    if idx >= g.npcs.len() {
+        return;
+    }
     match g.npcs[idx].kind {
         NpcKind::Smith => {
             if g.player.shards < SMITH_COST {
@@ -206,5 +280,67 @@ pub fn add_to_batch(b: &mut Batch, g: &Game) {
                 Color::new(0.95, 0.75, 0.2, k * pulse),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod talk_tests {
+    use super::*;
+
+    /// 交互三连：①开对话（**不交易**）→ ②跳过打字 → ③关对话 + 交易。
+    /// 这是"先对话后交易"的口径证明，也顺手证明轮换推进真的 +1。
+    #[test]
+    fn talk_then_trade_on_second_press() {
+        let mut g = Game::new(0xC0FF_EE11);
+        // `spawn_all` 有兜底：至少会有一位 NPC，所以这条断言永远成立（不会静默跳过）
+        assert!(!g.npcs.is_empty(), "spawn_all 必须至少放一位 NPC");
+        // 铁匠在 0 号位（`spawn_all` 的第一个放置点）
+        let idx = g.npcs.iter().position(|n| n.kind == NpcKind::Smith).unwrap_or(0);
+        g.player.shards = 999;
+        let lv0 = g.player.weapon_lv;
+        let line_before = g.talk_line[0];
+
+        // ① 第一下：只说话，一分魂晶都不扣、武器等级不动
+        g.npcs[idx].cd = 0.0;
+        interact(&mut g, idx);
+        let t = g.talk.as_ref().expect("第一下交互必须开对话");
+        assert_eq!(t.shown, 0, "刚开对话不该已经露出字");
+        assert!(!t.done);
+        assert_eq!(g.player.shards, 999, "对话阶段不许扣魂晶");
+        assert_eq!(g.player.weapon_lv, lv0, "对话阶段不许强化");
+        assert_eq!(g.talk_line[0], dialogue::rotate_line(line_before, dialogue::NpcKind::Smith));
+
+        // ② 打字中再点一次：立刻全显（done），仍然不交易
+        g.npcs[idx].cd = 0.0;
+        interact(&mut g, idx);
+        assert!(g.talk.as_ref().map(|t| t.done).unwrap_or(false), "第二下应跳过打字");
+        assert_eq!(g.player.weapon_lv, lv0, "跳过打字也不许交易");
+
+        // ③ 看完之后再点：关对话 + 真的交易
+        g.npcs[idx].cd = 0.0;
+        interact(&mut g, idx);
+        assert!(g.talk.is_none(), "第三下应关掉对话");
+        assert_eq!(g.player.shards, 999 - SMITH_COST, "第三下才扣魂晶");
+        assert_eq!(g.player.weapon_lv, lv0 + 1, "第三下才强化");
+    }
+
+    /// 对话推进：`advance_talk` 按 dt 吐字，`done` 之后就停（不重复发声的依据）。
+    #[test]
+    fn advance_talk_ticks_and_stops() {
+        let mut g = Game::new(0x5A17_0001);
+        assert!(!g.npcs.is_empty(), "spawn_all 必须至少放一位 NPC");
+        g.talk = Some(dialogue::Talk::start(dialogue::NpcKind::Gravekeeper, 0));
+        let mut shown = 0usize;
+        for _ in 0..50 {
+            let n = advance_talk(&mut g, 0.05);
+            shown += n;
+            assert_eq!(shown, g.talk.as_ref().unwrap().shown, "返回值必须等于累计吐字数");
+        }
+        assert!(g.talk.as_ref().unwrap().done);
+        // done 之后不再吐字
+        assert_eq!(advance_talk(&mut g, 1.0), 0);
+        // 没对话时调用是空操作（不许 panic）
+        g.talk = None;
+        assert_eq!(advance_talk(&mut g, 1.0), 0);
     }
 }

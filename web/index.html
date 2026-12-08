@@ -537,6 +537,12 @@
       case 6: blip('sawtooth', 220, 90, 0.22, 0.24); break;                   // 受伤
       case 7: blip('square', 400, 900, 0.12, 0.16); break;                    // 开宝箱
       case 8: blip('triangle', 120, 60, 0.4, 0.22); break;                    // BOSS 出现
+      // 20~23：NPC 对话「哔哔啵啵」（纯程序化锯齿波，每字一声，见 docs/STORY-剧情与对话.md）
+      // 音高：铁匠 0=180 · 守墓人 1=150 · 行商 2=320 · 村长 3=260；时长 45ms、频率 ×0.85 下滑
+      case 20: blip('sawtooth', 180, 153, 0.045, 0.10); break;                 // 铁匠 老闫 · 低
+      case 21: blip('sawtooth', 150, 128, 0.045, 0.10); break;                 // 守墓人 无名 · 最低
+      case 22: blip('sawtooth', 320, 272, 0.045, 0.10); break;                 // 行商 阿岚 · 中高
+      case 23: blip('sawtooth', 260, 221, 0.045, 0.10); break;                 // 村长 阿婆 · 中
       default: break;
     }
   };

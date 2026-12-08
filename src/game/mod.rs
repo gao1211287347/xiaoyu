@@ -25,6 +25,8 @@ pub mod shop;
 pub mod levels;
 mod monster;
 pub mod npc;
+/// 剧情旁白 + NPC 对话文案 + 打字机（纯数据/纯逻辑；UI 只读，见 `dialogue::Talk`）
+pub mod dialogue;
 mod player;
 mod render;
 pub mod run;
@@ -1455,6 +1457,15 @@ pub struct Game {
     /// `start_run()` 清零（新的一局重新买）、`end_run_with()` 也清零（防"下一局白拿"）。
     /// 三个倍率函数（`shop::atk_mul` / `hp_mul` / `cd_mul`）只读它。
     pub run_buffs: [bool; shop::BUFF_SLOTS],
+    // ---- 对话（文案批；**会话内状态，不进存档**）----
+    /// 当前正在进行的一句 NPC 对话。`None` = 没在说话。
+    ///
+    /// 推进（打字机）由 `npc::update(dt)` 做，UI 只读不写 —— 所以帧率/掉帧
+    /// 不影响吐字速度，也不会出现"UI 改了游戏状态"这类回灌。
+    pub talk: Option<dialogue::Talk>,
+    /// 每位 NPC（按 `dialogue::NpcKind::index()`）下一句该说第几句：交互一次 +1 取模。
+    /// **不随机**：同一个存档 + 同一串操作永远得到同一句。
+    pub talk_line: [u8; dialogue::NPC_COUNT],
 }
 
 impl Game {
@@ -1569,6 +1580,8 @@ impl Game {
             last_run_end: None,
             // E5：全新实例没有任何局内补给（`new` 末尾的 `start_run()` 会再清一次，双保险）
             run_buffs: [false; shop::BUFF_SLOTS],
+            talk: None,
+            talk_line: [0; dialogue::NPC_COUNT],
         };
         npc::spawn_all(&mut g);
         // 村庄路灯（世界种子确定性布局，3~5 盏）
@@ -2990,6 +3003,18 @@ impl Game {
 
     /// 触屏/键盘统一交互入口：**先看脚下有没有矿脉**（1.6 格内），没有才和 NPC 对话。
     pub fn npc_interact(&mut self) {
+        // 说话中：交互键只推进/关闭对话（先于采矿，也先于交易）
+        if self.talk.is_some() {
+            if let Some((idx, dist)) = npc::nearest(self) {
+                if dist <= 2.8 {
+                    npc::interact(self, idx);
+                    return;
+                }
+            }
+            // 走远了也要能点掉：直接关
+            self.talk = None;
+            return;
+        }
         if self.try_mine_lode() {
             return;
         }
