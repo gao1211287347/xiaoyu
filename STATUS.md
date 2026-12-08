@@ -1358,3 +1358,5 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 至此**剧情线成对闭合**：进门一句（开场旁白）+ 出门一句（过关旁白）+ 第 8 关结局一句。
 03:20 lead（北京）: 【首次死亡指引上线 build 1209-031951】`GUIDE_LINES[3]`「死了不算结束 —— 你每死一次，灯就亮一分。」在**第一次死亡**时播一次（`Game.first_death_seen` 一次性，避免反复说教像嘲讽）。299 tests / warning 5 / wasm 0 error / verify 99/99。提交 `f8f117e`。
 03:35 lead（北京）: 巡检：线上 200（1209-031951）/ 磁盘 38G / 内存 3.7G。任务奖励在写（`quest.rs`+`mod.rs`）。
+03:40 lead（北京）: 【任务奖励上线 build 1209-034*】305 passed（299+6）、warning 5、wasm 0 error、verify 99/99。`quest::reward_of` 8 条奖励表 + `Game::claim_quest_rewards`（幂等，`Claimed` 会话内不进存档）+ 探针 `[quest] cur=1 done=0/8 claimed=0b00000000 gold=0 shards=0`。
+→ 任务卡从"装饰"变成"有回报"：做完一步横幅「任务完成 · {标题} +120金 +3魂晶」+ 日志一行。

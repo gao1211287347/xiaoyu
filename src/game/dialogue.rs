@@ -133,7 +133,7 @@ pub fn npc_lines(kind: NpcKind) -> &'static [&'static str] {
 // **前 4 句与原表逐字相同**（下标 0..=3 完全对齐，轮换不会错位），后 4 句是新增剧情。
 
 /// 每位 NPC 的台词条数（扩充后 = 8；老表 `LINES_PER_NPC` 仍是 4，语义是"基础 4 句"）
-pub const NPC_LINES_EXT: usize = 8;
+pub const NPC_LINES_EXT: usize = 12;
 
 /// 8 句台词表：**前 4 句 = [`npc_lines`] 原样**，后 4 句是新增（同一人设往下讲）。
 pub fn npc_lines_ext(kind: NpcKind) -> &'static [&'static str] {
@@ -149,6 +149,10 @@ pub fn npc_lines_ext(kind: NpcKind) -> &'static [&'static str] {
             "钉子是给坟用的，刀是给活人用的。你拿着。",
             "炉子半夜自己响过。我没敢开门。",
             "要打就打快点。灰快到我脚边了。",
+            "塔里那把锁，是我爹打的。打完结了三天没说话。",
+            "有人拿骨灰来打刀。我没接 —— 那样的刀不认主人。",
+            "炉灰每天扫一遍，第二天又满。像谁在那儿烧东西。",
+            "你要真上到顶，回来告诉我上面冷不冷。",
         ],
         NpcKind::Merchant => &[
             "补满？行。金币放这儿。",
@@ -160,6 +164,10 @@ pub fn npc_lines_ext(kind: NpcKind) -> &'static [&'static str] {
             "你身上有灯味。跟阿婆身上一样。",
             "魂晶涨价了。不是我贪 —— 是没人再挖了。",
             "要走就趁天亮。天黑以后路上的东西会数你的脚步。",
+            "有人卖过我一枚铜牌，说能进王座。后来我把牌子熔了。",
+            "路上遇见一个数脚步的人。他没有影子。",
+            "我的货一半是从死人身上收的。别问哪一半。",
+            "你去过裂谷没有？那儿的水是甜的。别喝。",
         ],
         NpcKind::Elder => &[
             "灯亮着，就别怕。灯要是暗了……你自己知道怎么办。",
@@ -171,6 +179,10 @@ pub fn npc_lines_ext(kind: NpcKind) -> &'static [&'static str] {
             "王座不是椅子，是一口井。坐上去的人往下看。",
             "上一任守灯人也问过我同样的话。我说：去吧。",
             "回来的时候，把这盏灯的火带一寸给我看看。",
+            "我年轻时候编过草鞋。编到第七双就不编了。",
+            "村里还有人吗？我数过 —— 十一个。你是第十二个。",
+            "灯灭那天我没在。所以我活下来了。",
+            "别问灯为什么烧自己。问了它也不答。",
         ],
         NpcKind::Gravekeeper => &[
             "……",
@@ -182,11 +194,15 @@ pub fn npc_lines_ext(kind: NpcKind) -> &'static [&'static str] {
             "夜里有人替我填坑。我不问是谁。",
             "你走路的声音，我听过一次。很久以前。",
             "灯亮了，我就不用再挖了。",
+            "第七排第三个人，昨天还坐着。今天躺下了。",
+            "我数坑不数人。人太会动了。",
+            "有人半夜来刨。我没拦。那也算他的活。",
+            "你要是最后一个死，我就不用再挖了。",
         ],
     }
 }
 
-/// 8 句表的轮换（`cur` = 下次该说第几句）：到头回到 0，不随机。
+/// 扩充表的轮换（`cur` = 下次该说第几句）：到头回到 0，不随机。
 pub fn rotate_line_ext(cur: u8, kind: NpcKind) -> u8 {
     let n = npc_lines_ext(kind).len().max(1);
     ((cur as usize + 1) % n) as u8
@@ -442,8 +458,8 @@ mod tests {
         ];
         for k in all {
             let ext = npc_lines_ext(k);
-            assert_eq!(ext.len(), NPC_LINES_EXT, "{:?} 扩充后不是 8 句", k);
-            assert_eq!(NPC_LINES_EXT, 8);
+            assert_eq!(ext.len(), NPC_LINES_EXT, "{:?} 扩充后不是 12 句", k);
+            assert_eq!(NPC_LINES_EXT, 12, "扩充表长度是硬约束（9~12 句是传闻段）");
             // 原有 4 句必须**逐字**留在前 4 位（否则轮换错位、老存档看到别的台词）
             for i in 0..LINES_PER_NPC {
                 assert_eq!(
@@ -464,12 +480,12 @@ mod tests {
                 }
             }
         }
-        // 8 句轮换：0→1→…→7→0，且老 4 周期仍在里面对齐
+        // 12 句轮换：0→1→…→11→0
         for k in all {
             let mut cur: u8 = 0;
-            for want in [1u8, 2, 3, 4, 5, 6, 7, 0] {
+            for want in [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0] {
                 cur = rotate_line_ext(cur, k);
-                assert_eq!(cur, want, "{:?} 8 句轮换错位", k);
+                assert_eq!(cur, want, "{:?} 12 句轮换错位", k);
             }
             assert_eq!(rotate_line_ext(200, k), 201 % NPC_LINES_EXT as u8);
         }
@@ -530,11 +546,9 @@ mod tests {
         for s in crate::game::quest::all() {
             assert_eq!(s.hint(), quest_hint(s.id));
         }
-        assert_eq!(
-            crate::game::quest::all().len(),
-            NPC_LINES_EXT,
-            "主线步数与台词表长度都是 8，别各自漂"
-        );
+        // 主线步数是 8（与台词表长度**无关** —— 之前这条断言把两个不相干的表绑在一起，
+        // 台词扩到 12 句时它就假红了。改成各自钉自己的数）
+        assert_eq!(crate::game::quest::all().len(), 8, "主线必须是 8 步");
     }
 
     #[test]
