@@ -2974,3 +2974,189 @@ mod stuck_repro_tests {
         assert!(max_s < AI_STUCK_CHECK_S, "max_stuck_s 必须低于判据（实得 {max_s}）");
     }
 }
+
+// ------------------------------------------------------------------ 寻路基准尺子
+//
+// 守村模式的 `avg_speed` 在 900 帧下方差极大（同一份代码实测 1.0 与 2.84），
+// 没法当判据。这里换成一把**确定性尺子**：固定地形（同一个 seed）、固定 dt、
+// 数"怪走到目标用了多少帧"，跑两次结果逐帧相同。
+//
+// 地形为什么是**自然地形**而不是手搭：`World` 没有任何写方块接口（`block` /
+// `walkable` / `blocker_at` 全是 `&self`，`gen` / `chunks` / `cols` 都是**私有字段**），
+// 也就是说本仓库**无法**在测试里造"横墙 z=-6 缺口 x=+5"这种几何。这里走的是
+// 备选路：`Game::new(seed)` 造世界 → 用只读 `walkable` 扫描，挑出形状对得上的
+// 落点 → 每条用例**先在断言里把地形形状钉住**（形状不成立就红，绝不静默换了个场景）。
+#[cfg(test)]
+mod path_bench_tests {
+    use super::*;
+
+    /// 固定 dt：60 Hz。尺子的"帧"就是这么定义的。
+    const DT: f32 = 1.0 / 60.0;
+    /// 场景上限：超过就算"没走到"
+    const CAP: u32 = 600;
+    /// 跑尺子的世界（与其它 AI 用例同 seed，世界逐格可复现）
+    const SEED: u64 = 0x5EED_2026;
+    /// 尺子用的怪：疾风狼（4.7 格/s，reach 1.9）。选它是因为快——
+    /// 慢怪（史莱姆 2.1）12 格独走就要 460+ 帧，绕行场景会顶到 CAP。
+    const KIND: MonsterKind = MonsterKind::Wolf;
+
+    #[inline]
+    fn free(w: &crate::world::World, x: i32, z: i32) -> bool {
+        w.walkable(x as f32 + 0.5, z as f32 + 0.5)
+    }
+
+    /// 沿起点→目标逐格采样（只用于水平/垂直直线）
+    fn line(w: &crate::world::World, s: (i32, i32), t: (i32, i32)) -> Vec<bool> {
+        let (dx, dz) = ((t.0 - s.0).signum(), (t.1 - s.1).signum());
+        let (mut x, mut z) = s;
+        let mut v = Vec::new();
+        loop {
+            v.push(free(w, x, z));
+            if (x, z) == t {
+                break;
+            }
+            x += dx;
+            z += dz;
+        }
+        v
+    }
+
+    /// 在固定地形上跑一次追击：返回 (用了多少帧, 终点距离)。
+    ///
+    /// 判据说明（**与任务书里的 `< 1.5` 有出入，这里按引擎真实行为定**）：
+    /// `update` 里追击的目标点是**玩家**，而贴身就切 `AiState::Attack`、停在
+    /// `kind.reach() + 0.35`（狼 = 2.25 格）。任何地面怪的 `reach()` 都 ≥ 1.5，
+    /// 所以"距离恒 < 1.5"这条判据在引擎里**永远不成立**（会白跑到 CAP）。
+    /// 这里的"到达"= **进入攻击距离**：`flat_dist <= reach + 0.5`。
+    fn run(s: (i32, i32), t: (i32, i32)) -> (Option<u32>, f32) {
+        let mut g = Game::new(SEED);
+        g.monsters.clear();
+        let sy = g.world.surface_y(s.0 as f32 + 0.5, s.1 as f32 + 0.5);
+        let ty = g.world.surface_y(t.0 as f32 + 0.5, t.1 as f32 + 0.5);
+        let start = vec3(s.0 as f32 + 0.5, sy, s.1 as f32 + 0.5);
+        let target = vec3(t.0 as f32 + 0.5, ty, t.1 as f32 + 0.5);
+        // 目标 = 玩家（`update` 的 prey 就是玩家位置）
+        g.player.pos = target;
+        g.player.dead = false;
+        let mut m = make(KIND, start, 7);
+        m.state = AiState::Chase;
+        m.state_t = 0.0;
+        m.home = start;
+        m.atk_cd = 0.0; // 与 fastrand 的初始化解耦：位置推进不该受随机攻击 CD 影响
+        g.monsters.push(m);
+        let arrive_r = KIND.reach() + 0.5;
+        let mut frames = None;
+        for f in 1..=CAP {
+            update(&mut g, DT);
+            let p = g.monsters[0].pos;
+            if flat_dist(p, target) <= arrive_r {
+                frames = Some(f);
+                break;
+            }
+        }
+        let d = flat_dist(g.monsters[0].pos, target);
+        (frames, d)
+    }
+
+    /// A 无障碍：(−90,89) → (−90,77)，12 格全空直线。
+    #[test]
+    fn path_a_open_field() {
+        let g = Game::new(SEED);
+        let (s, t) = ((-90i32, 89i32), (-90i32, 77i32));
+        let l = line(&g.world, s, t);
+        assert!(l.iter().all(|&f| f), "A 地形前提变了：这条直线本该全程可走（{l:?}）");
+        assert_eq!(l.len(), 13);
+        let (frames, d) = run(s, t);
+        let f = frames.expect("A 无障碍直线必须走到");
+        println!("[path] A={f}");
+        // 物理下界：9.6 格 ÷ 追击速度 ~5.4 格/s ≈ 107 帧（实测值）。留 20% 余量。
+        assert!(f <= 130, "A 无障碍直线慢得离谱（{f} 帧，实测基线 107）");
+        assert!(d <= KIND.reach() + 0.5, "A 终点距离 {d:.2} 超出攻击距离");
+    }
+
+    /// B 线上一格阻挡（自然地形里的独立石头/树桩）：绕一格即可。
+    #[test]
+    fn path_b_single_block() {
+        let g = Game::new(SEED);
+        let (s, t) = ((72i32, 68i32), (72i32, 56i32));
+        let l = line(&g.world, s, t);
+        let blocked: Vec<usize> = (0..l.len()).filter(|&i| !l[i]).collect();
+        assert_eq!(blocked.len(), 1, "B 地形前提变了：本该恰好 1 格阻挡（{blocked:?}）");
+        assert!((3..=9).contains(&blocked[0]), "B 阻挡点必须在中段（{:?}）", blocked[0]);
+        let (frames, _) = run(s, t);
+        let f = frames.expect("B 单格阻挡必须走到");
+        println!("[path] B={f}");
+    }
+
+    /// C 宽墙 + 侧向缺口：直线被一道连续阻挡截断，缺口在线侧 3 格。
+    #[test]
+    fn path_c_wall_with_gap() {
+        let g = Game::new(SEED);
+        let (s, t) = ((74i32, -83i32), (74i32, -95i32));
+        let l = line(&g.world, s, t);
+        let blocked = l.iter().filter(|&&f| !f).count();
+        assert!(blocked >= 1, "C 地形前提变了：直线上本该有阻挡");
+        // 缺口：线侧 3 格那一列在墙行上是可走的，两侧被挡
+        let (gx, gz) = (77i32, -89i32);
+        assert!(free(&g.world, gx, gz), "C 缺口 ({gx},{gz}) 本该可走");
+        assert!(
+            !free(&g.world, gx - 1, gz) && !free(&g.world, gx + 1, gz),
+            "C 缺口两侧本该被挡（那才叫缺口）"
+        );
+        assert!(free(&g.world, 74, -84) && free(&g.world, 74, -88), "C 墙前后本该可走");
+        let (frames, _) = run(s, t);
+        let f = frames.expect("C 墙+缺口必须走到");
+        println!("[path] C={f}");
+    }
+
+    /// D L 形转角：两条直角路线都通、斜线被挡，怪必须先走一段再拐弯。
+    #[test]
+    fn path_d_l_corner() {
+        let g = Game::new(SEED);
+        let ((x, z), t) = ((-85i32, -90i32), (-79i32, -96i32));
+        let vert_first =
+            (1..=6).all(|k| free(&g.world, x, z - k)) && (1..=6).all(|k| free(&g.world, x + k, z - 6));
+        let horz_first =
+            (1..=6).all(|k| free(&g.world, x + k, z)) && (1..=5).all(|k| free(&g.world, x + 6, z - k));
+        let diag_blocked = (1..=5).any(|k| !free(&g.world, x + k, z - k));
+        assert!(vert_first && horz_first, "D 地形前提变了：两条 L 路线本该都可走");
+        assert!(diag_blocked, "D 地形前提变了：斜线本该被挡（不然就不是 L 形）");
+        let (frames, _) = run((x, z), t);
+        let f = frames.expect("D L 形必须走到");
+        println!("[path] D={f}");
+    }
+
+    /// E 长障碍板：直线被 ≥8 格连续阻挡（自然地形里的宽墙/房屋排），只能长绕行。
+    ///
+    /// 任务书里 E 是"死胡同口袋"，自然地形里扫不到这种三面封闭的口袋
+    /// （`World` 又不能写方块），这里用"必须长绕行"的等价压力替代。
+    #[test]
+    fn path_e_wide_wall_detour() {
+        let g = Game::new(SEED);
+        let (s, t) = ((14i32, 37i32), (14i32, 25i32));
+        let l = line(&g.world, s, t);
+        let blocked = l.iter().filter(|&&f| !f).count();
+        assert!(blocked >= 8, "E 地形前提变了：直线上本该有 ≥8 格连续阻挡（实得 {blocked}）");
+        let (frames, _) = run(s, t);
+        let f = frames.expect("E 长绕行必须走到");
+        println!("[path] E={f}");
+    }
+
+    /// 汇总行（一条，`--nocapture` 可见）：改动寻路前后直接对比这一行。
+    #[test]
+    fn path_bench_summary() {
+        let cases = [
+            ("A", ((-90i32, 89i32), (-90i32, 77i32))),
+            ("B", ((72, 68), (72, 56))),
+            ("C", ((74, -83), (74, -95))),
+            ("D", ((-85, -90), (-79, -96))),
+            ("E", ((14, 37), (14, 25))),
+        ];
+        let mut out = String::new();
+        for (name, (s, t)) in cases {
+            let (frames, _) = run(s, t);
+            out.push_str(&format!(" {name}={}", frames.map(|f| f.to_string()).unwrap_or_else(|| "x".into())));
+        }
+        println!("[path]{out} (cap={CAP})");
+    }
+}
