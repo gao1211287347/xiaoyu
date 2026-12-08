@@ -1308,3 +1308,7 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 23:09 lead（北京）: 巡检：线上 200 / FRESH / 磁盘 38G / 内存 4.1G / 246 tests。E5 局内金币商店（7f0e4025）刚起步（src 无未提交改动）。
 23:15 lead（北京）: 巡检：线上 200 / 磁盘 38G / 内存 3.4G。E5 **在写**（`shop.rs`+`mod.rs`+`run.rs` 三个文件已改），当前 4 个编译错属中间态，不碰。
 23:25 lead（北京）: 巡检：线上 200 / 磁盘 38G。E5 编译已过（`shop.rs`+`mod.rs`+`run.rs`+`main.rs` 四个文件在改），测试数待它落定。
+23:36 lead（北京）: 【E5 局内金币商店上线 build 1208-233601 —— **商店三类全齐**】wasm **3054243B**（本地=线上，FRESH）、**258 passed**（246+12）、warning 5、wasm 0 error、verify 99/99。提交 `71fddc4`。
+三个局内增益（本局有效、一局一清、**不进存档**）：战意（本局攻击 +25%，120 金）/ 坚韧（本局生命 +30% 并**立刻补满到新上限**，100 金）/ 急行（本局冷却 -25%，140 金）。面板第三页签「补给」，`start_run`/`end_run` 双清零（单测 `run_start_clears_buffs` 钉住"下一局不白拿"）。
+视觉证据 `/root/preview/shop_buff.png`（414×896）：三页签「强化 / 装备铺 / 补给」、3 行、页脚「本局金币 0 · 补给一局有效，收兵即清空（不存档）」，不压摇杆/技能栏。
+**今晚 22 批里它自己做了 12 条单测且全绿**，含 `buff_atk_actually_applies`、`buff_hp_max_and_refill_immediately`、`buff_cd_applies_on_both_cd_paths`（两条 CD 路径都乘上）、`buff_tab_routes_only_buy_buff`。

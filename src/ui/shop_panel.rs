@@ -669,11 +669,11 @@ fn draw_buff_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
         let Some(def) = buff_row_def(i) else { continue };
         let st = shop::buff_row_state(gold, &g.run_buffs, def.id);
         let (rx, ry, rw, rh) = lay.row_rect(i);
-        // 灰（Poor / 已购）与亮（Ready）两档；已购用金色描字，一眼看出"这条已经有了"
+        // 灰（钱不够 / 本局已购）与亮（现在能买）两档。**已购也要灰** ——
+        // 不然"已经花过钱了"比"现在能买"更显眼，玩家会以为还能再点一次。
         let (bg, fg) = match st {
-            shop::RowState::Poor => (theme::night_soft(), theme::paper_dim()),
+            shop::RowState::Poor | shop::RowState::Max => (theme::night_soft(), theme::paper_dim()),
             shop::RowState::Ready => (theme::night(), theme::paper()),
-            shop::RowState::Max => (theme::night_soft(), theme::gold()),
         };
         draw_rectangle(rx, ry, rw, rh, bg);
 
@@ -737,7 +737,12 @@ pub fn draw(ui: &mut Ui, hud: &ShopHud, g: &Game, lay: &ShopLayout) {
     widgets::pixel_frame(x, y, w, h, theme::night_solid(), theme::ink(), 2.0 * ui.s());
     widgets::corner_marks(x, y, w, h, theme::gold(), 12.0 * ps);
 
-    let title = "魂晶商店 · SHOP";
+    // 标题跟着页签换：补给页卖的是"一局"，别让玩家以为花的是魂晶
+    let title = if hud.tab() == TAB_BUFF {
+        "局内补给 · SUPPLY"
+    } else {
+        "魂晶商店 · SHOP"
+    };
     ptext(ui, title, x + 10.0 * ps, y + 18.0 * ps, f11, theme::gold());
     // 标题右上角余额：补给页花的是**本关金币**，别把两种货币混着显示
     let cnt = if hud.tab() == TAB_BUFF {
