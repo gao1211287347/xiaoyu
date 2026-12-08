@@ -588,6 +588,13 @@ impl Game {
         // E5：**收尾即清补给**（结算面板读的是上面那份快照，与补给无关）。
         // 与 `start_run()` 双向清零：任一条路径漏掉都不会出现"下一局白拿"。
         self.clear_run_buffs();
+
+        // 结局旁白：**第 8 关通关**这一次才播（一次性，靠 `story_end_shown` 记住）。
+        // 文案唯一源 `dialogue::STORY_WIN`；没打通只记 log，不打断玩家。
+        if ev.cleared && self.level >= 8 && !self.story_end_shown {
+            self.story_end_shown = true;
+            self.show_banner("镇魂灯 · 重燃", dialogue::STORY_WIN);
+        }
     }
 
     /// 每帧推进一局（`Game::update` 里调，**在 `player::update` 之前**）：本局时钟 /

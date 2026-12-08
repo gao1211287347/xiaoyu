@@ -1347,3 +1347,6 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 ②**商店**（`ui/shop_panel.rs`）：每行两行制 —— 主行（名字/等级/效果/价格/购买）+ **一句简介**（"抡起来更狠，砍谁都快一点。" / "皮糙肉厚，多挨两刀也能站着。" …共 12 条）+ `→ 升级 +6.0%`；截图 `/root/preview/q_shop2.png`。
 ③**任务指引**（`game/quest.rs` + `ui/quest.rs`，我接线）：**8 步主线链**（`任务 0/8` + 当前步 + 8 个进度点），点卡片展开全表；NPC 台词 4→8 句、`GUIDE_LINES`/`quest_hint` 齐备。截图 `/root/preview/q3_hud.png`。
 **我接线时踩到并修掉一个真 bug**：任务卡布局只按「关卡」按钮（第四颗）算底边 → 卡片落在技能/商店按钮**底下**，被后画的按钮整个盖住（截图里一个像素都看不见）。改成按「整列最下面那颗」（`shop_button_rect`）算，卡片才现形。这条写进代码注释了。
+02:16 lead（北京）: 【关卡开场旁白上线 build 1209-021543】wasm 3072540B（FRESH）、295 tests、warning 5、verify 99/99。提交 `1a1ac9f`。
+横幅现在两行：`第 1 关 · 青草原野` / `灰还没落到这里。草还在动，说明还有活物。`（`dialogue::STORY_OPENINGS` 按关号取，目标秒数改走 log）。截图 `/root/preview/narr.png`。
+02:19 lead（北京）: 巡检：线上 200（1209-021543）/ FRESH / 295 tests / 磁盘 38G / 内存 3.1G。任务卡打磨（ce500b97）刚起步（quest.rs 未改）。
