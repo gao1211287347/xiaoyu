@@ -111,6 +111,80 @@ pub fn npc_lines(kind: NpcKind) -> &'static [&'static str] {
     }
 }
 
+// ─────────────────────────── ②b 扩充台词表（8 句）───────────────────────────
+//
+// 为什么是**新表**而不是把上面 `npc_lines` 直接改成 8 条：
+// `npc_lines` 的 4 句 × `rotate_line` 的 4 周期被老单测 `line_rotation_advances_and_wraps`
+// 钉死了（它断言 0→1→2→3→0 这条序列）。把老表改成 8 条会让那条单测变红，
+// 所以老函数**一个字节都不动**，扩写落在下面这张 8 句表上 ——
+// **前 4 句与原表逐字相同**（下标 0..=3 完全对齐，轮换不会错位），后 4 句是新增剧情。
+
+/// 每位 NPC 的台词条数（扩充后 = 8；老表 `LINES_PER_NPC` 仍是 4，语义是"基础 4 句"）
+pub const NPC_LINES_EXT: usize = 8;
+
+/// 8 句台词表：**前 4 句 = [`npc_lines`] 原样**，后 4 句是新增（同一人设往下讲）。
+pub fn npc_lines_ext(kind: NpcKind) -> &'static [&'static str] {
+    match kind {
+        NpcKind::Smith => &[
+            // ---- 原有 4 句（逐字保留，顺序不动）----
+            "武器拿来。别问价，问就是魂晶。",
+            "灰落进炉子里，火就发绿。绿火也能打。",
+            "你这把刀……哪来的？算了，不问。",
+            "打得再快也是死。可总得有人打。",
+            // ---- 新增 4 句 ----
+            "上一任守灯人的刀，我打过一把。后来他死了。",
+            "钉子是给坟用的，刀是给活人用的。你拿着。",
+            "炉子半夜自己响过。我没敢开门。",
+            "要打就打快点。灰快到我脚边了。",
+        ],
+        NpcKind::Merchant => &[
+            "补满？行。金币放这儿。",
+            "我不问你去哪座塔，你也别问我从哪来。",
+            "上次有人这么着急，再没回来过。",
+            "灰里能捡到东西。真的，我不骗人。",
+            // ---- 新增 4 句 ----
+            "我从第三座塔那边过来的。那边现在没人了。",
+            "你身上有灯味。跟阿婆身上一样。",
+            "魂晶涨价了。不是我贪 —— 是没人再挖了。",
+            "要走就趁天亮。天黑以后路上的东西会数你的脚步。",
+        ],
+        NpcKind::Elder => &[
+            "灯亮着，就别怕。灯要是暗了……你自己知道怎么办。",
+            "你每死一次，灯就亮一分。这话我说了很多年了。",
+            "去塔上看看。看完你就明白了。",
+            "孩子，别记恨灯。它也在烧自己。",
+            // ---- 新增 4 句 ----
+            "灯芯只剩一寸。你数着步走，别数着夜走。",
+            "王座不是椅子，是一口井。坐上去的人往下看。",
+            "上一任守灯人也问过我同样的话。我说：去吧。",
+            "回来的时候，把这盏灯的火带一寸给我看看。",
+        ],
+        NpcKind::Gravekeeper => &[
+            "……",
+            "第七排，第三个。那个人在等你。",
+            "名字？我没有名字。墓碑上也没有。",
+            "你来了，我就少挖一个坑。",
+            // ---- 新增 4 句 ----
+            "坑挖到第七排就够了。再往下是水。",
+            "夜里有人替我填坑。我不问是谁。",
+            "你走路的声音，我听过一次。很久以前。",
+            "灯亮了，我就不用再挖了。",
+        ],
+    }
+}
+
+/// 8 句表的轮换（`cur` = 下次该说第几句）：到头回到 0，不随机。
+pub fn rotate_line_ext(cur: u8, kind: NpcKind) -> u8 {
+    let n = npc_lines_ext(kind).len().max(1);
+    ((cur as usize + 1) % n) as u8
+}
+
+/// 8 句表里第 `i` 句（越界夹到末句，不 panic）—— 给"想直接取一句"的 UI 用。
+pub fn npc_line_at(kind: NpcKind, i: usize) -> &'static str {
+    let l = npc_lines_ext(kind);
+    l[i.min(l.len().saturating_sub(1))]
+}
+
 /// 音高档 0..=3（铁匠 0=180Hz · 守墓人 1=150Hz · 行商 2=320Hz · 村长 3=260Hz）。
 pub fn npc_voice(kind: NpcKind) -> u8 {
     match kind {
@@ -144,6 +218,47 @@ pub fn rotate_line(cur: u8, kind: NpcKind) -> u8 {
     ((cur as usize + 1) % n) as u8
 }
 
+// ─────────────────────── ②c 指引旁白 + 任务提示（"指引做得太少"的补丁）───────────────────────
+
+/// 指引旁白（6 条，**一句话一条**，旁白腔：只说方向与下一步，不解释规则）。
+///
+/// 用法建议：开局/换关/长时间没进展时，按 `guide_line(seq)` 轮播一条。
+/// 长度硬约束 ≤ 34 字（画面上一行放得下，见单测）。
+pub const GUIDE_LINES: [&str; 6] = [
+    "灯芯只剩一寸。往东走，第一座塔在草坡后面。",
+    "打不过就退回来。村里有人肯跟你说话。",
+    "魂晶别攒着。攒着的东西，最后都是别人的。",
+    "死了不算结束 —— 你每死一次，灯就亮一分。",
+    "守住一次村子，再往塔上去。身后空着，前面就不算赢。",
+    "王座上只有一个人。坐上去之前，把该问的都问了。",
+];
+
+/// 第 `seq` 条指引旁白（取模轮播，越界不 panic）。
+pub fn guide_line(seq: usize) -> &'static str {
+    GUIDE_LINES[seq % GUIDE_LINES.len()]
+}
+
+/// 主线每一步的**玩家提示**（`step_id` 1..=8，与 `crate::game::quest` 的 `id` 对齐）。
+///
+/// 与 [`GUIDE_LINES`] 的分工：
+/// * `GUIDE_LINES` = 氛围/方向（旁白腔，随时可播）；
+/// * `quest_hint` = "这一步具体做什么"（任务卡展开、点了任务卡时显示）。
+///
+/// `0` 与越界值给"主线已完成"的那句 —— 永不返回空串（UI 直接贴，不判空）。
+pub fn quest_hint(step_id: u8) -> &'static str {
+    match step_id {
+        1 => "去村口找阿婆说话。她守着灯芯，灯还剩多少只有她知道。",
+        2 => "从传送门进第 1 关：青草原野。打通它，村子才会认你。",
+        3 => "魂晶商店（魂晶 K）买一级强化，价格 60 起的任意一项都算。",
+        4 => "技能面板（技能 C）里解锁第 5 个技能：要星要魂晶，条件写在行上。",
+        5 => "第 3 关是幽暗洞穴。第一个倒下的人还在里面，他不肯闭眼。",
+        6 => "进一局后打开局内补给（商店 · 补给页），买任意一项。",
+        7 => "村口按「守村 G」，撑过全部波次 —— 村血不能掉到 0。",
+        8 => "第 8 关是亡者王座。打穿它，把灯重新点上。",
+        _ => "主线走完了。灯亮着 —— 剩下的路，你自己挑。",
+    }
+}
+
 // ─────────────────────────── ③ 打字机（纯逻辑，可单测）───────────────────────────
 
 /// 默认吐字速度（字/秒）。
@@ -171,8 +286,12 @@ pub struct Talk {
 
 impl Talk {
     /// 开始某一句（`line_i` 越界按句数取模，不 panic）。
+    ///
+    /// 句数取 **8 句扩充表**（[`npc_lines_ext`]）的长度：前 4 句与老表逐字相同，
+    /// 所以老存档/老 `talk_line`（0..=3）显示内容一个字不变；想用到后 4 句，
+    /// 接线侧把 `talk_line` 用 [`rotate_line_ext`] 推就行。
     pub fn start(kind: NpcKind, line_i: usize) -> Self {
-        let n = npc_lines(kind).len();
+        let n = npc_lines_ext(kind).len();
         let line_i = if n == 0 { 0 } else { line_i % n };
         Self {
             kind_npc: kind.index(),
@@ -209,9 +328,9 @@ impl Talk {
         self.full_text().chars().count()
     }
 
-    /// 整句原文
+    /// 整句原文（取 8 句扩充表；前 4 句 = 老表原样）
     pub fn full_text(&self) -> &'static str {
-        let lines = npc_lines(self.kind());
+        let lines = npc_lines_ext(self.kind());
         if lines.is_empty() {
             return "";
         }
@@ -298,6 +417,111 @@ mod tests {
                 assert_ne!(STORY_OPENINGS[i], STORY_OPENINGS[j]);
             }
         }
+    }
+
+    #[test]
+    fn npc_lines_are_eight_and_keep_first_four() {
+        let all = [
+            NpcKind::Smith,
+            NpcKind::Merchant,
+            NpcKind::Elder,
+            NpcKind::Gravekeeper,
+        ];
+        for k in all {
+            let ext = npc_lines_ext(k);
+            assert_eq!(ext.len(), NPC_LINES_EXT, "{:?} 扩充后不是 8 句", k);
+            assert_eq!(NPC_LINES_EXT, 8);
+            // 原有 4 句必须**逐字**留在前 4 位（否则轮换错位、老存档看到别的台词）
+            for i in 0..LINES_PER_NPC {
+                assert_eq!(
+                    ext[i],
+                    npc_lines(k)[i],
+                    "{:?} 第 {} 句被改动了（原文必须原样保留）",
+                    k,
+                    i
+                );
+            }
+            // 新增 4 句不许空、不许与老 4 句重复
+            for i in LINES_PER_NPC..NPC_LINES_EXT {
+                assert!(!ext[i].trim().is_empty(), "{:?} 新增第 {} 句是空的", k, i);
+                for j in 0..ext.len() {
+                    if j != i {
+                        assert_ne!(ext[i], ext[j], "{:?} 第 {} 与 {} 句重复", k, i, j);
+                    }
+                }
+            }
+        }
+        // 8 句轮换：0→1→…→7→0，且老 4 周期仍在里面对齐
+        for k in all {
+            let mut cur: u8 = 0;
+            for want in [1u8, 2, 3, 4, 5, 6, 7, 0] {
+                cur = rotate_line_ext(cur, k);
+                assert_eq!(cur, want, "{:?} 8 句轮换错位", k);
+            }
+            assert_eq!(rotate_line_ext(200, k), 201 % NPC_LINES_EXT as u8);
+        }
+        // `npc_line_at` 越界夹到末句，不 panic
+        assert_eq!(npc_line_at(NpcKind::Elder, 0), npc_lines(NpcKind::Elder)[0]);
+        assert_eq!(
+            npc_line_at(NpcKind::Elder, 999),
+            npc_lines_ext(NpcKind::Elder)[NPC_LINES_EXT - 1]
+        );
+        // 打字机走的是 8 句表：第 5..8 句也吐得完（前 4 句内容不变）
+        for k in all {
+            for i in 0..NPC_LINES_EXT {
+                let mut t = Talk::start(k, i);
+                for _ in 0..120 {
+                    t.advance(0.05);
+                }
+                assert!(t.done, "{:?} 扩充第 {} 句没吐完", k, i);
+                assert_eq!(t.full_text(), npc_lines_ext(k)[i]);
+            }
+            // 老 4 句的内容不许被扩充表顶掉
+            for i in 0..LINES_PER_NPC {
+                assert_eq!(Talk::start(k, i).full_text(), npc_lines(k)[i]);
+            }
+        }
+    }
+
+    #[test]
+    fn quest_hint_is_non_empty_for_every_step() {
+        // 8 步 + 0/越界（"主线完成"那句）全都要有字，UI 直接贴不必判空
+        for id in 0..=9u8 {
+            let h = quest_hint(id);
+            assert!(!h.trim().is_empty(), "step {} 的 quest_hint 是空的", id);
+            assert!(h.chars().count() <= 40, "step {} 的提示过长: {}", id, h);
+        }
+        assert_eq!(quest_hint(0), quest_hint(9), "0 与越界应给同一句收尾");
+        assert_eq!(quest_hint(255), quest_hint(0), "脏 id 不许 panic");
+        // 每一步的提示互不相同（否则看不出"该做下一步了"）
+        for a in 1..=8u8 {
+            for b in (a + 1)..=8u8 {
+                assert_ne!(quest_hint(a), quest_hint(b), "step {} 与 {} 提示重复", a, b);
+            }
+        }
+        // 指引旁白 6 条：非空、≤34 字、不重复、轮播取模
+        assert_eq!(GUIDE_LINES.len(), 6);
+        for (i, s) in GUIDE_LINES.iter().enumerate() {
+            assert!(!s.trim().is_empty(), "第 {} 条指引空", i);
+            assert!(s.chars().count() <= 34, "第 {} 条指引过长: {}", i, s);
+        }
+        for i in 0..GUIDE_LINES.len() {
+            for j in (i + 1)..GUIDE_LINES.len() {
+                assert_ne!(GUIDE_LINES[i], GUIDE_LINES[j], "指引 {} 与 {} 重复", i, j);
+            }
+        }
+        assert_eq!(guide_line(0), GUIDE_LINES[0]);
+        assert_eq!(guide_line(6), GUIDE_LINES[0]);
+        assert_eq!(guide_line(13), GUIDE_LINES[1]);
+        // 与 quest 的步数对齐：每一步都能查到自己的提示
+        for s in crate::game::quest::all() {
+            assert_eq!(s.hint(), quest_hint(s.id));
+        }
+        assert_eq!(
+            crate::game::quest::all().len(),
+            NPC_LINES_EXT,
+            "主线步数与台词表长度都是 8，别各自漂"
+        );
     }
 
     #[test]

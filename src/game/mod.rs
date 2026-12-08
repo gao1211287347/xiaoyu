@@ -27,6 +27,8 @@ mod monster;
 pub mod npc;
 /// 剧情旁白 + NPC 对话文案 + 打字机（纯数据/纯逻辑；UI 只读，见 `dialogue::Talk`）
 pub mod dialogue;
+/// 主线任务链（8 步，纯逻辑、只读 `&Game`、**不进存档**；HUD 卡在 `ui::quest`）
+pub mod quest;
 mod player;
 mod render;
 pub mod run;

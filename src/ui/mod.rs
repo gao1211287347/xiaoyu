@@ -13,6 +13,8 @@ use crate::world::CHUNK;
 
 pub mod bag;
 pub mod levels_panel;
+/// 任务指引卡片（主线 8 步；几何/绘制都在 `ui/quest.rs`）
+pub mod quest;
 pub mod run;
 pub mod siege_build;
 pub mod siege_hud;
@@ -1043,7 +1045,14 @@ impl Ui {
         probe::sec("minimap");
         self.draw_minimap(g);
         probe::sec("quest");
-        self.draw_quest(g);
+        // 主线任务卡：**几何与绘制都在 `ui::quest`**（这里只算 layout + 画 + 处理点开）
+        let qlay = quest::layout(screen_width(), screen_height(), self.s());
+        quest::draw(self, g, &qlay);
+        if let Some(p) = run::click_point() {
+            if qlay.card_hit(p.x, p.y) {
+                quest::toggle_expanded();
+            }
+        }
         probe::sec("strip");
         self.draw_stats_strip(g);
         probe::sec("log");
@@ -1379,20 +1388,6 @@ impl Ui {
             Color::new(0.90, 0.75, 0.25, 0.5 + 0.25 * (self.pulse * 2.0).sin().abs())
         };
         draw_triangle(tip, l, r, col);
-    }
-
-    /// 任务条
-    fn draw_quest(&mut self, g: &Game) {
-        let s = self.s();
-        let (title, desc) = g.quest_text();
-        let w = 200.0 * s;
-        let x = screen_width() - w - 18.0 * s;
-        let y = 16.0 * s + 132.0 * s + 8.0 * s;
-        let h = 50.0 * s;
-        widgets::pixel_frame(x, y, w, h, theme::night(), theme::ink(), 1.5 * s);
-        draw_rectangle(x + 2.0 * s, y + 2.0 * s, 3.0 * s, h - 4.0 * s, theme::gold());
-        self.text(&title, x + 10.0 * s, y + 18.0 * s, 11.0 * s, theme::gold());
-        self.text(&desc, x + 10.0 * s, y + 35.0 * s, 9.0 * s, theme::paper_dim());
     }
 
     /// 战斗数据小条：ATK / 魂晶 / 击杀 —— 让玩家看得到成长

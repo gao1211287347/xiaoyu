@@ -47,6 +47,71 @@ pub fn buff_row_def(i: usize) -> Option<&'static shop::BuffDef> {
     shop::buff_def(i as u8)
 }
 
+// ---------------------------------------------------------------- 简介表（本文件独占）
+//
+// 简介**只属于 UI 的排版层**，所以表放在本文件、不往 `game/shop.rs` 里塞：
+// `shop.rs` 是数据真源（名字/效果/价格/公式），这里只补一句"给玩家看的人话"。
+// 纪律：**一个数字都不许写在这里**（数值全从 `shop.rs` 现算，见 [`level_detail`] /
+// [`gear_price_text`] / [`buff_price_text`]），否则调平衡时会出现"改了公式、简介没改"。
+
+/// 强化 4 行的简介（顺序 = id 顺序 = `shop::SHOP` 顺序）
+pub const SHOP_DESC: [&str; shop::SHOP_SLOTS] = [
+    "抡起来更狠，砍谁都快一点。",
+    "皮糙肉厚，多挨两刀也能站着。",
+    "看准要害，偶尔一刀顶三刀。",
+    "灵台清醒，招式转得更快。",
+];
+
+/// 装备铺 3 行的简介（顺序 = 货位顺序 = `shop::GEAR_LABELS` 顺序）
+pub const GEAR_DESC: [&str; shop::GEAR_SLOTS] = [
+    "铁匠打的货，品质看运气。",
+    "硬撑一口气，少掉不少血。",
+    "指头上一点巧劲，出手更快。",
+];
+
+/// 补给 3 行的简介（顺序 = id 顺序 = `shop::BUFFS` 顺序）
+pub const BUFF_DESC: [&str; shop::BUFF_SLOTS] = [
+    "这一局先爽了再说。",
+    "命硬这一局，倒下算我输。",
+    "脚底抹油，冷却转得快。",
+];
+
+/// 强化第 `i` 行的简介（越界给空串，绝不 panic —— 绘制循环直接 `&str`）
+pub fn row_desc(i: usize) -> &'static str {
+    SHOP_DESC.get(i).copied().unwrap_or("")
+}
+
+/// 装备铺第 `slot` 行的简介（越界给空串）
+pub fn gear_desc(slot: u8) -> &'static str {
+    GEAR_DESC.get(slot as usize).copied().unwrap_or("")
+}
+
+/// 补给第 `i` 行的简介（越界给空串）
+pub fn buff_desc(i: usize) -> &'static str {
+    BUFF_DESC.get(i).copied().unwrap_or("")
+}
+
+/// 强化行简介右侧那一小截"详情"：`现在 +6.0% → 升级 +12.0%`（满级给「已封顶」）。
+///
+/// **两个数都是从 `game::shop` 现算的**：当前值 = `shop::bonus_text(levels, id)`，
+/// 下一级 = 把这一条 +1 之后喂给同一个函数。UI 里没有任何 `0.06` / `6%` 这类字面量。
+pub fn level_detail(levels: &[u8; shop::SHOP_SLOTS], id: u8) -> String {
+    let i = id as usize;
+    let lv = levels.get(i).copied().unwrap_or(shop::SHOP_MAX_LV);
+    if lv >= shop::SHOP_MAX_LV {
+        return "已封顶".to_string();
+    }
+    let mut nxt = *levels;
+    if let Some(slot) = nxt.get_mut(i) {
+        *slot = lv + 1;
+    }
+    format!(
+        "{} → 升级 {}",
+        shop::bonus_text(levels, id),
+        shop::bonus_text(&nxt, id)
+    )
+}
+
 /// `Tab` 键的循环目标：0 → 1 → 2 → 0（三个页签都要能到，`% TABS.len()` 永不出界）
 pub fn next_tab(cur: u8) -> u8 {
     (cur % TABS.len() as u8 + 1) % TABS.len() as u8
@@ -56,6 +121,18 @@ pub fn next_tab(cur: u8) -> u8 {
 const BOTTOM_RESERVE: f32 = 47.0;
 /// 顶边下限（不压角色面板/小地图那条带）
 const TOP_MIN: f32 = 26.0;
+/// 页脚（"魂晶 x · 下一级共需 y"）占的高度（ps）。行区高度按它算，绝不许页脚骑到行上。
+pub const FOOT_H: f32 = 28.0;
+/// 行高下限（ps）：**两行**（主行 10px + 简介 9px）也要按得下、不叠字
+const MIN_ROW_H: f32 = 30.0;
+/// 行高上限（ps）：两行小字再多就是浪费，留着给下面的技能栏
+const MAX_ROW_H: f32 = 48.0;
+/// 面板**最多**显示几行；货位再多就进滚动区（现在 4 行，所以永远"刚好装下"）
+pub const MAX_VISIBLE_ROWS: usize = 6;
+/// 滚动条宽度（ps）：细到不抢视线，但手指点箭头够得着
+pub const SCROLL_W: f32 = 6.0;
+/// 滚动条上下箭头的高度（ps）
+pub const ARROW_H: f32 = 14.0;
 /// 开面板后的点击穿透保护窗口（秒）。0.15 足够跨过"同一帧注入的按下+抬起"。
 const CLICK_THROUGH_GUARD: f64 = 0.15;
 /// 购买按钮宽度（ps 单位）：`差 40 晶` / `已满级` 这两条最长文案要放得下
@@ -256,6 +333,9 @@ pub struct ShopLayout {
     pub rect: (f32, f32, f32, f32),
     pub ps: f32,
     pub row_h: f32,
+    /// 滚动偏移（**逻辑首行号**）。`layout()` 永远给 0；`ShopHud` 用 [`ShopLayout::with_scroll`]
+    /// 带进来一份"滚过的"副本再喂给 `point_action`，于是命中判定不用多一个参数。
+    pub scroll: usize,
 }
 
 pub fn layout(sw: f32, sh: f32, s: f32) -> ShopLayout {
@@ -275,10 +355,13 @@ pub fn layout(sw: f32, sh: f32, s: f32) -> ShopLayout {
     }
     .max(260.0 * ps);
     let h_avail = (bottom - top).max(160.0 * ps);
-    // 4 行 + 标题带 28ps + 页签条 30ps + 页脚 28ps；行距按可用高度压缩，但**下限 28ps**（手指能按）
-    let chrome = (HEAD_H + TAB_H + 28.0) * ps;
-    let row_h = ((h_avail - chrome) / ROWS as f32).clamp(28.0 * ps, 40.0 * ps);
-    let h = (row_h * ROWS as f32 + chrome).min(h_avail);
+    // 标题带 + 页签条 + 页脚；**行区高度按"最多显示几行"算**，超出的行进滚动区
+    let chrome = (HEAD_H + TAB_H + FOOT_H) * ps;
+    let n_vis = ROWS.min(MAX_VISIBLE_ROWS).max(1);
+    // 两行行高（主行 + 简介）：可用高度够就 48ps（竖屏实测 414×896 拿到 48），
+    // 挤的时候压到 30ps 下限（两行 10px+9px 仍不叠字），**永不低于 30ps**（手指能按）。
+    let row_h = ((h_avail - chrome) / n_vis as f32).clamp(MIN_ROW_H * ps, MAX_ROW_H * ps);
+    let h = (row_h * n_vis as f32 + chrome).min(h_avail);
     let x = (sw - w) * 0.5;
     // 竖直居中，但**必须落在 [top, bottom-h] 里**（居中优先，不允许出界）
     let y = ((sh - h) * 0.5 - 6.0 * ps).clamp(top, (bottom - h).max(top));
@@ -286,24 +369,56 @@ pub fn layout(sw: f32, sh: f32, s: f32) -> ShopLayout {
         rect: (x, y, w, h),
         ps,
         row_h,
+        scroll: 0,
     }
 }
 
 impl ShopLayout {
+    /// 滚到这个偏移上的一份副本（几何不变，只换 `scroll`）。
+    ///
+    /// 为什么放这里而不是给 `point_action` 加参数：`point_action` / `buff_point_action`
+    /// 是对外签名（`ui/mod.rs` 与单测都按原样调），滚动偏移走"布局副本"就等于**零签名改动**。
+    pub fn with_scroll(&self, scroll: usize) -> Self {
+        let mut c = *self;
+        c.scroll = scroll;
+        c
+    }
     /// 行区顶边（标题带 + 页签条之下）。两页共用，切页签行位置不跳。
     pub fn rows_top(&self) -> f32 {
         self.rect.1 + (HEAD_H + TAB_H) * self.ps
     }
-    /// 第 `i` 行（0..4）矩形。**两页共用同一份几何**（装备铺只有前 3 行）。
-    pub fn row_rect(&self, i: usize) -> (f32, f32, f32, f32) {
+    /// 行区能装下几行（1..=ROWS）。装不下就出现滚动条 + 箭头。
+    pub fn visible_rows(&self) -> usize {
+        let chrome = (HEAD_H + TAB_H + FOOT_H) * self.ps;
+        let area = (self.rect.3 - chrome).max(self.row_h * 0.5);
+        // +1e-3 吃掉浮点误差（`h = row_h*n + chrome` 再减回 `chrome` 可能差 1ulp）
+        let n = ((area / self.row_h.max(1e-3)) + 1e-3).floor().max(1.0) as usize;
+        n.clamp(1, ROWS)
+    }
+    /// 这一页的滚动视图（`total` = 该页行数；`visible` 来自几何）
+    pub fn scroll_view(&self, total: usize) -> ScrollView {
+        ScrollView::new(total, self.visible_rows()).at(self.scroll)
+    }
+    /// 第 `slot` 个**屏幕行槽**的矩形（0 = 行区最上面那一格）。**两页共用同一份几何**
+    /// （装备铺/补给只有前 3 行）。注意：这是**槽位**，不是逻辑行号 ——
+    /// 滚动偏移只在 [`ShopLayout::hit_row`] / [`ShopLayout::hit_buy`] 里加回来。
+    pub fn row_rect(&self, slot: usize) -> (f32, f32, f32, f32) {
         let (x, _, w, _) = self.rect;
         let pad = 8.0 * self.ps;
         (
             x + pad,
-            self.rows_top() + i as f32 * self.row_h,
+            self.rows_top() + slot as f32 * self.row_h,
             w - pad * 2.0,
             self.row_h - 2.0 * self.ps,
         )
+    }
+    /// 行内**主行**（名字/等级/效果/价格）的文字基线
+    pub fn main_base(&self, ry: f32, rh: f32) -> f32 {
+        ry + rh * 0.42
+    }
+    /// 行内**简介小字**那一行的基线（第二行）
+    pub fn desc_base(&self, ry: f32, rh: f32) -> f32 {
+        ry + rh * 0.86
     }
     /// 第 `i` 个页签（0 强化 / 1 装备铺）的矩形（命中与绘制同一份几何）。
     pub fn tab_rect(&self, i: usize) -> (f32, f32, f32, f32) {
@@ -342,22 +457,84 @@ impl ShopLayout {
         let (x, y, w, h) = self.rect;
         px >= x && px <= x + w && py >= y && py <= y + h
     }
-    /// 这个点落在第几行（行内空白 / 按钮都算）
+    /// 滚动条轨道（**行区右侧那条细缝里**，宽度只用面板内边距，绝不压行文字）
+    pub fn track_rect(&self) -> (f32, f32, f32, f32) {
+        let (x, _, w, _) = self.rect;
+        let pad = 8.0 * self.ps;
+        let top = self.rows_top();
+        let bottom = top + self.visible_rows() as f32 * self.row_h - 2.0 * self.ps;
+        (
+            x + w - pad + 1.0 * self.ps,
+            top,
+            SCROLL_W * self.ps,
+            (bottom - top).max(2.0 * self.ps),
+        )
+    }
+    /// 滚动条上（`dir = 0`）/ 下（`dir = 1`）箭头
+    pub fn arrow_rect(&self, dir: usize) -> (f32, f32, f32, f32) {
+        let (tx, ty, tw, th) = self.track_rect();
+        // 箭头比轨道宽一点（手指按得着），但仍在面板内边距里
+        let grow = 2.0 * self.ps;
+        let ah = (ARROW_H * self.ps).min(th * 0.5);
+        // 只往**左**长（往右长就顶出面板边框了 —— 单测 `scrollbar_hidden_when_fits` 钉这一条）
+        let x = tx - grow;
+        let w = tw + grow;
+        if dir == 0 {
+            (x, ty, w, ah)
+        } else {
+            (x, ty + th - ah, w, ah)
+        }
+    }
+    /// 点在哪个箭头上（`-1` 上 / `+1` 下）。**不需要滚动时两颗箭头都不存在**
+    /// （不画也不可点 —— 否则会出现"面板明明装得下，点空白处却滚了一下"的幽灵操作）。
+    pub fn hit_arrow(&self, view: &ScrollView, px: f32, py: f32) -> Option<i32> {
+        if !view.needs_scroll() {
+            return None;
+        }
+        for (dir, sign) in [(0usize, -1i32), (1usize, 1i32)] {
+            let (ax, ay, aw, ah) = self.arrow_rect(dir);
+            if px >= ax && px <= ax + aw && py >= ay && py <= ay + ah {
+                return Some(sign);
+            }
+        }
+        None
+    }
+    /// 滑块（拇指）矩形；不需要滚动时 `None`（= 整条滚动条不画）
+    pub fn thumb_rect(&self, view: &ScrollView) -> Option<(f32, f32, f32, f32)> {
+        if !view.needs_scroll() {
+            return None;
+        }
+        let (tx, ty, tw, th) = self.track_rect();
+        let ah = (ARROW_H * self.ps).min(th * 0.5);
+        let span = (th - ah * 2.0).max(1.0);
+        let total = view.total.max(1) as f32;
+        let thumb_h = (span * view.visible as f32 / total).clamp(10.0 * self.ps, span);
+        let max_off = view.max_offset().max(1) as f32;
+        let off = (view.offset.min(view.max_offset())) as f32 / max_off;
+        Some((tx, ty + ah + (span - thumb_h) * off, tw, thumb_h))
+    }
+    /// 这个点落在第几**逻辑行**（行内空白 / 按钮都算；槽位 + 滚动偏移）
     pub fn hit_row(&self, px: f32, py: f32) -> Option<usize> {
         if !self.covers(px, py) {
             return None;
         }
-        (0..ROWS).find(|i| {
-            let (rx, ry, rw, rh) = self.row_rect(*i);
-            px >= rx && px <= rx + rw && py >= ry && py <= ry + rh
-        })
+        let view = self.scroll_view(ROWS);
+        (0..view.visible)
+            .find(|s| {
+                let (rx, ry, rw, rh) = self.row_rect(*s);
+                px >= rx && px <= rx + rw && py >= ry && py <= ry + rh
+            })
+            .and_then(|s| view.row_at(s))
     }
-    /// 这个点是否落在第 `i` 行的**购买按钮**上（购买的唯一命中区）
+    /// 这个点是否落在第 `i` 行的**购买按钮**上（购买的唯一命中区；返回**逻辑行号**）
     pub fn hit_buy(&self, px: f32, py: f32) -> Option<usize> {
-        (0..ROWS).find(|i| {
-            let (bx, by, bw, bh) = self.buy_rect(*i);
-            px >= bx && px <= bx + bw && py >= by && py <= by + bh
-        })
+        let view = self.scroll_view(ROWS);
+        (0..view.visible)
+            .find(|s| {
+                let (bx, by, bw, bh) = self.buy_rect(*s);
+                px >= bx && px <= bx + bw && py >= by && py <= by + bh
+            })
+            .and_then(|s| view.row_at(s))
     }
     pub fn row_center(&self, i: usize) -> (f32, f32) {
         let (rx, ry, rw, rh) = self.row_rect(i);
@@ -369,6 +546,63 @@ impl ShopLayout {
     }
 }
 
+/// 一页的滚动视图（**纯数据，零 GPU 依赖**，单测直接喂数验"夹住/翻页/装得下就不滚"）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollView {
+    /// 这一页一共几行（强化 4 / 装备铺 3 / 补给 3）
+    pub total: usize,
+    /// 屏幕一次能装几行
+    pub visible: usize,
+    /// 起始逻辑行号（0..=max_offset）
+    pub offset: usize,
+}
+
+impl ScrollView {
+    pub fn new(total: usize, visible: usize) -> Self {
+        let visible = visible.max(1).min(total.max(1));
+        Self {
+            total,
+            visible,
+            offset: 0,
+        }
+    }
+    pub fn max_offset(&self) -> usize {
+        self.total.saturating_sub(self.visible)
+    }
+    /// 需要滚动条/箭头吗（行数装得下就是 `false` —— 那时整条都不画）
+    pub fn needs_scroll(&self) -> bool {
+        self.total > self.visible
+    }
+    /// 夹到 `0..=max_offset`（脏值绝不越界，也绝不 panic）
+    pub fn at(mut self, off: usize) -> Self {
+        self.offset = off.min(self.max_offset());
+        self
+    }
+    /// 逐行滚（滚轮 / 箭头：`-1` 上一行 / `+1` 下一行）
+    pub fn scrolled(self, delta: i32) -> Self {
+        let off = (self.offset as i32 + delta).clamp(0, self.max_offset().min(i32::MAX as usize) as i32);
+        self.at(off.max(0) as usize)
+    }
+    /// 翻页滚（一屏 - 1 行，留一行做视线锚点）
+    pub fn paged(self, dir: i32) -> Self {
+        let step = (self.visible as i32 - 1).max(1);
+        self.scrolled(dir * step)
+    }
+    /// 槽位 → 逻辑行号（滚出可见区的槽位给 `None`）
+    pub fn row_at(&self, slot: usize) -> Option<usize> {
+        if slot >= self.visible {
+            return None;
+        }
+        let r = self.offset + slot;
+        (r < self.total).then_some(r)
+    }
+    /// 逻辑行号 → 槽位（不在可见区给 `None`）
+    pub fn slot_of(&self, row: usize) -> Option<usize> {
+        let s = row.checked_sub(self.offset)?;
+        (s < self.visible && row < self.total).then_some(s)
+    }
+}
+
 /// 面板状态（UI 自己的开关 + 页签，**都不进存档**）。
 pub struct ShopHud {
     open: bool,
@@ -377,6 +611,9 @@ pub struct ShopHud {
     opened_at: f64,
     /// 当前页签：0 强化 / 1 装备铺（`TABS` 下标）。**纯会话内状态**，不写存档。
     tab: u8,
+    /// 当前页的滚动偏移（逻辑首行号）。同样是**会话内状态**，不进存档。
+    /// 现在每页 3~4 行、面板一次装得下 → 恒为 0；货位一多就靠它翻页（机制先做好）。
+    scroll: usize,
 }
 
 impl Default for ShopHud {
@@ -385,6 +622,7 @@ impl Default for ShopHud {
             open: false,
             opened_at: 0.0,
             tab: TAB_ENHANCE,
+            scroll: 0,
         }
     }
 }
@@ -397,6 +635,26 @@ impl ShopHud {
     pub fn tab(&self) -> u8 {
         self.tab
     }
+    /// 当前滚动偏移（逻辑首行号）
+    pub fn scroll(&self) -> usize {
+        self.scroll
+    }
+    /// 当前页**一共几行**（强化 4 / 装备铺 3 / 补给 3）
+    pub fn tab_rows(&self) -> usize {
+        match self.tab {
+            TAB_GEAR => GEAR_ROWS,
+            TAB_BUFF => BUFF_ROWS,
+            _ => ROWS,
+        }
+    }
+    /// 当前页的滚动视图（几何决定"一次能装几行"，页签决定"一共几行"）
+    pub fn view(&self, lay: &ShopLayout) -> ScrollView {
+        ScrollView::new(self.tab_rows(), lay.visible_rows()).at(self.scroll)
+    }
+    /// 滚一下并夹住（滚轮 / 箭头 / 单测都走这一条）
+    pub fn scroll_by(&mut self, lay: &ShopLayout, delta: i32) {
+        self.scroll = self.view(lay).scrolled(delta).offset;
+    }
     /// 切页签（**只翻页签，不动 `open`/`opened_at`**）：越界值夹到 0..=1，绝不 panic。
     ///
     /// 「切页签不重置面板开合」是单测 `tab_switch_keeps_state` 钉的硬约束：
@@ -404,6 +662,8 @@ impl ShopHud {
     /// 就白送一次 0.15s 的点击穿透保护（手感像"点了没反应"）。
     pub fn set_tab(&mut self, tab: u8) {
         self.tab = tab.min(TABS.len() as u8 - 1);
+        // 换页签 = 换一批货，滚动回到顶部（否则从补给页带着 offset 3 回强化页会"第一行不见了"）
+        self.scroll = 0;
     }
     /// `Tab` 键：三个页签循环切（强化 → 装备铺 → 补给 → 强化）
     pub fn toggle_tab(&mut self) {
@@ -415,6 +675,7 @@ impl ShopHud {
             self.opened_at = get_time();
             // 每次开面板都从"强化"页开始（页签是会话内小状态，不该跨开关记忆）
             self.tab = TAB_ENHANCE;
+            self.scroll = 0;
         }
     }
     pub fn close(&mut self) {
@@ -464,7 +725,19 @@ impl ShopHud {
             }
             return;
         }
+        // 滚轮：一次滚一行（触屏/桌面同一套；面板装得下时 `scrolled()` 自己夹成 0，不会动）
+        let wheel = mouse_wheel().1;
+        if wheel != 0.0 && self.view(lay).needs_scroll() {
+            self.scroll_by(lay, if wheel < 0.0 { 1 } else { -1 });
+        }
+        // 所有命中判定都用"滚过的那份布局"（`point_action` 签名不变，偏移随布局走）
+        let lay = &lay.with_scroll(self.scroll);
         let Some(p) = click_point() else { return };
+        // 滚动条箭头：**只滚动，不购买、不关面板**（面板内点击仍在模态里）
+        if let Some(dir) = lay.hit_arrow(&self.view(lay), p.x, p.y) {
+            self.scroll_by(lay, dir);
+            return;
+        }
         // 补给页取的是另一个参数集（金币 + 局内位图），几何/页签/关闭的判定共用
         let act = if self.tab == TAB_BUFF {
             buff_point_action(lay, gold, buffs, p.x, p.y)
@@ -529,27 +802,132 @@ fn draw_tabs(ui: &mut Ui, lay: &ShopLayout, cur: u8, f10: f32) {
     }
 }
 
-/// 画「强化」页（4 行：名字/等级 · 效果 · 当前加成 · 价格 + 购买）。
+/// 右侧那颗价格/缺口小字（主行基线）。返回它**左边那条线** ——
+/// 主行里的"效果 / 当前加成"绝不越过这条线（越了就是叠字）。
+fn draw_price(ui: &Ui, lay: &ShopLayout, slot: usize, base: f32, txt: &str, ready: bool, f9: f32) -> f32 {
+    let ps = lay.ps;
+    let (bx, _, _, _) = lay.buy_rect(slot);
+    let cw = pwid(ui, txt, f9);
+    let right_edge = bx - cw - 8.0 * ps;
+    ptext(
+        ui,
+        txt,
+        right_edge,
+        base,
+        f9,
+        if ready { theme::gold() } else { theme::paper_dim() },
+    );
+    right_edge
+}
+
+/// 购买按钮（灰/亮两档，`ready` 只由 `shop::*_row_state` 决定 —— UI 不自己判一套）
+fn draw_buy(ui: &Ui, lay: &ShopLayout, slot: usize, label: &str, ready: bool, f9: f32) {
+    let ps = lay.ps;
+    let (bx, by, bw, bh) = lay.buy_rect(slot);
+    let (fill, edge, bfg) = if ready {
+        (theme::gold_dark(), theme::gold(), theme::paper())
+    } else {
+        (theme::night_soft(), theme::gold_dark(), theme::paper_dim())
+    };
+    widgets::pixel_frame(bx, by, bw, bh, fill, edge, 1.0 * ps);
+    let lw = pwid(ui, label, f9);
+    // 按钮现在横跨主行 + 简介两行，文字按**整颗按钮**竖直居中（不是按某一行）
+    ptext(ui, label, bx + (bw - lw) * 0.5, by + bh * 0.60, f9, bfg);
+}
+
+/// 第二行：**简介小字**（左）+ 详情（右，可选）。
+///
+/// 详情塞不下就整段省掉 —— 简介永远先画（用户要的那句"这东西是干嘛的"不许被挤掉）。
+fn draw_desc_line(
+    ui: &Ui,
+    lay: &ShopLayout,
+    slot: usize,
+    ry: f32,
+    rh: f32,
+    desc: &str,
+    detail: Option<&str>,
+    f9: f32,
+) {
+    let ps = lay.ps;
+    let (rx, _, _, _) = lay.row_rect(slot);
+    let (bx, _, _, _) = lay.buy_rect(slot);
+    let base = lay.desc_base(ry, rh);
+    let dx = rx + 6.0 * ps;
+    let dw = pwid(ui, desc, f9);
+    ptext(ui, desc, dx, base, f9, theme::paper_dim());
+    if let Some(dt) = detail {
+        let limit = bx - 6.0 * ps; // 按钮横跨两行，详情只能停在它左边
+        let tw = pwid(ui, dt, f9);
+        if dx + dw + 6.0 * ps + tw <= limit {
+            ptext(ui, dt, limit - tw, base, f9, theme::gold_dark());
+        }
+    }
+}
+
+/// 细滚动条 + 上下箭头（**只在装不下时才画**；装得下就一条线都不出现）
+fn draw_scrollbar(ui: &Ui, lay: &ShopLayout, view: ScrollView) {
+    let _ = ui;
+    if !view.needs_scroll() {
+        return;
+    }
+    let ps = lay.ps;
+    let (tx, ty, tw, th) = lay.track_rect();
+    draw_rectangle(tx, ty, tw, th, theme::night_soft());
+    // 箭头用像素三角画（不赌字体里有没有 ▲▼ 这两个字形）
+    for dir in [0usize, 1usize] {
+        let (ax, ay, aw, ah) = lay.arrow_rect(dir);
+        let cx = ax + aw * 0.5;
+        let cy = ay + ah * 0.5;
+        let t = (aw * 0.30).max(2.0 * ps);
+        if dir == 0 {
+            draw_triangle(
+                vec2(cx, cy - t),
+                vec2(cx + t, cy + t),
+                vec2(cx - t, cy + t),
+                theme::gold(),
+            );
+        } else {
+            draw_triangle(
+                vec2(cx, cy + t),
+                vec2(cx + t, cy - t),
+                vec2(cx - t, cy - t),
+                theme::gold(),
+            );
+        }
+    }
+    if let Some((sx, sy, sw2, sh2)) = lay.thumb_rect(&view) {
+        draw_rectangle(sx, sy, sw2, sh2, theme::gold_dark());
+    }
+}
+
+/// 画「强化」页（每行两排：名字/等级 · 效果 · 当前加成 · 价格 + 购买 / 下面是简介 + "现在 → 升级"）。
 fn draw_enhance_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
     let ps = lay.ps;
-    for i in 0..ROWS {
+    let view = lay.scroll_view(ROWS);
+    for slot in 0..view.visible {
+        let Some(i) = view.row_at(slot) else { continue };
         let Some(def) = row_def(i) else { continue };
         let lv = g.shop.get(i).copied().unwrap_or(0);
         let st = shop::row_state(g.player.shards, &g.shop, def.id);
-        let (rx, ry, rw, rh) = lay.row_rect(i);
-        let (bg, fg) = match st {
-            shop::RowState::Poor => (theme::night_soft(), theme::paper_dim()),
-            shop::RowState::Ready => (theme::night(), theme::paper()),
-            shop::RowState::Max => (theme::night_soft(), theme::gold()),
+        let (rx, ry, rw, rh) = lay.row_rect(slot);
+        let ready = matches!(st, shop::RowState::Ready);
+        let fg = match st {
+            shop::RowState::Poor => theme::paper_dim(),
+            shop::RowState::Ready => theme::paper(),
+            shop::RowState::Max => theme::gold(),
         };
-        draw_rectangle(rx, ry, rw, rh, bg);
+        draw_rectangle(
+            rx,
+            ry,
+            rw,
+            rh,
+            if ready { theme::night() } else { theme::night_soft() },
+        );
 
-        let base = ry + rh * 0.72;
-        let (bx, by, bw, bh) = lay.buy_rect(i);
-        // 右侧预留：价格/状态那一截 + 与按钮的间距（两处都按量出来的宽算，绝不叠字）
+        // —— 主行 ——
+        let base = lay.main_base(ry, rh);
         let ptxt = price_text(st, g.player.shards, &g.shop, def.id);
-        let chip_w = pwid(ui, &ptxt, f9);
-        let right_edge = bx - chip_w - 8.0 * ps;
+        let right_edge = draw_price(ui, lay, slot, base, &ptxt, ready, f9);
 
         // ① 名字 + 等级（固定列宽：四行名字对齐）
         let head = format!("{} Lv.{}/{}", def.name, lv, shop::SHOP_MAX_LV);
@@ -557,10 +935,9 @@ fn draw_enhance_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32)
         let head_w = pwid(ui, &head, f10);
         // ② 效果 → ③ 当前加成（塞不下就整段省掉，绝不与右边的价格叠字）
         let mut tx = rx + 6.0 * ps + head_w + 8.0 * ps;
-        let effect = def.effect;
-        let ew = pwid(ui, effect, f9);
+        let ew = pwid(ui, def.effect, f9);
         if tx + ew < right_edge - 4.0 * ps {
-            ptext(ui, effect, tx, base, f9, theme::paper_dim());
+            ptext(ui, def.effect, tx, base, f9, theme::paper_dim());
             tx += ew + 8.0 * ps;
         }
         let cur = format!("当前 {}", shop::bonus_text(&g.shop, def.id));
@@ -569,30 +946,16 @@ fn draw_enhance_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32)
             ptext(ui, &cur, tx, base, f9, theme::gold_dark());
         }
 
-        // ④ 右侧：价格/缺口 + 购买按钮（灰/亮由 `shop::row_state` 决定，UI 不自己再判一套）
-        ptext(
-            ui,
-            &ptxt,
-            right_edge,
-            base,
-            f9,
-            match st {
-                shop::RowState::Ready => theme::gold(),
-                _ => theme::paper_dim(),
-            },
-        );
-        let (fill, edge, bfg) = match st {
-            shop::RowState::Ready => (theme::gold_dark(), theme::gold(), theme::paper()),
-            _ => (theme::night_soft(), theme::gold_dark(), theme::paper_dim()),
-        };
-        widgets::pixel_frame(bx, by, bw, bh, fill, edge, 1.0 * ps);
-        let label = buy_text(st);
-        let lw = pwid(ui, label, f9);
-        ptext(ui, label, bx + (bw - lw) * 0.5, by + bh * 0.72, f9, bfg);
+        // —— 第二行：简介 + 详情（两个数都从 `game::shop` 现算）——
+        let detail = level_detail(&g.shop, def.id);
+        draw_desc_line(ui, lay, slot, ry, rh, row_desc(i), Some(&detail), f9);
+
+        // ④ 购买按钮（灰/亮由 `shop::row_state` 决定）
+        draw_buy(ui, lay, slot, buy_text(st), ready, f9);
     }
 }
 
-/// 画「装备铺」页（3 行：货位 · 品质 · 说明 · 价格 + 购买）。
+/// 画「装备铺」页（每行两排：货位·品质 · 价格 + 购买 / 下面是简介 + "随机词条"）。
 ///
 /// 品质色走 `Item::quality_color`（与背包/掉落的装备颜色**同一处**配色），
 /// 这样"商店里紫色 = 史诗 = 背包里紫色"不会跑偏。
@@ -600,21 +963,25 @@ fn draw_gear_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
     let ps = lay.ps;
     let lv8 = g.player.level.min(u8::MAX as u32) as u8;
     let offers = shop::gear_offers(lv8);
-    for i in 0..GEAR_ROWS {
-        let o = offers[i];
+    let view = lay.scroll_view(GEAR_ROWS);
+    for slot in 0..view.visible {
+        let Some(i) = view.row_at(slot) else { continue };
+        let Some(o) = offers.get(i).copied() else { continue };
         let st = shop::gear_row_state(g.player.shards, o.slot, lv8);
-        let (rx, ry, rw, rh) = lay.row_rect(i);
-        let bg = match st {
-            shop::RowState::Ready => theme::night(),
-            _ => theme::night_soft(),
-        };
-        draw_rectangle(rx, ry, rw, rh, bg);
+        let (rx, ry, rw, rh) = lay.row_rect(slot);
+        let ready = matches!(st, shop::RowState::Ready);
+        draw_rectangle(
+            rx,
+            ry,
+            rw,
+            rh,
+            if ready { theme::night() } else { theme::night_soft() },
+        );
 
-        let base = ry + rh * 0.72;
-        let (bx, by, bw, bh) = lay.buy_rect(i);
+        // —— 主行 ——
+        let base = lay.main_base(ry, rh);
         let ptxt = gear_price_text(st, o.price, g.player.shards);
-        let chip_w = pwid(ui, &ptxt, f9);
-        let right_edge = bx - chip_w - 8.0 * ps;
+        let _right_edge = draw_price(ui, lay, slot, base, &ptxt, ready, f9);
 
         // ① 货位 · 品质（品质色）
         let head = format!("{} · {}", o.label, crate::game::Item::quality_name_of(o.quality));
@@ -626,62 +993,42 @@ fn draw_gear_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
             f10,
             crate::game::Item::quality_color(o.quality),
         );
-        let head_w = pwid(ui, &head, f10);
-        // ② 一句话说明（塞不下就整段省掉，绝不与价格叠字）
-        let hint = "随机词条";
-        let hw = pwid(ui, hint, f9);
-        let tx = rx + 6.0 * ps + head_w + 8.0 * ps;
-        if tx + hw < right_edge - 4.0 * ps {
-            ptext(ui, hint, tx, base, f9, theme::paper_dim());
-        }
 
-        // ③ 价格/缺口 + 购买按钮（灰/亮由 `shop::gear_row_state` 决定）
-        ptext(
-            ui,
-            &ptxt,
-            right_edge,
-            base,
-            f9,
-            match st {
-                shop::RowState::Ready => theme::gold(),
-                _ => theme::paper_dim(),
-            },
-        );
-        let (fill, edge, bfg) = match st {
-            shop::RowState::Ready => (theme::gold_dark(), theme::gold(), theme::paper()),
-            _ => (theme::night_soft(), theme::gold_dark(), theme::paper_dim()),
-        };
-        widgets::pixel_frame(bx, by, bw, bh, fill, edge, 1.0 * ps);
-        let label = gear_buy_text(st);
-        let lw = pwid(ui, label, f9);
-        ptext(ui, label, bx + (bw - lw) * 0.5, by + bh * 0.72, f9, bfg);
+        // —— 第二行：简介 + "随机词条" ——
+        draw_desc_line(ui, lay, slot, ry, rh, gear_desc(o.slot), Some("随机词条"), f9);
+        draw_buy(ui, lay, slot, gear_buy_text(st), ready, f9);
     }
 }
 
-/// 画「补给」页（3 行：名字 · 效果 · 价格/缺口 + 购买/已购）。
+/// 画「补给」页（每行两排：名字 · 效果 · 价格/缺口 + 购买/已购 / 下面是简介 + "一局一次"）。
 ///
 /// 与前两页的两点不同：价格单位是**金**（本关金币），`已购` 是**局内**状态
 /// （一局结束就清，所以这里读的是 `g.run_buffs`，不是任何存档字段）。
 fn draw_buff_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
     let ps = lay.ps;
     let gold = g.player.gold;
-    for i in 0..BUFF_ROWS {
+    let view = lay.scroll_view(BUFF_ROWS);
+    for slot in 0..view.visible {
+        let Some(i) = view.row_at(slot) else { continue };
         let Some(def) = buff_row_def(i) else { continue };
         let st = shop::buff_row_state(gold, &g.run_buffs, def.id);
-        let (rx, ry, rw, rh) = lay.row_rect(i);
+        let (rx, ry, rw, rh) = lay.row_rect(slot);
         // 灰（钱不够 / 本局已购）与亮（现在能买）两档。**已购也要灰** ——
         // 不然"已经花过钱了"比"现在能买"更显眼，玩家会以为还能再点一次。
-        let (bg, fg) = match st {
-            shop::RowState::Poor | shop::RowState::Max => (theme::night_soft(), theme::paper_dim()),
-            shop::RowState::Ready => (theme::night(), theme::paper()),
-        };
-        draw_rectangle(rx, ry, rw, rh, bg);
+        let ready = matches!(st, shop::RowState::Ready);
+        let fg = if ready { theme::paper() } else { theme::paper_dim() };
+        draw_rectangle(
+            rx,
+            ry,
+            rw,
+            rh,
+            if ready { theme::night() } else { theme::night_soft() },
+        );
 
-        let base = ry + rh * 0.72;
-        let (bx, by, bw, bh) = lay.buy_rect(i);
+        // —— 主行 ——
+        let base = lay.main_base(ry, rh);
         let ptxt = buff_price_text(st, def.price, gold);
-        let chip_w = pwid(ui, &ptxt, f9);
-        let right_edge = bx - chip_w - 8.0 * ps;
+        let right_edge = draw_price(ui, lay, slot, base, &ptxt, ready, f9);
 
         // ① 名字
         ptext(ui, def.name, rx + 6.0 * ps, base, f10, fg);
@@ -692,26 +1039,10 @@ fn draw_buff_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
         if tx + ew < right_edge - 4.0 * ps {
             ptext(ui, def.effect, tx, base, f9, theme::paper_dim());
         }
-        // ③ 价格/缺口（灰）+ ④ 购买/已购按钮
-        ptext(
-            ui,
-            &ptxt,
-            right_edge,
-            base,
-            f9,
-            match st {
-                shop::RowState::Ready => theme::gold(),
-                _ => theme::paper_dim(),
-            },
-        );
-        let (fill, edge, bfg) = match st {
-            shop::RowState::Ready => (theme::gold_dark(), theme::gold(), theme::paper()),
-            _ => (theme::night_soft(), theme::gold_dark(), theme::paper_dim()),
-        };
-        widgets::pixel_frame(bx, by, bw, bh, fill, edge, 1.0 * ps);
-        let label = buff_buy_text(st);
-        let lw = pwid(ui, label, f9);
-        ptext(ui, label, bx + (bw - lw) * 0.5, by + bh * 0.72, f9, bfg);
+
+        // —— 第二行：简介 + "一局一次" ——
+        draw_desc_line(ui, lay, slot, ry, rh, buff_desc(i), Some("一局一次"), f9);
+        draw_buy(ui, lay, slot, buff_buy_text(st), ready, f9);
     }
 }
 
@@ -720,6 +1051,9 @@ pub fn draw(ui: &mut Ui, hud: &ShopHud, g: &Game, lay: &ShopLayout) {
     if !hud.is_open() {
         return;
     }
+    // 绘制/命中统一走"滚过的那份布局"（偏移 0 时与 `lay` 完全等价）
+    let scrolled = lay.with_scroll(hud.scroll());
+    let lay = &scrolled;
     let ps = lay.ps;
     let (x, y, w, h) = lay.rect;
     let f11 = fsz(11.0 * ps);
@@ -753,12 +1087,14 @@ pub fn draw(ui: &mut Ui, hud: &ShopHud, g: &Game, lay: &ShopLayout) {
     let cw = pwid(ui, &cnt, f9);
     ptext(ui, &cnt, x + w - cw - 10.0 * ps, y + 18.0 * ps, f9, theme::paper());
 
-    // 页签条：两页**共用同一份行区几何**，切页签只换内容不换位置
+    // 页签条：三页**共用同一份行区几何**，切页签只换内容不换位置
     let cur = hud.tab();
     draw_tabs(ui, lay, cur, f10);
+    let view = hud.view(lay);
 
     if cur == TAB_BUFF {
         draw_buff_rows(ui, g, lay, f10, f9);
+        draw_scrollbar(ui, lay, view);
         let foot = format!("本局金币 {} · 补给一局有效，收尾即清空（不存档）", g.player.gold);
         ptext(ui, &foot, x + 10.0 * ps, y + h - 8.0 * ps, f9, theme::paper_dim());
         return;
@@ -766,12 +1102,14 @@ pub fn draw(ui: &mut Ui, hud: &ShopHud, g: &Game, lay: &ShopLayout) {
 
     if cur == TAB_GEAR {
         draw_gear_rows(ui, g, lay, f10, f9);
+        draw_scrollbar(ui, lay, view);
         let foot = format!("魂晶 {} · 买到即入包（更强的自动换上）", g.player.shards);
         ptext(ui, &foot, x + 10.0 * ps, y + h - 8.0 * ps, f9, theme::paper_dim());
         return;
     }
 
     draw_enhance_rows(ui, g, lay, f10, f9);
+    draw_scrollbar(ui, lay, view);
     let foot = format!(
         "魂晶 {} · 下一级共需 {} 晶",
         g.player.shards,
@@ -929,6 +1267,7 @@ mod shop_panel_tests {
             open: true,
             opened_at: f64::NEG_INFINITY,
             tab: TAB_ENHANCE,
+            scroll: 0,
         };
         assert!(open.covers(&lay, in_row_text.0, in_row_text.1), "开着要吞面板内点击");
         assert_eq!(
@@ -1026,6 +1365,7 @@ mod shop_panel_tests {
             open: true,
             opened_at: f64::NEG_INFINITY,
             tab: TAB_ENHANCE,
+            scroll: 0,
         };
         // 面板底边走进热区 → 必须挡住（否则手机上点最后两行会被摇杆热区吃掉）
         assert!(
@@ -1054,6 +1394,7 @@ mod shop_panel_tests {
             open: true,
             opened_at: 1234.5,
             tab: TAB_ENHANCE,
+            scroll: 0,
         };
         assert_eq!(hud.tab(), TAB_ENHANCE, "默认页是强化");
         hud.set_tab(TAB_GEAR);
@@ -1229,6 +1570,312 @@ mod shop_panel_tests {
         assert_eq!(buff_price_text(shop::RowState::Ready, 120, 999), "120金");
         assert_eq!(buff_buy_text(shop::RowState::Ready), "购买");
         assert_eq!(buff_buy_text(shop::RowState::Max), "已购");
+    }
+
+    // ------------------------------------------------ 简介 + 两行行高（①）
+    /// 三个页签的**每一行**都能取到一句非空简介（4 + 3 + 3 = 10 行）。
+    #[test]
+    fn every_row_has_a_desc() {
+        assert_eq!(SHOP_DESC.len(), ROWS, "强化页 4 行各一句");
+        assert_eq!(GEAR_DESC.len(), GEAR_ROWS, "装备铺 3 行各一句");
+        assert_eq!(BUFF_DESC.len(), BUFF_ROWS, "补给 3 行各一句");
+        for i in 0..ROWS {
+            assert!(!row_desc(i).trim().is_empty(), "强化第 {i} 行没有简介");
+        }
+        for slot in 0..GEAR_ROWS {
+            assert!(!gear_desc(slot as u8).trim().is_empty(), "装备铺第 {slot} 行没有简介");
+        }
+        for i in 0..BUFF_ROWS {
+            assert!(!buff_desc(i).trim().is_empty(), "补给第 {i} 行没有简介");
+        }
+        // 越界一律空串（绘制循环直接 `&str`，绝不许 panic）
+        assert_eq!(row_desc(ROWS), "");
+        assert_eq!(gear_desc(GEAR_ROWS as u8), "");
+        assert_eq!(buff_desc(BUFF_ROWS), "");
+
+        // 简介不是"效果文案"的复读：每句都得比 `def.effect` 长，且三页互不重复（防复制粘贴忘改）
+        let mut all: Vec<&str> = Vec::new();
+        for i in 0..ROWS {
+            let d = row_def(i).expect("强化定义");
+            assert_ne!(row_desc(i), d.effect, "第 {i} 行简介只是在复读 effect");
+            all.push(row_desc(i));
+        }
+        for slot in 0..GEAR_ROWS {
+            all.push(gear_desc(slot as u8));
+        }
+        for i in 0..BUFF_ROWS {
+            let d = buff_row_def(i).expect("补给定义");
+            assert_ne!(buff_desc(i), d.effect, "补给第 {i} 行简介只是在复读 effect");
+            all.push(buff_desc(i));
+        }
+        assert_eq!(all.len(), ROWS + GEAR_ROWS + BUFF_ROWS, "10 行简介一句都不能少");
+        let mut uniq = all.clone();
+        uniq.sort_unstable();
+        uniq.dedup();
+        assert_eq!(uniq.len(), all.len(), "有重复的简介（复制粘贴忘了改？）");
+    }
+
+    /// 简介都短（≤18 字）、且最宽一档也不会撞到右边的购买按钮。
+    #[test]
+    fn desc_texts_are_short() {
+        let lay = layout(414.0, 896.0, 0.6);
+        let ps = lay.ps;
+        let f9 = fsz(9.0 * ps);
+        // 简介那一栏可用宽度：行左内边距 → 购买按钮左侧 6ps（详情不给画也不会叠字）
+        let (rx, _, _, _) = lay.row_rect(0);
+        let (bx, _, _, _) = lay.buy_rect(0);
+        let avail = bx - 6.0 * ps - (rx + 6.0 * ps);
+        assert!(avail > 200.0, "简介栏太窄：{avail}px");
+        for d in SHOP_DESC
+            .iter()
+            .chain(GEAR_DESC.iter())
+            .chain(BUFF_DESC.iter())
+        {
+            let n = d.chars().count();
+            assert!(
+                (6..=18).contains(&n),
+                "简介「{d}」{n} 字，超出 6..=18（短了看不出意思，长了会撑破行宽）"
+            );
+            // 全角字最宽 = 字号；18 字 × f9 必须仍小于可用宽度
+            assert!(
+                n as f32 * f9 <= avail,
+                "简介「{d}」最宽 {}px 会撞到购买按钮（可用 {avail}px）",
+                n as f32 * f9
+            );
+        }
+    }
+
+    /// 加高成"主行 + 简介"两行后：两行都落在行内、不叠字、行区正好撑满面板、
+    /// 面板底边**仍在 sh-47 以上**（技能栏/摇杆一个像素都不许碰）。
+    #[test]
+    fn two_line_rows_fit_panel() {
+        for (sw, sh, s) in [
+            (414.0, 896.0, 0.5),
+            (414.0, 896.0, 0.6),
+            (896.0, 414.0, 0.6),
+            (1280.0, 813.0, 0.8),
+        ] {
+            let lay = layout(sw, sh, s);
+            let ps = lay.ps;
+            let (px, py, _pw, ph) = lay.rect;
+            let f10 = fsz(10.0 * ps);
+            let f9 = fsz(9.0 * ps);
+            let vis = lay.visible_rows();
+            assert_eq!(
+                vis,
+                ROWS.min(MAX_VISIBLE_ROWS),
+                "{sw}x{sh} 现在的 4 行必须一屏装下（装不下就说明行高算过头了）"
+            );
+            for slot in 0..vis {
+                let (rx, ry, rw, rh) = lay.row_rect(slot);
+                assert!(rx >= px && ry >= py, "{sw}x{sh} 行 {slot} 越出面板左上");
+                assert!(ry + rh <= py + ph + 0.5, "{sw}x{sh} 行 {slot} 越出面板底");
+                let mb = lay.main_base(ry, rh);
+                let db = lay.desc_base(ry, rh);
+                // 主行字顶还在行内；简介底也在行内
+                assert!(
+                    mb - f10 >= ry - 0.5,
+                    "{sw}x{sh} 行 {slot} 主行字顶越出行顶：{} vs {ry}",
+                    mb - f10
+                );
+                assert!(
+                    db + 2.0 * ps <= ry + rh + 0.5,
+                    "{sw}x{sh} 行 {slot} 简介底越出行底：{} vs {}",
+                    db + 2.0 * ps,
+                    ry + rh
+                );
+                // 两行不叠：简介字顶在主行字底之下
+                assert!(
+                    db - f9 >= mb + 1.0 * ps,
+                    "{sw}x{sh} 行 {slot} 两行叠在一起：简介顶 {} vs 主行底 {}",
+                    db - f9,
+                    mb + 1.0 * ps
+                );
+            }
+            // 行区正好把面板填满（页脚在行区下面，不骑到行上）
+            let rows_bottom = lay.rows_top() + vis as f32 * lay.row_h;
+            assert!(
+                rows_bottom + 0.5 * ps <= py + ph,
+                "{sw}x{sh} 行区顶到页脚：{rows_bottom} vs {}",
+                py + ph
+            );
+            // 底边红线：47px 预留（技能栏）绝不放宽
+            assert!(
+                py + ph <= sh - 47.0 + 0.01,
+                "{sw}x{sh} 面板底越 47px 预留：{} > {}",
+                py + ph,
+                sh - 47.0
+            );
+            // 行高得够放两行小字（≥30ps），且真的比旧单行版（40ps 封顶）更高
+            assert!(
+                lay.row_h >= 30.0 * ps - 0.01,
+                "{sw}x{sh} 行高 {0} 放不下两行",
+                lay.row_h
+            );
+        }
+    }
+
+    // ------------------------------------------------ 滚动（②）
+    /// 滚动视图纯逻辑：夹住上下界、翻页步长、槽位 ↔ 逻辑行、装得下就不滚。
+    #[test]
+    fn scroll_clamps_and_pages() {
+        // 假设的"10 行货、一屏 4 行"（现在没有这种页，但机制必须成立）
+        let v = ScrollView::new(10, 4);
+        assert_eq!(v.visible, 4);
+        assert_eq!(v.max_offset(), 6);
+        assert!(v.needs_scroll());
+        // 上下越界都夹住（脏偏移绝不越界、绝不 panic）
+        assert_eq!(v.scrolled(-3).offset, 0);
+        assert_eq!(v.scrolled(99).offset, 6);
+        assert_eq!(v.at(99).offset, 6);
+        assert_eq!(v.at(0).offset, 0);
+        // 翻页 = 一屏 - 1 行（留一行当视线锚点）
+        assert_eq!(v.paged(1).offset, 3);
+        assert_eq!(v.paged(1).paged(1).offset, 6);
+        assert_eq!(v.at(6).paged(-1).offset, 3);
+        // 槽位 ↔ 逻辑行
+        let v4 = v.at(4);
+        assert_eq!(v4.row_at(0), Some(4));
+        assert_eq!(v4.row_at(3), Some(7));
+        assert_eq!(v4.row_at(4), None, "可见区外的槽位不该有行");
+        assert_eq!(v4.slot_of(4), Some(0));
+        assert_eq!(v4.slot_of(7), Some(3));
+        assert_eq!(v4.slot_of(3), None, "已经滚上去的行没有槽位");
+        assert_eq!(v4.slot_of(10), None, "越界行号给 None");
+        // 装得下 → 永远不滚
+        let fit = ScrollView::new(4, 4);
+        assert!(!fit.needs_scroll());
+        assert_eq!(fit.max_offset(), 0);
+        assert_eq!(fit.scrolled(5).offset, 0);
+        // 退化输入（0 行 / 可见 0）不许 panic
+        let z = ScrollView::new(0, 0);
+        assert_eq!(z.visible, 1);
+        assert_eq!(z.max_offset(), 0);
+        assert_eq!(z.scrolled(-1).offset, 0);
+
+        // 接到面板上：现在每页都装得下 → `scroll_by` 一个字节都不动；切页签回到顶部
+        let lay = layout(414.0, 896.0, 0.6);
+        let mut hud = ShopHud::default();
+        hud.scroll_by(&lay, 3);
+        assert_eq!(hud.scroll(), 0, "装得下的页滚不动");
+        hud.scroll = 5; // 脏值
+        hud.set_tab(TAB_GEAR);
+        assert_eq!(hud.scroll(), 0, "切页签必须回到顶部（否则第一行会不见了）");
+        assert_eq!(hud.tab_rows(), GEAR_ROWS);
+        hud.set_tab(TAB_BUFF);
+        assert_eq!(hud.tab_rows(), BUFF_ROWS);
+        hud.set_tab(TAB_ENHANCE);
+        assert_eq!(hud.tab_rows(), ROWS);
+        // `view()` 的 visible 来自几何、total 来自页签
+        let vv = hud.view(&lay);
+        assert_eq!(vv.total, ROWS);
+        assert_eq!(vv.visible, lay.visible_rows());
+    }
+
+    /// 装得下时不画滚动条/箭头（也不接受箭头命中）；行数一旦变多（未来加货位）
+    /// 同一份几何就必须画出细滚动条 + 上下箭头，且整条都在面板内、不压购买按钮。
+    #[test]
+    fn scrollbar_hidden_when_fits() {
+        for (sw, sh, s) in [
+            (414.0, 896.0, 0.6),
+            (896.0, 414.0, 0.6),
+            (1280.0, 813.0, 0.8),
+        ] {
+            let lay = layout(sw, sh, s);
+            let (px, py, pw, ph) = lay.rect;
+            let ps = lay.ps;
+            // ① 现在：三页都装得下 → 滑块 None、箭头不可点
+            for total in [ROWS, GEAR_ROWS, BUFF_ROWS] {
+                let view = lay.scroll_view(total);
+                assert!(!view.needs_scroll(), "{sw}x{sh} 现在每页都该装得下");
+                assert_eq!(lay.thumb_rect(&view), None, "{sw}x{sh} 装得下时不许有滑块");
+                let (ax, ay, aw, ah) = lay.arrow_rect(0);
+                assert_eq!(
+                    lay.hit_arrow(&view, ax + aw * 0.5, ay + ah * 0.5),
+                    None,
+                    "{sw}x{sh} 装得下时点箭头区不许滚（幽灵操作）"
+                );
+            }
+            // ② 假装货位变多（`MAX_VISIBLE_ROWS + 3` 行）：滚动条出现，几何全在面板内
+            let many = lay.scroll_view(MAX_VISIBLE_ROWS + 3);
+            assert!(many.needs_scroll(), "{sw}x{sh} 行数超了就必须滚");
+            assert_eq!(many.visible, lay.visible_rows());
+            let (tx, ty, tw, th) = lay.track_rect();
+            assert!(
+                tx >= px && tx + tw <= px + pw + 0.5,
+                "{sw}x{sh} 滚动条横向出面板：{tx}+{tw} vs {}",
+                px + pw
+            );
+            assert!(ty >= lay.rows_top() - 0.5 && ty + th <= py + ph + 0.5);
+            assert!(tw <= 8.0 * ps, "{sw}x{sh} 滚动条要细（≤8ps）：{tw}");
+            // 箭头：在面板内、且不压任何一行的购买按钮
+            for dir in [0usize, 1usize] {
+                let (ax, ay, aw, ah) = lay.arrow_rect(dir);
+                assert!(ax >= px && ax + aw <= px + pw + 0.5, "{sw}x{sh} 箭头出横向界");
+                assert!(ay >= ty - 0.5 && ay + ah <= ty + th + 0.5, "{sw}x{sh} 箭头出轨道");
+                for slot in 0..lay.visible_rows() {
+                    let (bx, _, bw, _) = lay.buy_rect(slot);
+                    assert!(
+                        ax >= bx + bw - 0.5,
+                        "{sw}x{sh} 箭头压住第 {slot} 行购买按钮：{ax} vs {}",
+                        bx + bw
+                    );
+                }
+                // 箭头中心必须命中自己（命中与绘制同一份几何）
+                assert_eq!(
+                    lay.hit_arrow(&many, ax + aw * 0.5, ay + ah * 0.5),
+                    Some(if dir == 0 { -1 } else { 1 }),
+                    "{sw}x{sh} 箭头 {dir} 中心没命中自己"
+                );
+            }
+            // 滑块：长度 ≥10ps、整块在轨道里、随偏移往下走
+            let top = lay.thumb_rect(&many).expect("要滚就得有滑块");
+            let bottom = lay
+                .thumb_rect(&many.at(many.max_offset()))
+                .expect("要滚就得有滑块");
+            assert!(top.2 <= 8.0 * ps && top.3 >= 10.0 * ps - 0.01, "{sw}x{sh} 滑块尺寸不对");
+            assert!(top.1 >= ty - 0.5 && top.1 + top.3 <= ty + th + 0.5);
+            assert!(
+                bottom.1 > top.1 + 0.01,
+                "{sw}x{sh} 滚到底时滑块必须下移（{} vs {}）",
+                bottom.1,
+                top.1
+            );
+        }
+    }
+
+    /// 详情那一行（"现在 → 升级"）里的**每个数字都从 `game::shop` 现算**，
+    /// UI 里没有任何写死的百分比/价格。
+    #[test]
+    fn level_detail_uses_shop_numbers() {
+        let z = [0u8; shop::SHOP_SLOTS];
+        for id in 0..shop::SHOP_SLOTS as u8 {
+            let d = level_detail(&z, id);
+            let cur = shop::bonus_text(&z, id);
+            let mut nxt = z;
+            nxt[id as usize] = 1;
+            let up = shop::bonus_text(&nxt, id);
+            assert!(
+                d.contains(&cur) && d.contains(&up),
+                "详情「{d}」没走 shop::bonus_text（cur={cur} up={up}）"
+            );
+        }
+        // 满级：不给"下一级"，免得玩家以为还能升
+        let full = [shop::SHOP_MAX_LV; shop::SHOP_SLOTS];
+        assert_eq!(level_detail(&full, 0), "已封顶");
+        // 越界 id 不许 panic
+        assert_eq!(level_detail(&z, 99), "已封顶");
+        // 价格文案也仍是现算的（UI 不写死 60/80/70）
+        assert_eq!(
+            price_text(shop::RowState::Ready, 9999, &z, 0),
+            format!("{}晶", shop::price_of(0, 0))
+        );
+        // 补给价格同理（来自 `shop::BUFFS[i].price`，这里只验"用的是它"）
+        let b = buff_row_def(0).expect("补给定义");
+        assert_eq!(
+            buff_price_text(shop::RowState::Ready, b.price, 9999),
+            format!("{}金", b.price)
+        );
     }
 
     #[test]

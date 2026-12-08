@@ -1339,3 +1339,6 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 原因：`probe_click()` 的语义是"**第 n 次调用**"而不是"第 n 帧"（`n` 是 call 计数），一帧里有多个消费者，所以同一坐标换帧号会落到不同控件上。→ **不是产品 bug**。
 截图 `/root/preview/bag_now.png` 确认背包面板能开：三个装备槽（武器/护甲/饰品）+「背包是空的·打怪/开箱会掉装备」+ 关闭提示。**但确实太素**（空列表、无格子、无简介、无滚动）——用户的诉求是"内容不够"，不是"打不开"。
 01:07 lead（北京）: 巡检：线上 200 / 磁盘 38G / 内存 3.5G。三批在飞：对话批已落（`dialogue.rs` 新 + `npc.rs`/`mod.rs`/`main.rs`/`ui/mod.rs` 已改，274 tests），背包网格（77ba1688）、商店简介（a4598226）、任务指引（a6081a35）刚起步。
+01:15 lead（北京）: 巡检：线上 200（1209-011137）/ 磁盘 38G / 内存 3.1G。商店披在写（`shop_panel.rs` 已改），背包/任务指引尚未落盘。
+01:25 lead（北京）: 巡检：线上 200 / 磁盘 38G。三批同时在改：`bag.rs`、`shop_panel.rs`、`dialogue.rs`+`mod.rs`+`quest.rs`(新)；当前 2 个编译错属多批交汇的中间态（`quest.rs` 还没接进 mod）。
+01:35 lead（北京）: 巡检：线上 200。编译已过。`game/quest.rs`(15.2KB) + `ui/quest.rs`(15.2KB) 已建，`dialogue.rs`/`bag.rs`/`shop_panel.rs`/`ui/mod.rs` 在改 —— 三批都在落盘中。
