@@ -1350,3 +1350,6 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 02:16 lead（北京）: 【关卡开场旁白上线 build 1209-021543】wasm 3072540B（FRESH）、295 tests、warning 5、verify 99/99。提交 `1a1ac9f`。
 横幅现在两行：`第 1 关 · 青草原野` / `灰还没落到这里。草还在动，说明还有活物。`（`dialogue::STORY_OPENINGS` 按关号取，目标秒数改走 log）。截图 `/root/preview/narr.png`。
 02:19 lead（北京）: 巡检：线上 200（1209-021543）/ FRESH / 295 tests / 磁盘 38G / 内存 3.1G。任务卡打磨（ce500b97）刚起步（quest.rs 未改）。
+02:30 lead（北京）: 【结局旁白接线并上线】第 8 关 `cleared` 那一刻播一次 `dialogue::STORY_WIN`（`Game.story_end_shown` 一次性，不进存档）。295 tests / warning 5 / wasm 0 error / verify 99/99。
+02:36 lead（北京）: 【结局旁白已上线 build 1209-023349】wasm 3072763B（FRESH）/ 295 tests / warning 5 / verify 99/99。巡检：磁盘 38G / 内存 4.2G。任务卡打磨（ce500b97）仍在写。
+02:46 lead（北京）: 巡检：线上 200 / 磁盘 38G / 内存 3.8G。任务卡打磨**在写**（`ui/quest.rs` 30.9KB，02:43）。
