@@ -1353,3 +1353,4 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 02:30 lead（北京）: 【结局旁白接线并上线】第 8 关 `cleared` 那一刻播一次 `dialogue::STORY_WIN`（`Game.story_end_shown` 一次性，不进存档）。295 tests / warning 5 / wasm 0 error / verify 99/99。
 02:36 lead（北京）: 【结局旁白已上线 build 1209-023349】wasm 3072763B（FRESH）/ 295 tests / warning 5 / verify 99/99。巡检：磁盘 38G / 内存 4.2G。任务卡打磨（ce500b97）仍在写。
 02:46 lead（北京）: 巡检：线上 200 / 磁盘 38G / 内存 3.8G。任务卡打磨**在写**（`ui/quest.rs` 30.9KB，02:43）。
+03:00 lead（北京）: 【任务卡打磨上线 build 1209-030*】299 passed（295+4）、warning 5、wasm 0 error、verify 99/99。竖屏 `/root/preview/q4_hud.png` 与横屏 `/root/preview/q4_land.png` 都验过：卡片在按钮列下方、四行（任务 0/8 / 展开 / 标题 / 提示句…）、不压摇杆/技能栏/攻击键。

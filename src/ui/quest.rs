@@ -468,6 +468,14 @@ pub fn draw(ui: &mut Ui, g: &Game, lay: &QuestLayout) {
     if is_key_pressed(KeyCode::Down) {
         delta += 1;
     }
+    // 触屏没有滚轮也没有方向键：点面板上半/下半翻页（`click_point` 只读本帧输入，不吃掉事件）
+    if let Some(p) = super::run::click_point() {
+        if lay.in_panel(p.x, p.y) {
+            let page = (lay.vis_rows as i32 - 1).max(1);
+            let half = lay.panel.1 + lay.panel.3 * 0.5;
+            delta += if p.y >= half { page } else { -page };
+        }
+    }
     let mut sc = scroll().min(scroll_max(lay.vis_rows));
     if delta != 0 {
         sc = clamp_scroll(sc, delta, lay.vis_rows);
@@ -528,7 +536,7 @@ pub fn draw(ui: &mut Ui, g: &Game, lay: &QuestLayout) {
 
     // 页脚：滚得动的时候才提示怎么滚
     let foot = if scroll_max(lay.vis_rows) > 0 {
-        format!("第 {}–{} 步 · 滚轮/↑↓", sc + 1, sc + lay.vis_rows)
+        format!("第 {}–{} 步 · 滚轮/↑↓/点翻页", sc + 1, sc + lay.vis_rows)
     } else {
         "8 步 · 点卡片收起".to_string()
     };

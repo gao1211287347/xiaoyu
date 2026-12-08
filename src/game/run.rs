@@ -589,6 +589,17 @@ impl Game {
         // 与 `start_run()` 双向清零：任一条路径漏掉都不会出现"下一局白拿"。
         self.clear_run_buffs();
 
+        // 过关旁白：第 1~7 关通关各一句（第 8 关走结局旁白，见下）。
+        // 与开局旁白成对：进门一句、出门一句，关卡之间不再只剩数字。
+        if ev.cleared && self.level < 8 {
+            let line = dialogue::STORY_CLEARS
+                .get((self.level as usize).saturating_sub(1))
+                .copied()
+                .unwrap_or("");
+            if !line.is_empty() {
+                self.show_banner(format!("第 {} 关 · 已过", self.level), line);
+            }
+        }
         // 结局旁白：**第 8 关通关**这一次才播（一次性，靠 `story_end_shown` 记住）。
         // 文案唯一源 `dialogue::STORY_WIN`；没打通只记 log，不打断玩家。
         if ev.cleared && self.level >= 8 && !self.story_end_shown {
