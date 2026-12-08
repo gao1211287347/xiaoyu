@@ -1356,3 +1356,5 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 03:00 lead（北京）: 【任务卡打磨上线 build 1209-030*】299 passed（295+4）、warning 5、wasm 0 error、verify 99/99。竖屏 `/root/preview/q4_hud.png` 与横屏 `/root/preview/q4_land.png` 都验过：卡片在按钮列下方、四行（任务 0/8 / 展开 / 标题 / 提示句…）、不压摇杆/技能栏/攻击键。
 03:20 lead（北京）: 【过关旁白上线 build 1209-03*】`dialogue::STORY_CLEARS`（8 句，第 8 关走 STORY_WIN）+ `end_run_with` 接进横幅：第 1~7 关通关各播一句。299 tests / warning 5 / wasm 0 error / verify 99/99。
 至此**剧情线成对闭合**：进门一句（开场旁白）+ 出门一句（过关旁白）+ 第 8 关结局一句。
+03:20 lead（北京）: 【首次死亡指引上线 build 1209-031951】`GUIDE_LINES[3]`「死了不算结束 —— 你每死一次，灯就亮一分。」在**第一次死亡**时播一次（`Game.first_death_seen` 一次性，避免反复说教像嘲讽）。299 tests / warning 5 / wasm 0 error / verify 99/99。提交 `f8f117e`。
+03:35 lead（北京）: 巡检：线上 200（1209-031951）/ 磁盘 38G / 内存 3.7G。任务奖励在写（`quest.rs`+`mod.rs`）。

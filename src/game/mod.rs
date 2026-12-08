@@ -1404,6 +1404,9 @@ pub struct Game {
     pub quest_kill: u32,
     pub quest_target: u32,
     pub quest_stage: u8,
+    /// 主线（`quest::CHAIN`）哪几步的奖励已经发过 —— **会话内状态，不进存档**。
+    /// 判据（`QuestStep::check`）一旦为真就永远为真，所以必须记"领过没"才不重复发奖。
+    pub quest_claimed: quest::Claimed,
     /// 结局旁白是否已经播过（第 8 关通关那一刻播一次；会话内记忆，不进存档）
     pub story_end_shown: bool,
     /// 首次死亡是否已经播过指引（`GUIDE_LINES[3]`；只播一次，避免反复说教）
@@ -1562,6 +1565,7 @@ impl Game {
             quest_kill: 0,
             quest_target: 5,
             quest_stage: 0,
+            quest_claimed: quest::Claimed::new(),
             story_end_shown: false,
             first_death_seen: false,
             cam_yaw: std::cell::Cell::new(0.0),
@@ -1740,6 +1744,7 @@ impl Game {
             self.native_run_probe(dt);
             self.native_level_probe();
             self.native_shop_probe();
+            self.native_quest_probe();
         }
 
         self.stream_t += dt;
@@ -1751,6 +1756,9 @@ impl Game {
             self.world.ensure_loaded(ivec2(cx, cz), r);
             self.world.unload_far(ivec2(cx, cz), r + 2);
         }
+
+        // 主线奖励：**每帧末尾**结算一次（幂等 —— 已经领过的步一字节都不发）
+        self.claim_quest_rewards();
     }
 
     /// 原生验收探针（we 是 wasm 构建里编译不进去的死代码）：`XSJ_COMBAT_PROBE=1` 时每 4 秒打一行
@@ -2527,6 +2535,66 @@ impl Game {
             self.add_gold(120);
             self.log("任务完成：荒野试炼（20 杀）→ 深渊领主在等你");
         }
+    }
+
+    /// **主线奖励落地**（唯一发放入口）：把 [`quest::pending_claims`]（已完成但没领的步）
+    /// 逐个 `mark` + 发奖。
+    ///
+    /// 幂等：`Claimed::mark` 返回 `false` 就等于"早就领过"，一字节都不发 —— 所以
+    /// `update` 每帧调一次也不会重复到账（判据 `check` 只读且一旦为真永远为真）。
+    ///
+    /// 进账只走三条既有通道：金币 [`Game::add_gold`]（吃猎人小屋加成）、
+    /// 魂晶 `player.shards`、回血 `player.hp = hp_max_eff()`。**不进存档**。
+    ///
+    /// 返回本帧实际发放的步数（单测/探针用；线上忽略返回值）。
+    pub fn claim_quest_rewards(&mut self) -> usize {
+        let pending = quest::pending_claims(self, &self.quest_claimed);
+        if pending.is_empty() {
+            return 0;
+        }
+        let mut paid = 0usize;
+        for id in pending {
+            // 幂等闸门：只有"首次领取"才发奖
+            if !self.quest_claimed.mark(id) {
+                continue;
+            }
+            let r = quest::reward_of(id);
+            let title = quest::step(id).map(|s| s.title).unwrap_or("");
+            if r.gold > 0 {
+                self.add_gold(r.gold);
+            }
+            if r.shards > 0 {
+                self.player.shards = self.player.shards.saturating_add(r.shards);
+            }
+            if r.heal {
+                self.player.hp = self.player.hp_max_eff();
+            }
+            self.log(format!(
+                "任务完成：{} +{}金 +{}魂晶",
+                title, r.gold, r.shards
+            ));
+            self.show_banner("任务完成", format!("{} · +{}金 +{}魂晶", title, r.gold, r.shards));
+            paid += 1;
+        }
+        paid
+    }
+
+    /// `[quest]` 探针（**native only**）：`XSJ_QUEST_PROBE=1` 时每 60 帧一行。
+    /// 与 `[level]` / `[shop]` / `[ai]` 探针同一条纪律：只读、不改变任何逻辑。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_quest_probe(&self) {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::OnceLock;
+        static ON: OnceLock<bool> = OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var("XSJ_QUEST_PROBE").is_ok()) {
+            return;
+        }
+        static FR: AtomicU32 = AtomicU32::new(0);
+        let f = FR.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        if f % 60 != 0 {
+            return;
+        }
+        println!("{}", quest::probe_line(self, &self.quest_claimed));
     }
 
     /// 传送门：走近传送到远处（怪物密集区），并刷新怪物
