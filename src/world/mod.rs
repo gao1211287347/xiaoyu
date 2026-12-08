@@ -810,6 +810,11 @@ impl World {
     /// 语义单一来源：`walkable == blocker_at().is_none()`，探针与单测都走同一条判定，
     /// 不再出现「复用一份近似实现」导致的两张表漂移。
     pub fn walkable(&self, x: f32, z: f32) -> bool {
+        // 探针挂点（native only、纯打印）：`walkable` 玩家/怪每帧都要问一次，
+        // 120 次 ≈ 120 帧，是这个世界里唯一"每帧必到"的只读入口
+        // （真·帧回调在 main / render2d / game，全是本轮禁改文件）。
+        #[cfg(not(target_arch = "wasm32"))]
+        self.cave_probe_tick(x.floor() as i32, z.floor() as i32);
         self.blocker_at(x, z).is_none()
     }
 
@@ -931,7 +936,6 @@ impl World {
                 }
             }
         }
-        self.cave_probe_tick(cx0, cz0, cx1, cz1);
         out
     }
 
@@ -950,7 +954,7 @@ impl World {
     /// "洞外 0/0/0 N" 与 "洞内真计数 Y" 两行，便于验收对账。
     /// 只打印，不改任何世界状态；`in_region` = "查询范围中心（≈玩家所在格）落在腔体 ±2 内"。
     #[cfg(not(target_arch = "wasm32"))]
-    fn cave_probe_tick(&self, cx0: i32, cz0: i32, cx1: i32, cz1: i32) {
+    fn cave_probe_tick(&self, fx: i32, fz: i32) {
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::sync::{Mutex, OnceLock};
         static ON: OnceLock<bool> = OnceLock::new();
@@ -960,8 +964,6 @@ impl World {
         if !*ON.get_or_init(|| std::env::var("XSJ_CAVE_PROBE").is_ok()) {
             return;
         }
-        let fx = ((cx0 + cx1) / 2) * CHUNK + CHUNK / 2;
-        let fz = ((cz0 + cz1) / 2) * CHUNK + CHUNK / 2;
         let (decor, in_region) = match self.cave_near(fx as f32, fz as f32) {
             Some(c) => {
                 let (x0, z0, x1, z1) = c.chamber;
@@ -980,7 +982,9 @@ impl World {
         let n = N.fetch_add(1, Ordering::Relaxed);
         let last = LAST.lock().map(|v| *v).unwrap_or(0);
         let since = n.wrapping_sub(AT.load(Ordering::Relaxed));
-        if n % 120 == 0 || (h != last && since >= 24) {
+        // 变 N 不补打（怪物也在问 `walkable`，会让 Y/N 抖）；进洞（变 Y）立即补一行，
+        // 其余按 120 次一档打
+        if n % 120 == 0 || (h != last && since >= 24 && in_region) {
             println!("{line}");
             if let Ok(mut v) = LAST.lock() {
                 *v = h;
@@ -989,7 +993,7 @@ impl World {
         }
     }
     #[cfg(target_arch = "wasm32")]
-    fn cave_probe_tick(&self, _cx0: i32, _cz0: i32, _cx1: i32, _cz1: i32) {}
+    fn cave_probe_tick(&self, _fx: i32, _fz: i32) {}
 
     /// 有宝箱的洞穴标记位（(x,y,z)，y 在地板上方一格；实体自己刷）
     pub fn caves_with_chest(&self, cx0: i32, cz0: i32, cx1: i32, cz1: i32) -> Vec<(i32, i32, i32)> {

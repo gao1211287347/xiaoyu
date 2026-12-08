@@ -1380,3 +1380,10 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 05:09 lead（北京）: 巡检 FRESH / 磁盘 38G / 内存 4.0G。`TODO.md` 重写：补上 12-08 夜全部交付（九项），并更新 build/tests/提交数。
 05:26 lead（北京）: 巡检：线上 200（1209-050106）/ FRESH / 310 tests / 磁盘 38G / 内存 4.1G。洞穴微结构（eeaf1794）刚起步（gen.rs 未改）。
 05:36 lead（北京）: 巡检：线上 200 / 310 tests / 磁盘 38G / 内存 4.0G。洞穴微结构仍在读代码（gen.rs 未改，10 分钟）。
+05:59 lead（北京）: 【洞穴微结构上线 build 1209-055855】315 passed（310+5）、warning 5、wasm 0 error、verify 99/99、**air_wall 11 条全绿**。提交 `ecd81ca`。
+**证据不靠"非负"这种弱断言**（探针在 200 帧内没进洞，`[cave] stalactites=0 … in_region=N`，0 也"非负"）—— 我直接拿单测的 `--nocapture` 数：
+```
+[cave] cave_decor_is_deterministic: 35 个洞穴 / 14335 块逐块一致
+[cave] stalactites_never_block_walkable: 4251 列逐格一致（钟乳石 48 格 / 地饰 210 格）
+```
+→ **装饰真的存在**（48 格钟乳石 + 210 格地饰，跨 5 个 seed），且**装饰前后 walkable/blocker_at 逐格完全一致**（硬红线）；坐标哈希保证同 seed 两次逐块相同。
