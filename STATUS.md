@@ -1376,3 +1376,4 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 `ui/levels_panel.rs`：**点一次 = 选中**（金边 + `▶ 开打`）、**同一个再点 = 开打**；**锁着的关也能选中看小传**（知道要去哪，但点不开）；面板底部加 2 行小传区（`dialogue::STORY_LEVEL_LORE`，超宽加 …）。截图 `/root/preview/lp2.png`。
 05:01 lead（北京）: 【首次守村指引上线 build 1209-050106】310 tests / warning 5 / wasm 0 error / verify 99/99。提交 `3f77fec`。
 `GUIDE_LINES[4]`「守住一次村子，再往塔上去。身后空着，前面就不算赢。」在**第一次进守村**时打进日志（不抢"发多少金币"的横幅）。至此 **GUIDE_LINES 6 句里已用掉 3 句**（首次死亡 / 首杀 BOSS / 首次守村）。
+05:05 lead（北京）: 收尾长跑门禁 **PASS**（`tris 1.00x / RSS 抖动 0.0% / 天花板 +0.1% +0.4MB / 最低 fps 61`）。`HANDOFF.md` 第 0 节重写，与最终 build 对齐（剧情线/任务链/背包/商店三页签全部写进去）。
