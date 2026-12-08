@@ -1354,3 +1354,5 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 02:36 lead（北京）: 【结局旁白已上线 build 1209-023349】wasm 3072763B（FRESH）/ 295 tests / warning 5 / verify 99/99。巡检：磁盘 38G / 内存 4.2G。任务卡打磨（ce500b97）仍在写。
 02:46 lead（北京）: 巡检：线上 200 / 磁盘 38G / 内存 3.8G。任务卡打磨**在写**（`ui/quest.rs` 30.9KB，02:43）。
 03:00 lead（北京）: 【任务卡打磨上线 build 1209-030*】299 passed（295+4）、warning 5、wasm 0 error、verify 99/99。竖屏 `/root/preview/q4_hud.png` 与横屏 `/root/preview/q4_land.png` 都验过：卡片在按钮列下方、四行（任务 0/8 / 展开 / 标题 / 提示句…）、不压摇杆/技能栏/攻击键。
+03:20 lead（北京）: 【过关旁白上线 build 1209-03*】`dialogue::STORY_CLEARS`（8 句，第 8 关走 STORY_WIN）+ `end_run_with` 接进横幅：第 1~7 关通关各播一句。299 tests / warning 5 / wasm 0 error / verify 99/99。
+至此**剧情线成对闭合**：进门一句（开场旁白）+ 出门一句（过关旁白）+ 第 8 关结局一句。

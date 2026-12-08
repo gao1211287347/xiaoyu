@@ -1406,6 +1406,8 @@ pub struct Game {
     pub quest_stage: u8,
     /// 结局旁白是否已经播过（第 8 关通关那一刻播一次；会话内记忆，不进存档）
     pub story_end_shown: bool,
+    /// 首次死亡是否已经播过指引（`GUIDE_LINES[3]`；只播一次，避免反复说教）
+    pub first_death_seen: bool,
 
     // ---- 内部状态 ----
     /// 上一帧从 Camera3D 推断出的相机朝向（让 WASD 相对相机）
@@ -1561,6 +1563,7 @@ impl Game {
             quest_target: 5,
             quest_stage: 0,
             story_end_shown: false,
+            first_death_seen: false,
             cam_yaw: std::cell::Cell::new(0.0),
             cam_yaw_user: 0.0,
             spawn_t: 0.0,

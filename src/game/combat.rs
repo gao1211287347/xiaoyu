@@ -181,6 +181,12 @@ pub fn monster_hit_player(g: &mut Game, dmg: f32, from: Vec3) {
         g.player.respawn_t = 2.6;
         g.break_combo(); // 死了就断连
         g.log("你倒下了…… 2 秒后复活");
+        // 首次死亡给一句指引（`GUIDE_LINES[3]` = "死了不算结束 —— 你每死一次，灯就亮一分。"）
+        // 只播一次：死了很多次还反复教，反而像嘲讽。
+        if !g.first_death_seen {
+            g.first_death_seen = true;
+            g.show_banner("你倒下了", super::dialogue::GUIDE_LINES[3]);
+        }
     }
 }
 
