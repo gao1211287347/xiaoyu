@@ -1377,3 +1377,6 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 05:01 lead（北京）: 【首次守村指引上线 build 1209-050106】310 tests / warning 5 / wasm 0 error / verify 99/99。提交 `3f77fec`。
 `GUIDE_LINES[4]`「守住一次村子，再往塔上去。身后空着，前面就不算赢。」在**第一次进守村**时打进日志（不抢"发多少金币"的横幅）。至此 **GUIDE_LINES 6 句里已用掉 3 句**（首次死亡 / 首杀 BOSS / 首次守村）。
 05:05 lead（北京）: 收尾长跑门禁 **PASS**（`tris 1.00x / RSS 抖动 0.0% / 天花板 +0.1% +0.4MB / 最低 fps 61`）。`HANDOFF.md` 第 0 节重写，与最终 build 对齐（剧情线/任务链/背包/商店三页签全部写进去）。
+05:09 lead（北京）: 巡检 FRESH / 磁盘 38G / 内存 4.0G。`TODO.md` 重写：补上 12-08 夜全部交付（九项），并更新 build/tests/提交数。
+05:26 lead（北京）: 巡检：线上 200（1209-050106）/ FRESH / 310 tests / 磁盘 38G / 内存 4.1G。洞穴微结构（eeaf1794）刚起步（gen.rs 未改）。
+05:36 lead（北京）: 巡检：线上 200 / 310 tests / 磁盘 38G / 内存 4.0G。洞穴微结构仍在读代码（gen.rs 未改，10 分钟）。

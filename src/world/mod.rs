@@ -931,8 +931,65 @@ impl World {
                 }
             }
         }
+        self.cave_probe_tick(cx0, cz0, cx1, cz1);
         out
     }
+
+    /// 只读访问器：拿生成器本身（洞内微结构的 A/B 单测要 `set_cave_decor(false)`）。
+    /// **只读**：不改 World 的任何状态，也不参与任何判定。
+    pub fn gen(&self) -> &gen::Gen {
+        &self.gen
+    }
+
+    /// 探针：`XSJ_CAVE_PROBE=1`（native only）每 120 次洞穴查询打一行
+    /// `[cave] stalactites=N puddles=N rubble=N in_region=Y/N`。
+    ///
+    /// 挂在这里的原因：真·帧回调在 `main.rs` / `render2d.rs` / `game/**`（本轮全线禁改），
+    /// 而 `caves_in_range` 是 HUD/采矿走的**只读**查询 —— 每档 120 次 ≈ 120 帧。
+    /// 另外**状态一变立刻补一行**（进/出洞穴区域时计数会跳），这样一次跑动就能看到
+    /// "洞外 0/0/0 N" 与 "洞内真计数 Y" 两行，便于验收对账。
+    /// 只打印，不改任何世界状态；`in_region` = "查询范围中心（≈玩家所在格）落在腔体 ±2 内"。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cave_probe_tick(&self, cx0: i32, cz0: i32, cx1: i32, cz1: i32) {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::{Mutex, OnceLock};
+        static ON: OnceLock<bool> = OnceLock::new();
+        static N: AtomicU32 = AtomicU32::new(0);
+        static AT: AtomicU32 = AtomicU32::new(0);
+        static LAST: Mutex<u64> = Mutex::new(0);
+        if !*ON.get_or_init(|| std::env::var("XSJ_CAVE_PROBE").is_ok()) {
+            return;
+        }
+        let fx = ((cx0 + cx1) / 2) * CHUNK + CHUNK / 2;
+        let fz = ((cz0 + cz1) / 2) * CHUNK + CHUNK / 2;
+        let (decor, in_region) = match self.cave_near(fx as f32, fz as f32) {
+            Some(c) => {
+                let (x0, z0, x1, z1) = c.chamber;
+                let inr = fx >= x0 - 2 && fx <= x1 + 2 && fz >= z0 - 2 && fz <= z1 + 2;
+                (c.decor.clone(), inr)
+            }
+            None => (gen::CaveDecor::default(), false),
+        };
+        let line = decor.probe_line(in_region);
+        // FNV-1a：只要这一行的内容变了就补打
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for b in line.as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let last = LAST.lock().map(|v| *v).unwrap_or(0);
+        let since = n.wrapping_sub(AT.load(Ordering::Relaxed));
+        if n % 120 == 0 || (h != last && since >= 24) {
+            println!("{line}");
+            if let Ok(mut v) = LAST.lock() {
+                *v = h;
+            }
+            AT.store(n, Ordering::Relaxed);
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn cave_probe_tick(&self, _cx0: i32, _cz0: i32, _cx1: i32, _cz1: i32) {}
 
     /// 有宝箱的洞穴标记位（(x,y,z)，y 在地板上方一格；实体自己刷）
     pub fn caves_with_chest(&self, cx0: i32, cz0: i32, cx1: i32, cz1: i32) -> Vec<(i32, i32, i32)> {
@@ -1310,6 +1367,226 @@ mod air_wall_tests {
             "[air_wall] cave_roof_stays_below_player_band: {n} 个洞穴，顶盖距地表最小 {worst} 格 / {:?}",
             t.elapsed()
         );
+    }
+
+    // ------------------------------------------------------------ 洞内微结构（纯装饰）
+
+    /// 装饰门禁用的三个种子（都有洞，且覆盖面不同）
+    const DECOR_SEEDS: [u64; 3] = [12345, 2026, 7];
+
+    /// ⑤ 同 seed 两次生成，洞内装饰**逐块相同**（坐标哈希，没有 RNG）。
+    #[test]
+    fn cave_decor_is_deterministic() {
+        let mut caves = 0usize;
+        let mut blocks = 0usize;
+        for seed in DECOR_SEEDS {
+            let a = World::new(seed);
+            let b = World::new(seed);
+            for c in a.caves_in_range(-16, -16, 20, 20).iter() {
+                let d = b
+                    .caves_in_range(c.anchor.0, c.anchor.1, c.anchor.0, c.anchor.1)
+                    .into_iter()
+                    .find(|x| x.anchor == c.anchor)
+                    .expect("同一 seed 两次生成必须都有这个洞穴");
+                assert_eq!(c.decor.stalactites, d.decor.stalactites, "钟乳石不确定 seed={seed}");
+                assert_eq!(c.decor.puddles, d.decor.puddles, "水洼不确定 seed={seed}");
+                assert_eq!(c.decor.rubble, d.decor.rubble, "碎石不确定 seed={seed}");
+                assert_eq!(c.decor.moss, d.decor.moss, "苔藓不确定 seed={seed}");
+                assert_eq!(c.decor.clusters, d.decor.clusters, "装饰处不确定 seed={seed}");
+                // 逐块比对：腔体（外扩 1 格）**整列**（含洞底/洞顶/装饰格）
+                //
+                // 走 `gen().column()`：`World::block` 对 chunk 未加载的深部格有
+                // 「`y <= h-6` 直出 Stone」的快路径（既有优化，与装饰无关），
+                // 拿它比对会把装饰层整段跳过 = 恒真。`column()` 才是 chunk 数据本体。
+                let (x0, z0, x1, z1) = c.chamber;
+                for z in (z0 - 1)..=(z1 + 1) {
+                    for x in (x0 - 1)..=(x1 + 1) {
+                        let ca = a.gen().column(x, z);
+                        let cb = b.gen().column(x, z);
+                        for y in c.floor_y..=(c.roof_y + 1) {
+                            assert_eq!(
+                                ca[y as usize], cb[y as usize],
+                                "同 seed 逐块不一致 seed={seed} @({x},{y},{z})"
+                            );
+                            blocks += 1;
+                        }
+                    }
+                }
+                caves += 1;
+            }
+        }
+        assert!(caves > 0 && blocks > 0, "没扫到洞穴（这条等于没跑）");
+        println!("[cave] cave_decor_is_deterministic: {caves} 个洞穴 / {blocks} 块逐块一致");
+    }
+
+    /// ⑥ **装饰前后 `walkable` / `blocker_at` 逐格完全一致**（硬红线：装饰不碰可行走性）。
+    ///
+    /// A/B 用 `gen().set_cave_decor(false)` 造"装饰前"的世界（同 seed），
+    /// 对每个洞的腔体外扩 2 格逐列比对 —— 只要装饰渗进 `height_at` 那三层，这里立刻红。
+    #[test]
+    fn stalactites_never_block_walkable() {
+        let mut cols = 0usize;
+        let mut stal = 0usize;
+        let mut floor_decor = 0usize;
+        for seed in DECOR_SEEDS {
+            let on = World::new(seed);
+            let off = World::new(seed);
+            off.gen().set_cave_decor(false);
+            assert!(!off.gen().cave_decor_on());
+            for c in on.caves_in_range(-16, -16, 20, 20).iter() {
+                stal += c.decor.stalactites.len();
+                floor_decor += c.decor.puddles.len() + c.decor.rubble.len() + c.decor.moss.len();
+                let (x0, z0, x1, z1) = c.chamber;
+                for z in (z0 - 2)..=(z1 + 2) {
+                    for x in (x0 - 2)..=(x1 + 2) {
+                        let (fx, fz) = (x as f32 + 0.5, z as f32 + 0.5);
+                        assert_eq!(
+                            on.walkable(fx, fz),
+                            off.walkable(fx, fz),
+                            "装饰改变了 walkable seed={seed} @({x},{z})"
+                        );
+                        assert_eq!(
+                            on.blocker_at(fx, fz),
+                            off.blocker_at(fx, fz),
+                            "装饰改变了 blocker_at seed={seed} @({x},{z})"
+                        );
+                        cols += 1;
+                    }
+                }
+                // 装饰确实存在（否则这条是恒真测试）
+                assert!(
+                    !c.decor.stalactites.is_empty() || !c.decor.puddles.is_empty()
+                        || !c.decor.rubble.is_empty() || !c.decor.moss.is_empty(),
+                    "seed={seed} anchor={:?} 一个装饰都没有，A/B 等于没比",
+                    c.anchor
+                );
+            }
+        }
+        assert!(stal > 0, "没覆盖到任何钟乳石");
+        assert!(floor_decor > 0, "没覆盖到任何地饰");
+        println!(
+            "[cave] stalactites_never_block_walkable: {cols} 列逐格一致（钟乳石 {stal} 格 / 地饰 {floor_decor} 格）"
+        );
+    }
+
+    /// ⑦ 水洼**只有 1 格深**：`floor_y` 是 Water，`floor_y + 1` 不是水。
+    #[test]
+    fn puddles_are_one_deep() {
+        let mut n = 0usize;
+        let mut loaded_checked = 0usize;
+        for seed in DECOR_SEEDS {
+            let mut w = World::new(seed);
+            let caves = w.caves_in_range(-16, -16, 20, 20);
+            for c in caves.iter() {
+                for &(x, y, z) in c.decor.puddles.iter() {
+                    assert_eq!(y, c.floor_y, "水洼不在洞底那一层 seed={seed} @({x},{y},{z})");
+                    // 生成本体（chunk 数据就是它）：只有 floor_y 那一格是水
+                    let col = w.gen().column(x, z);
+                    assert_eq!(
+                        col[y as usize],
+                        Block::Water,
+                        "水洼格不是水 seed={seed} @({x},{y},{z})"
+                    );
+                    assert_ne!(
+                        col[(y + 1) as usize],
+                        Block::Water,
+                        "水洼深过 1 格 seed={seed} @({x},{y},{z})"
+                    );
+                    assert_eq!(
+                        col[(y + 2) as usize],
+                        Block::Air,
+                        "水洼上方两格必须是空的（站立带）seed={seed} @({x},{y},{z})"
+                    );
+                    n += 1;
+                }
+            }
+            // `World::block` 侧复核一次（chunk 真加载后的路径），防止"只有 column 对"
+            if let Some(c) = caves.iter().find(|c| !c.decor.puddles.is_empty()) {
+                w.ensure_loaded(ivec2(c.anchor.0 * CHUNK + 8, c.anchor.1 * CHUNK + 8), 2);
+                w.tick(2048);
+                let (x, y, z) = c.decor.puddles[0];
+                assert_eq!(w.block(x, y, z), Block::Water, "加载后 world.block 该格不是水 @({x},{y},{z})");
+                assert_ne!(w.block(x, y + 1, z), Block::Water, "加载后水洼深过 1 格 @({x},{y},{z})");
+                loaded_checked += 1;
+            }
+        }
+        assert!(n > 0, "一个水洼都没扫到（这条等于没跑）");
+        assert!(loaded_checked > 0, "没有复核过任何 `world.block` 路径");
+        println!("[cave] puddles_are_one_deep: {n} 格水洼全部 1 格深（+{loaded_checked} 处经 world.block 复核）");
+    }
+
+    /// ⑧ 密度克制：**每个 12×12 世界格分区 ≤2 处装饰**（不是满地）。
+    #[test]
+    fn decor_density_is_sparse() {
+        let mut cells_total = 0usize;
+        let mut clusters_total = 0usize;
+        for seed in DECOR_SEEDS {
+            let w = World::new(seed);
+            for c in w.caves_in_range(-16, -16, 20, 20).iter() {
+                let mut per: std::collections::HashMap<(i32, i32), usize> =
+                    std::collections::HashMap::new();
+                for &(x, z, k) in c.decor.clusters.iter() {
+                    assert!(k <= 3, "未知装饰种类 {k}");
+                    *per.entry((x.div_euclid(12), z.div_euclid(12))).or_insert(0) += 1;
+                }
+                for (&cell, &n) in per.iter() {
+                    assert!(
+                        n <= 2,
+                        "seed={seed} anchor={:?}：12×12 分区 {cell:?} 里有 {n} 处装饰（上限 2）",
+                        c.anchor
+                    );
+                }
+                cells_total += per.len();
+                clusters_total += c.decor.clusters.len();
+                // 一个 9×9 洞最多跨 4 个分区 → 8 处，再多就是密度失控
+                assert!(
+                    c.decor.clusters.len() <= 8,
+                    "seed={seed} anchor={:?} 装饰 {} 处（>8）",
+                    c.anchor,
+                    c.decor.clusters.len()
+                );
+            }
+        }
+        assert!(clusters_total > 0 && cells_total > 0, "没扫到装饰（这条等于没跑）");
+        println!(
+            "[cave] decor_density_is_sparse: {clusters_total} 处装饰 / {cells_total} 个 12×12 分区（每区 ≤2）"
+        );
+    }
+
+    /// ⑨ 探针行的计数**非负**且与实际装饰格数一致（`in_region` 只有 Y/N）。
+    #[test]
+    fn cave_probe_counts_are_non_negative() {
+        let w = World::new(12345);
+        let mut checked = 0usize;
+        for c in w.caves_in_range(-16, -16, 20, 20).iter() {
+            for in_region in [true, false] {
+                let line = c.decor.probe_line(in_region);
+                assert!(line.starts_with("[cave] stalactites="), "探针行格式不对：{line}");
+                assert!(
+                    line.ends_with(if in_region { "in_region=Y" } else { "in_region=N" }),
+                    "in_region 只有 Y/N：{line}"
+                );
+                let (st, pu, ru) = c.decor.counts();
+                let want = format!("stalactites={st} puddles={pu} rubble={ru}");
+                assert!(line.contains(&want), "计数与装饰格数不符：{line} vs {want}");
+                // 数字部分不许出现负号（探针是计数，不是增量）
+                let body = line.replace("[cave] ", "").replace(" in_region=Y", "").replace(" in_region=N", "");
+                for tok in body.split(' ') {
+                    let v: u64 = tok
+                        .split_once('=')
+                        .map(|x| x.1)
+                        .unwrap_or("x")
+                        .parse()
+                        .unwrap_or_else(|_| panic!("探针计数不是非负整数：{tok} in {line}"));
+                    let _ = v;
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "没扫到洞穴（这条等于没跑）");
+        let empty = gen::CaveDecor::default().probe_line(false);
+        assert!(empty.contains("stalactites=0 puddles=0 rubble=0 in_region=N"), "{empty}");
+        println!("[cave] cave_probe_counts_are_non_negative: {checked} 行（含空装饰兜底行）");
     }
 
     // ------------------------------------------------- 断言有效性的自证（防"写了个恒真测试"）

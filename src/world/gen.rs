@@ -6,7 +6,7 @@
 
 use super::{Block, CHUNK, SEA_LEVEL, WORLD_H};
 use noise::{NoiseFn, Perlin};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -138,6 +138,67 @@ impl Feature {
     }
 }
 
+// ---------------------------------------------------------------- 洞内微结构（只加装饰）
+//
+// **硬红线**：这里只写"本来就是空气 / 地板"的格，绝不参与任何可行走性判定
+// （`walkable` / `blocker_at` 只看 `height_at` 那一层 + 上面两格，装饰全在地表以下）。
+//
+// 种类：
+//   * 钟乳石 `CD_STAL`   —— 从洞顶盖往下挂的 Stone 柱（1~3 格，**永不进站立带**）
+//   * 水洼   `CD_PUDDLE` —— 地板层换成 Water（**只换 `floor_y` 一格 = 1 格深**，直径 2~4）
+//   * 碎石堆 `CD_RUBBLE` —— 地板层换成 Rubble（1~2 格）
+//   * 苔藓斑 `CD_MOSS`   —— 地板层换成 Moss（2~3 格的薄片，草地底色的 mossy 变体）
+//
+// 密度：按 **12×12 世界格**分区，每区 1~2 处（不足一区的小洞就 1~2 处），不是满地。
+// 确定性：处的位置/种类/大小全部由 `hsh(seed, …)` 派生，不碰任何 RNG。
+pub const CD_STAL: u8 = 0;
+pub const CD_PUDDLE: u8 = 1;
+pub const CD_RUBBLE: u8 = 2;
+pub const CD_MOSS: u8 = 3;
+
+/// 一处装饰的中心（密度门禁/探针用）：`(x, z, kind)`
+pub type DecorCluster = (i32, i32, u8);
+
+/// 一个矿洞的全部洞内装饰（坐标都是世界格；`y` 已夹在洞体内部）
+#[derive(Default, Clone)]
+pub struct CaveDecor {
+    /// 钟乳石格（Stone，挂在洞顶下方）
+    pub stalactites: Vec<(i32, i32, i32)>,
+    /// 水洼格（地板被换成 Water）
+    pub puddles: Vec<(i32, i32, i32)>,
+    /// 碎石堆格（地板被换成 Rubble）
+    pub rubble: Vec<(i32, i32, i32)>,
+    /// 苔藓斑格（地板被换成 Moss）
+    pub moss: Vec<(i32, i32, i32)>,
+    /// "处"的中心（每 12×12 区块 ≤2 条）
+    pub clusters: Vec<DecorCluster>,
+}
+
+impl CaveDecor {
+    /// 探针口径的计数：(钟乳石格, 水洼格, 碎石格)
+    pub fn counts(&self) -> (usize, usize, usize) {
+        (self.stalactites.len(), self.puddles.len(), self.rubble.len())
+    }
+
+    /// 总装饰格数（0 = 这个洞没出装饰；单测/密度门禁用）
+    pub fn total(&self) -> usize {
+        self.stalactites.len() + self.puddles.len() + self.rubble.len() + self.moss.len()
+    }
+
+    /// 探针单行（`XSJ_CAVE_PROBE=1` 每档一行）：
+    /// `[cave] stalactites=N puddles=N rubble=N in_region=Y/N`
+    pub fn probe_line(&self, in_region: bool) -> String {
+        let (st, pu, ru) = self.counts();
+        format!(
+            "[cave] stalactites={} puddles={} rubble={} in_region={}",
+            st,
+            pu,
+            ru,
+            if in_region { "Y" } else { "N" }
+        )
+    }
+}
+
 /// 一处矿洞入口（每个锚点 chunk 至多一处）。
 pub struct CaveInfo {
     /// 叠加方块层（门口石框 / 竖井 / 腔体 / 支洞全在里面，可挖穿地层）
@@ -161,6 +222,8 @@ pub struct CaveInfo {
     pub chest: Option<(i32, i32, i32)>,
     /// 怪物巢穴位（1~2 个，同上只出坐标）
     pub nests: Vec<(i32, i32, i32)>,
+    /// 洞内微结构（钟乳石 / 水洼 / 碎石 / 苔藓）。**纯装饰**，不参与可行走性。
+    pub decor: CaveDecor,
 }
 
 /// `build_cave` 的产出（避免返回 6 元组）
@@ -171,6 +234,7 @@ struct CaveParts {
     lodes: Vec<(i32, i32, i32)>,
     chest: Option<(i32, i32, i32)>,
     nests: Vec<(i32, i32, i32)>,
+    decor: CaveDecor,
 }
 
 /// 群系核心度：从阈值起算 span 宽度内线性升到 1（用于过渡带宽窄控制）
@@ -418,10 +482,43 @@ pub struct Gen {
     /// 矿洞入口缓存：锚点 chunk → 洞口信息（含已构建的 Feature）。
     /// 与 vcache 同构：只做一次昂贵校验（平坦度/村庄/地标/水体），之后每列都是 HashMap 命中。
     ccache: RefCell<HashMap<ColKey, Option<Rc<CaveInfo>>>>,
+    /// 洞内微结构开关（默认开；`XSJ_CAVE_DECOR_OFF=1` 或单测里 `set_cave_decor(false)`
+    /// → 同一个 seed 拍"装饰前/装饰后"两份世界，用来证明 `walkable` 逐格一致）。
+    cave_decor_on: Cell<bool>,
     /// LOD 直映缓存：固定 2^k 槽位、按 (x, z, step) 哈希直接索引。
     /// 远景观渲染每帧会问几千次同一批格，命中后不再做任何噪声采样；
     /// 有界内存（不随世界变大），冲突只是重算，不影响正确性。
     lod_cache: RefCell<Vec<Option<(i32, i32, i32, u8)>>>,
+}
+
+/// 地板换块（水洼/碎石/苔藓）：**两条一起写**，缺一不可。
+///
+/// * `replace` = 覆盖语义，`only_air` 的 apply 也会生效（未来若有第二次叠加）；
+/// * `set` = 本 Feature 的 `sets` 在 `replace` **之后**应用，而腔体那一遍已经把地板
+///   `Stone` 写进了 `sets`（`apply` 的顺序是 carves → replace → sets，同 y 后者胜），
+///   只写 `replace` 会被它盖回 Stone —— 单测 `puddles_are_one_deep` 就是抓这个的。
+/// 该地板格是否已被别的地饰占了（水洼/碎石/苔藓互不覆盖：一格只有一个装饰身份）
+#[inline]
+fn decor_floor_taken(d: &CaveDecor, x: i32, z: i32) -> bool {
+    d.puddles.iter().any(|&(px, _, pz)| px == x && pz == z)
+        || d.rubble.iter().any(|&(px, _, pz)| px == x && pz == z)
+        || d.moss.iter().any(|&(px, _, pz)| px == x && pz == z)
+}
+
+#[inline]
+fn swap_floor(f: &mut Feature, x: i32, y: i32, z: i32, b: Block) {
+    f.replace(x, y, z, b);
+    f.set(x, y, z, b);
+}
+
+/// 洞内微结构默认开关：native 可用 `XSJ_CAVE_DECOR_OFF=1` 关掉（同一份二进制拍 A/B）。
+#[cfg(not(target_arch = "wasm32"))]
+fn cave_decor_default_on() -> bool {
+    std::env::var("XSJ_CAVE_DECOR_OFF").is_err()
+}
+#[cfg(target_arch = "wasm32")]
+fn cave_decor_default_on() -> bool {
+    true
 }
 
 impl Gen {
@@ -461,8 +558,20 @@ impl Gen {
             cache: RefCell::new(HashMap::new()),
             vcache: RefCell::new(HashMap::new()),
             ccache: RefCell::new(HashMap::new()),
+            cave_decor_on: Cell::new(cave_decor_default_on()),
             lod_cache: RefCell::new(vec![None; LOD_CACHE_SLOTS]),
         }
+    }
+
+    /// 洞内微结构开关（**只影响装饰**，与任何可行走性判定无关）。
+    /// 关掉后同一 seed 生成"装饰前"的世界 —— 单测用它做 A/B 证明 `walkable` 逐格一致。
+    pub fn set_cave_decor(&self, on: bool) {
+        self.cave_decor_on.set(on);
+    }
+
+    #[inline]
+    pub fn cave_decor_on(&self) -> bool {
+        self.cave_decor_on.get()
     }
 
     pub fn force_village(&mut self, ax: i32, az: i32) {
@@ -1458,6 +1567,7 @@ impl Gen {
             lodes: parts.lodes,
             chest: parts.chest,
             nests: parts.nests,
+            decor: parts.decor,
             feat: parts.feat,
         })
     }
@@ -1640,6 +1750,30 @@ impl Gen {
         // ---- 5) 洞内内容（矿脉 / 宝箱位 / 巢穴位），确定性
         let (lodes, chest, nests) = self.cave_content(&mut f, ax, az, x0, x1, z0, z1, yf, yb);
 
+        // ---- 6) 洞内微结构（钟乳石 / 水洼 / 碎石 / 苔藓）：**纯装饰**，不动可行走性
+        //
+        // 宝箱/巢穴所在列不铺地饰（否则宝箱会"浮在水洼上"）；竖井口不挂钟乳石。
+        let mut avoid: Vec<(i32, i32)> = Vec::with_capacity(3);
+        if let Some((cx2, _, cz2)) = chest {
+            avoid.push((cx2, cz2));
+        }
+        for &(nx, _, nz) in nests.iter() {
+            avoid.push((nx, nz));
+        }
+        let decor = if self.cave_decor_on() {
+            self.cave_decor(
+                &mut f,
+                ax,
+                az,
+                (x0, x1, z0, z1),
+                (yf, yb),
+                (ex, ez + 1, ex + 1, ez + 2),
+                &avoid,
+            )
+        } else {
+            CaveDecor::default()
+        };
+
         f.compute_bbox();
         CaveParts {
             feat: f,
@@ -1648,7 +1782,153 @@ impl Gen {
             lodes,
             chest,
             nests,
+            decor,
         }
+    }
+
+    /// 洞内微结构：钟乳石 / 水洼 / 碎石堆 / 苔藓斑（**只加装饰，不改可行走性**）。
+    ///
+    /// 纪律（每条都对应一条单测）：
+    /// * 钟乳石只挂在"上面是洞顶盖"的腔体列，从 `roof_y` 往下最多 3 格，
+    ///   但**最下一格不低于 `floor_y + 2`** → 站立带 `floor_y+1 / floor_y+2` 永远干净；
+    ///   竖井口（`shaft` 盒）与地饰避让列（宝箱/巢穴）不挂。
+    /// * 地饰（水洼/碎石/苔藓）只**换 `floor_y` 那一格**，且只换原本是 Stone 的地板
+    ///   （Crystal/Glow 的发光地板与洞心长明灯不动）→ 水洼天然 1 格深。
+    /// * 位置/种类/大小全由 `hsh(seed, …)` 派生；密度按 12×12 世界格分区，每区 1~2 处。
+    fn cave_decor(
+        &self,
+        f: &mut Feature,
+        ax: i32,
+        az: i32,
+        ch: (i32, i32, i32, i32),
+        fy: (i32, i32),
+        shaft: (i32, i32, i32, i32),
+        avoid: &[(i32, i32)],
+    ) -> CaveDecor {
+        const CELL: i32 = 12;
+        let s = self.seed;
+        let (x0, x1, z0, z1) = ch;
+        let (yf, yb) = fy;
+        let mut d = CaveDecor::default();
+        // 钟乳石的最下一格：比站立带高一格起（yf+1 脚 / yf+2 头 两层永远不碰）
+        let hang_lo = yf + 2;
+        let (ccx, ccz) = ((x0 + x1) / 2, (z0 + z1) / 2); // 洞心（长明灯，不许覆盖）
+        let in_shaft = |x: i32, z: i32| x >= shaft.0 && x <= shaft.2 && z >= shaft.1 && z <= shaft.3;
+        // 地板原本是不是可换的 Stone（Crystal/Glow 的发光地板留给光源，不动）
+        let floor_plain = |x: i32, z: i32| {
+            !(x == ccx && z == ccz)
+                && x >= x0
+                && x <= x1
+                && z >= z0
+                && z <= z1
+                && !in_shaft(x, z)
+                && !avoid.contains(&(x, z))
+                && r01(s, x, z, 7007) >= 0.07
+        };
+        // 12×12 分区（世界格对齐 → 与洞心无关，同 seed 同分区）
+        let (cxa, cxb) = (x0.div_euclid(CELL), x1.div_euclid(CELL));
+        let (cza, czb) = (z0.div_euclid(CELL), z1.div_euclid(CELL));
+        for cx in cxa..=cxb {
+            for cz in cza..=czb {
+                // 本分区与腔体的交集（空 → 不出装饰）
+                let ix0 = (cx * CELL).max(x0);
+                let ix1 = (cx * CELL + CELL - 1).min(x1);
+                let iz0 = (cz * CELL).max(z0);
+                let iz1 = (cz * CELL + CELL - 1).min(z1);
+                if ix0 > ix1 || iz0 > iz1 {
+                    continue;
+                }
+                // 每区 1~2 处（哈希决定，不是满地）
+                let n = 1 + (hsh(s, cx, cz, 7600) % 2) as i32;
+                for i in 0..n {
+                    let wx = ix1 - ix0 + 1;
+                    let wz = iz1 - iz0 + 1;
+                    let px = ix0 + (hsh(s, cx, cz, 7610 + i) % wx as u64) as i32;
+                    let pz = iz0 + (hsh(s, cx * 31 + 7, cz, 7620 + i) % wz as u64) as i32;
+                    // 种类按分区轮转，保证小洞也容易三种都出（"不是满地"靠分区数限制）
+                    let kind = ((hsh(s, cx, cz, 7630 + i)
+                        + i as u64
+                        + ax.rem_euclid(4) as u64 * 3
+                        + az.rem_euclid(4) as u64 * 5)
+                        % 4) as u8;
+                    match kind {
+                        CD_STAL => {
+                            // 钟乳石：从洞顶盖（yb+1）往下挂 1~3 格，夹住站立带
+                            if in_shaft(px, pz) || avoid.contains(&(px, pz)) {
+                                continue;
+                            }
+                            let want = 1 + (hsh(s, px, pz, 7640) % 3) as i32; // 1..=3
+                            let lo = hang_lo.max(yb - want + 1);
+                            let mut hit = false;
+                            for y in lo..=yb {
+                                if y < hang_lo {
+                                    continue;
+                                }
+                                f.set(px, y, pz, Block::Stone);
+                                d.stalactites.push((px, y, pz));
+                                hit = true;
+                            }
+                            if hit {
+                                d.clusters.push((px, pz, CD_STAL));
+                            }
+                        }
+                        CD_PUDDLE => {
+                            // 水洼：d×d（d=2..4）的浅池，**只换地板那一格** → 1 格深
+                            let dd = 2 + (hsh(s, px, pz, 7650) % 3) as i32; // 2..=4
+                            let mut any = false;
+                            for x in px..(px + dd).min(x1 + 1) {
+                                for z in pz..(pz + dd).min(z1 + 1) {
+                                    if !floor_plain(x, z) || decor_floor_taken(&d, x, z) {
+                                        continue;
+                                    }
+                                    swap_floor(f, x, yf, z, Block::Water);
+                                    d.puddles.push((x, yf, z));
+                                    any = true;
+                                }
+                            }
+                            if any {
+                                d.clusters.push((px, pz, CD_PUDDLE));
+                            }
+                        }
+                        CD_RUBBLE => {
+                            // 碎石堆：1~2 格 Rubble 躺在地板上
+                            let cnt = 1 + (hsh(s, px, pz, 7660) % 2) as i32;
+                            let mut any = false;
+                            for k in 0..cnt {
+                                let (x, z) = (px + (k & 1), pz + (k >> 1));
+                                if !floor_plain(x, z) || decor_floor_taken(&d, x, z) {
+                                    continue;
+                                }
+                                swap_floor(f, x, yf, z, Block::Rubble);
+                                d.rubble.push((x, yf, z));
+                                any = true;
+                            }
+                            if any {
+                                d.clusters.push((px, pz, CD_RUBBLE));
+                            }
+                        }
+                        _ => {
+                            // 苔藓斑：2~3 格的 Moss 薄片（草地底色的 mossy 变体）
+                            let cnt = 2 + (hsh(s, px, pz, 7670) % 2) as i32;
+                            let mut any = false;
+                            for k in 0..cnt {
+                                let (x, z) = (px + (k & 1), pz + (k >> 1));
+                                if !floor_plain(x, z) || decor_floor_taken(&d, x, z) {
+                                    continue;
+                                }
+                                swap_floor(f, x, yf, z, Block::Moss);
+                                d.moss.push((x, yf, z));
+                                any = true;
+                            }
+                            if any {
+                                d.clusters.push((px, pz, CD_MOSS));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        d
     }
 
     /// 洞内内容：矿脉(2~5 处 × 2~4 格，固定在腔体边缘的洞壁上) + 宝箱标记位(60%) + 巢穴位(1~2)
