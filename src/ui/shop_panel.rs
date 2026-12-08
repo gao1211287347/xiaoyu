@@ -31,12 +31,26 @@ pub const ROWS: usize = shop::SHOP_SLOTS;
 /// 装备铺行数 = 三个装备位（`shop::GEAR_SLOTS`）
 pub const GEAR_ROWS: usize = shop::GEAR_SLOTS;
 
-/// 面板顶部两个页签（**顺序 = `UiCmd::ShopTab` 的取值**：0 强化 / 1 装备铺）
-pub const TABS: [&str; 2] = ["强化", "装备铺"];
+/// 面板顶部三个页签（**顺序 = `UiCmd::ShopTab` 的取值**：0 强化 / 1 装备铺 / 2 补给）
+pub const TABS: [&str; 3] = ["强化", "装备铺", "补给"];
 
-/// 页签 0 是魂晶强化（默认页），1 是装备铺
+/// 页签 0 是魂晶强化（默认页），1 是装备铺，2 是**局内补给**（本关金币，一局清空）
 pub const TAB_ENHANCE: u8 = 0;
 pub const TAB_GEAR: u8 = 1;
+pub const TAB_BUFF: u8 = 2;
+
+/// 补给行数 = 数据层补给槽数（`shop::BUFF_SLOTS`；数据层变了这里跟着变，单测会红）
+pub const BUFF_ROWS: usize = shop::BUFF_SLOTS;
+
+/// 补给第 `i` 行 → 定义（**顺序 = `shop::BUFFS` 顺序 = id 顺序**，不另抄名字表）
+pub fn buff_row_def(i: usize) -> Option<&'static shop::BuffDef> {
+    shop::buff_def(i as u8)
+}
+
+/// `Tab` 键的循环目标：0 → 1 → 2 → 0（三个页签都要能到，`% TABS.len()` 永不出界）
+pub fn next_tab(cur: u8) -> u8 {
+    (cur % TABS.len() as u8 + 1) % TABS.len() as u8
+}
 
 /// 底边永久留空（技能栏顶边在 sh-78s；面板底绝不越过 sh-47 —— 与技能/关卡/村庄面板同一口径）
 const BOTTOM_RESERVE: f32 = 47.0;
@@ -125,6 +139,12 @@ pub fn point_action(
             shop::RowState::Poor | shop::RowState::Max => Outcome::None,
         };
     }
+    // 补给页走 [`buff_point_action`]（它要金币 + 局内位图，参数集不同）。
+    // 这里必须**显式早退**：否则补给页第 i 行的购买按钮会误发 `ShopBuy(id)`
+    // 去买强化（花的是魂晶）—— 页签隔离的单测钉这一条。
+    if tab == TAB_BUFF {
+        return Outcome::None;
+    }
     let Some(def) = row_def(i) else {
         return Outcome::None;
     };
@@ -165,6 +185,56 @@ pub fn gear_buy_text(state: shop::RowState) -> &'static str {
         shop::RowState::Ready => "购买",
         shop::RowState::Poor => "缺晶",
         shop::RowState::Max => "不可买",
+    }
+}
+
+/// **补给页**点击的判定（纯函数）：面板外 → 关；点页签 → `ShopTab`；
+/// 点「购买」且金币够且没买过 → `ShopBuyBuff(id)`；其余（钱不够 / 本局已购 / 第 4 行空几何）
+/// **什么都不发**（与强化页同一条纪律：灰着的按钮不是"点了会失败"，而是"发都不发"）。
+///
+/// 判定顺序与 `point_action` 逐字一致，只是数据源换成 `(金币, 局内位图)`。
+pub fn buff_point_action(
+    lay: &ShopLayout,
+    gold: u32,
+    owned: &[bool; shop::BUFF_SLOTS],
+    px: f32,
+    py: f32,
+) -> Outcome {
+    if !lay.covers(px, py) {
+        return Outcome::Close;
+    }
+    if let Some(t) = lay.hit_tab(px, py) {
+        return Outcome::Cmd(UiCmd::ShopTab(t as u8));
+    }
+    let Some(i) = lay.hit_buy(px, py) else {
+        return Outcome::None;
+    };
+    if i >= BUFF_ROWS {
+        return Outcome::None;
+    }
+    let Some(def) = buff_row_def(i) else {
+        return Outcome::None;
+    };
+    match shop::buff_row_state(gold, owned, def.id) {
+        shop::RowState::Ready => Outcome::Cmd(UiCmd::ShopBuyBuff(def.id)),
+        shop::RowState::Poor | shop::RowState::Max => Outcome::None,
+    }
+}
+
+/// 补给行的价格/缺口文字（纯函数；价格来自 `shop::BUFFS`，这里只排版）
+pub fn buff_price_text(state: shop::RowState, price: u32, gold: u32) -> String {
+    match state {
+        shop::RowState::Ready => format!("{price}金"),
+        shop::RowState::Poor => format!("差 {} 金", price.saturating_sub(gold)),
+        shop::RowState::Max => "本局已购".to_string(),
+    }
+}
+
+/// 补给行购买按钮上的文案（`Max` 在补给页 = 本局已购）
+pub fn buff_buy_text(state: shop::RowState) -> &'static str {
+    match state {
+        shop::RowState::Ready | shop::RowState::Poor => "购买",
+        shop::RowState::Max => "已购",
     }
 }
 
@@ -240,7 +310,9 @@ impl ShopLayout {
         let (x, y, w, _) = self.rect;
         let pad = 8.0 * self.ps;
         let gap = TAB_GAP * self.ps;
-        let tw = ((w - pad * 2.0 - gap) * 0.5).min(120.0 * self.ps);
+        // 页签等分：`n` 个页签 + `n-1` 道间距（2 页签时与旧几何等价，3 页签自动变窄）
+        let n = TABS.len() as f32;
+        let tw = ((w - pad * 2.0 - gap * (n - 1.0)) / n).min(120.0 * self.ps);
         (
             x + pad + i as f32 * (tw + gap),
             y + HEAD_H * self.ps + 3.0 * self.ps,
@@ -333,9 +405,9 @@ impl ShopHud {
     pub fn set_tab(&mut self, tab: u8) {
         self.tab = tab.min(TABS.len() as u8 - 1);
     }
-    /// `Tab` 键：在强化 / 装备铺之间来回切
+    /// `Tab` 键：三个页签循环切（强化 → 装备铺 → 补给 → 强化）
     pub fn toggle_tab(&mut self) {
-        self.set_tab(if self.tab == TAB_ENHANCE { TAB_GEAR } else { TAB_ENHANCE });
+        self.set_tab(next_tab(self.tab));
     }
     pub fn toggle(&mut self) {
         self.open = !self.open;
@@ -370,12 +442,15 @@ impl ShopHud {
     /// 钱不够/已满级/坏货位 → **什么都不发**；点面板外 → 关（触屏上唯一的退出口）。
     ///
     /// `player_level` 只给装备铺的报价用（`shop::gear_row_state`），**不改任何状态**。
+    #[allow(clippy::too_many_arguments)] // 四份只读数据（魂晶/强化/等级/金币+补给）+ 出参，各有出处
     pub fn input(
         &mut self,
         lay: &ShopLayout,
         shards: u32,
         levels: &[u8; shop::SHOP_SLOTS],
         player_level: u8,
+        gold: u32,
+        buffs: &[bool; shop::BUFF_SLOTS],
         cmd: &mut UiCmd,
     ) {
         if !self.open {
@@ -390,7 +465,12 @@ impl ShopHud {
             return;
         }
         let Some(p) = click_point() else { return };
-        let act = point_action(lay, self.tab, shards, levels, player_level, p.x, p.y);
+        // 补给页取的是另一个参数集（金币 + 局内位图），几何/页签/关闭的判定共用
+        let act = if self.tab == TAB_BUFF {
+            buff_point_action(lay, gold, buffs, p.x, p.y)
+        } else {
+            point_action(lay, self.tab, shards, levels, player_level, p.x, p.y)
+        };
         // 验收探针（native only）：`XSJ_SHOP_UI_DBG=1` 时每次拿到点击都打一行，
         // 用来证明"面板内点击 → 判定 → UiCmd"这条链路真的被走到（而不是只有单测绿）。
         #[cfg(not(target_arch = "wasm32"))]
@@ -578,6 +658,63 @@ fn draw_gear_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
     }
 }
 
+/// 画「补给」页（3 行：名字 · 效果 · 价格/缺口 + 购买/已购）。
+///
+/// 与前两页的两点不同：价格单位是**金**（本关金币），`已购` 是**局内**状态
+/// （一局结束就清，所以这里读的是 `g.run_buffs`，不是任何存档字段）。
+fn draw_buff_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
+    let ps = lay.ps;
+    let gold = g.player.gold;
+    for i in 0..BUFF_ROWS {
+        let Some(def) = buff_row_def(i) else { continue };
+        let st = shop::buff_row_state(gold, &g.run_buffs, def.id);
+        let (rx, ry, rw, rh) = lay.row_rect(i);
+        // 灰（Poor / 已购）与亮（Ready）两档；已购用金色描字，一眼看出"这条已经有了"
+        let (bg, fg) = match st {
+            shop::RowState::Poor => (theme::night_soft(), theme::paper_dim()),
+            shop::RowState::Ready => (theme::night(), theme::paper()),
+            shop::RowState::Max => (theme::night_soft(), theme::gold()),
+        };
+        draw_rectangle(rx, ry, rw, rh, bg);
+
+        let base = ry + rh * 0.72;
+        let (bx, by, bw, bh) = lay.buy_rect(i);
+        let ptxt = buff_price_text(st, def.price, gold);
+        let chip_w = pwid(ui, &ptxt, f9);
+        let right_edge = bx - chip_w - 8.0 * ps;
+
+        // ① 名字
+        ptext(ui, def.name, rx + 6.0 * ps, base, f10, fg);
+        let head_w = pwid(ui, def.name, f10);
+        // ② 效果（塞不下就整段省掉，绝不与右边的价格叠字）
+        let tx = rx + 6.0 * ps + head_w + 8.0 * ps;
+        let ew = pwid(ui, def.effect, f9);
+        if tx + ew < right_edge - 4.0 * ps {
+            ptext(ui, def.effect, tx, base, f9, theme::paper_dim());
+        }
+        // ③ 价格/缺口（灰）+ ④ 购买/已购按钮
+        ptext(
+            ui,
+            &ptxt,
+            right_edge,
+            base,
+            f9,
+            match st {
+                shop::RowState::Ready => theme::gold(),
+                _ => theme::paper_dim(),
+            },
+        );
+        let (fill, edge, bfg) = match st {
+            shop::RowState::Ready => (theme::gold_dark(), theme::gold(), theme::paper()),
+            _ => (theme::night_soft(), theme::gold_dark(), theme::paper_dim()),
+        };
+        widgets::pixel_frame(bx, by, bw, bh, fill, edge, 1.0 * ps);
+        let label = buff_buy_text(st);
+        let lw = pwid(ui, label, f9);
+        ptext(ui, label, bx + (bw - lw) * 0.5, by + bh * 0.72, f9, bfg);
+    }
+}
+
 /// 画面板（只在打开时调用）。
 pub fn draw(ui: &mut Ui, hud: &ShopHud, g: &Game, lay: &ShopLayout) {
     if !hud.is_open() {
@@ -602,13 +739,25 @@ pub fn draw(ui: &mut Ui, hud: &ShopHud, g: &Game, lay: &ShopLayout) {
 
     let title = "魂晶商店 · SHOP";
     ptext(ui, title, x + 10.0 * ps, y + 18.0 * ps, f11, theme::gold());
-    let cnt = format!("魂晶 {}", g.player.shards);
+    // 标题右上角余额：补给页花的是**本关金币**，别把两种货币混着显示
+    let cnt = if hud.tab() == TAB_BUFF {
+        format!("金币 {}", g.player.gold)
+    } else {
+        format!("魂晶 {}", g.player.shards)
+    };
     let cw = pwid(ui, &cnt, f9);
     ptext(ui, &cnt, x + w - cw - 10.0 * ps, y + 18.0 * ps, f9, theme::paper());
 
     // 页签条：两页**共用同一份行区几何**，切页签只换内容不换位置
     let cur = hud.tab();
     draw_tabs(ui, lay, cur, f10);
+
+    if cur == TAB_BUFF {
+        draw_buff_rows(ui, g, lay, f10, f9);
+        let foot = format!("本局金币 {} · 补给一局有效，收尾即清空（不存档）", g.player.gold);
+        ptext(ui, &foot, x + 10.0 * ps, y + h - 8.0 * ps, f9, theme::paper_dim());
+        return;
+    }
 
     if cur == TAB_GEAR {
         draw_gear_rows(ui, g, lay, f10, f9);
@@ -885,12 +1034,15 @@ mod shop_panel_tests {
     /// 页签名与数据层口径一致，且**切页签不动面板开合/开合时刻**。
     #[test]
     fn tab_switch_keeps_state() {
-        assert_eq!(TABS.len(), 2, "只有两个页签：强化 / 装备铺");
+        assert_eq!(TABS.len(), 3, "三个页签：强化 / 装备铺 / 补给");
         assert_eq!(TABS[0], "强化");
         assert_eq!(TABS[1], "装备铺");
+        assert_eq!(TABS[2], "补给");
         assert_eq!(TAB_ENHANCE, 0);
         assert_eq!(TAB_GEAR, 1);
+        assert_eq!(TAB_BUFF, 2);
         assert_eq!(GEAR_ROWS, shop::GEAR_SLOTS, "装备铺行数 = 数据层货位数");
+        assert_eq!(BUFF_ROWS, shop::BUFF_SLOTS, "补给行数 = 数据层补给槽数");
 
         // 开着的面板切页签：**还开着**、`opened_at` 一个字节不动（不白送点击穿透保护）
         let mut hud = ShopHud {
@@ -905,14 +1057,16 @@ mod shop_panel_tests {
         assert_eq!(hud.tab(), TAB_GEAR);
         // 脏值夹住，不 panic、不越界
         hud.set_tab(9);
-        assert_eq!(hud.tab(), TAB_GEAR, "越界页签必须夹到最后一页");
+        assert_eq!(hud.tab(), TAB_BUFF, "越界页签必须夹到最后一页（补给）");
         hud.set_tab(0);
         assert_eq!(hud.tab(), TAB_ENHANCE);
-        // `Tab` 键来回切，开合仍然不变
+        // `Tab` 键三页循环（0 → 1 → 2 → 0），开合仍然不变
         hud.toggle_tab();
         assert_eq!(hud.tab(), TAB_GEAR);
         hud.toggle_tab();
-        assert_eq!(hud.tab(), TAB_ENHANCE);
+        assert_eq!(hud.tab(), TAB_BUFF, "Tab 必须能到补给页");
+        hud.toggle_tab();
+        assert_eq!(hud.tab(), TAB_ENHANCE, "三页签必须循环回强化");
         assert!(hud.is_open(), "来回切页签也不许关面板");
         assert_eq!(hud.opened_at, 1234.5);
 
@@ -992,6 +1146,84 @@ mod shop_panel_tests {
             assert!(gear_price_text(shop::RowState::Poor, 80, 30).contains("差"));
             assert_eq!(gear_buy_text(shop::RowState::Poor), "缺晶");
         }
+    }
+
+    /// 补给页（第三页签）：三个页签都能点到、三行买得起才发 `ShopBuyBuff(id)`、
+    /// 已购/没钱一条都不发、**强化页与补给页互不串指令**（页签隔离）。
+    #[test]
+    fn buff_tab_routes_only_buy_buff() {
+        for (sw, sh, s) in [(414.0, 896.0, 0.6), (896.0, 414.0, 0.6), (1280.0, 813.0, 0.8)] {
+            let lay = layout(sw, sh, s);
+            let none = [false; shop::BUFF_SLOTS];
+            let zero_lv = [0u8; shop::SHOP_SLOTS];
+
+            // ① 三个页签：中心命中自己，且第 3 个发 ShopTab(2)（补给页的唯一入口）
+            for i in 0..TABS.len() {
+                let (cx, cy) = lay.tab_center(i);
+                assert_eq!(lay.hit_tab(cx, cy), Some(i), "{sw}x{sh} 页签 {i} 中心没命中");
+                assert_eq!(
+                    buff_point_action(&lay, 99_999, &none, cx, cy),
+                    Outcome::Cmd(UiCmd::ShopTab(i as u8)),
+                    "{sw}x{sh} 补给页点页签 {i} 必须发 ShopTab({i})"
+                );
+            }
+            assert_eq!(TABS[TAB_BUFF as usize], "补给", "第三页签名字");
+
+            // ② 三行买得起 → ShopBuyBuff(id)；本局已购 / 金币不够 → 一条都不发
+            for i in 0..BUFF_ROWS {
+                let (bx, by) = lay.buy_center(i);
+                assert_eq!(
+                    buff_point_action(&lay, 99_999, &none, bx, by),
+                    Outcome::Cmd(UiCmd::ShopBuyBuff(i as u8)),
+                    "{sw}x{sh} 补给第 {i} 行买得起必须发 ShopBuyBuff({i})"
+                );
+                let mut owned = none;
+                owned[i] = true;
+                assert_eq!(
+                    buff_point_action(&lay, 99_999, &owned, bx, by),
+                    Outcome::None,
+                    "{sw}x{sh} 第 {i} 行本局已购不许再发指令"
+                );
+                // 页签隔离：同一颗按钮在**强化页**上绝不发补给指令
+                assert!(
+                    !matches!(
+                        point_action(&lay, TAB_ENHANCE, 99_999, &zero_lv, 1, bx, by),
+                        Outcome::Cmd(UiCmd::ShopBuyBuff(_))
+                    ),
+                    "{sw}x{sh} 强化页不许发 ShopBuyBuff"
+                );
+            }
+            let (bx, by) = lay.buy_center(0);
+            assert_eq!(
+                buff_point_action(&lay, 0, &none, bx, by),
+                Outcome::None,
+                "{sw}x{sh} 金币为 0 时不许发 ShopBuyBuff"
+            );
+            // ③ 反向隔离：补给页的按钮走 `point_action` 时**绝不**花魂晶买强化（第 4 行空几何同理）
+            assert_eq!(
+                point_action(&lay, TAB_BUFF, 99_999, &zero_lv, 1, bx, by),
+                Outcome::None,
+                "{sw}x{sh} 补给页不许落进 ShopBuy（会花魂晶）"
+            );
+            let (b3x, b3y) = lay.buy_center(BUFF_ROWS);
+            assert_eq!(
+                buff_point_action(&lay, 99_999, &none, b3x, b3y),
+                Outcome::None,
+                "{sw}x{sh} 补给的第四行（无槽位）不许发指令"
+            );
+            // ④ 面板外 → 关（触屏唯一退出口）
+            assert_eq!(
+                buff_point_action(&lay, 99_999, &none, 0.0, 0.0),
+                Outcome::Close,
+                "{sw}x{sh} 点面板外必须关面板"
+            );
+        }
+        // ⑤ 文案：没钱 → 差 N 金（灰）；已购 → 本局已购（灰）；可买 → 价格
+        assert_eq!(buff_price_text(shop::RowState::Poor, 120, 30), "差 90 金");
+        assert_eq!(buff_price_text(shop::RowState::Max, 120, 999), "本局已购");
+        assert_eq!(buff_price_text(shop::RowState::Ready, 120, 999), "120金");
+        assert_eq!(buff_buy_text(shop::RowState::Ready), "购买");
+        assert_eq!(buff_buy_text(shop::RowState::Max), "已购");
     }
 
     #[test]

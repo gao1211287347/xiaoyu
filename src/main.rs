@@ -462,6 +462,8 @@ enum CmdAction {
     ShopTab(u8),
     /// 装备铺：买第 slot 个装备位的一件 → `Game::buy_gear(slot)`
     ShopBuyGear(u8),
+    /// 商店「补给」页签：买第 id 条本局增益 → `Game::buy_buff(id)`
+    ShopBuyBuff(u8),
 }
 
 /// **穷尽映射**：`UiCmd` → `CmdAction`。
@@ -510,6 +512,8 @@ fn ui_cmd_action(cmd: UiCmd) -> CmdAction {
         //    + `Game::acquire_item`），这里不重新实现任何一条
         UiCmd::ShopTab(t) => CmdAction::ShopTab(t),
         UiCmd::ShopBuyGear(slot) => CmdAction::ShopBuyGear(slot),
+        // ⑦ 商店「补给」页签（E5）：买本局增益，钱是本关金币
+        UiCmd::ShopBuyBuff(id) => CmdAction::ShopBuyBuff(id),
     }
 }
 
@@ -542,6 +546,7 @@ fn cmd_receiver(action: CmdAction) -> &'static str {
         CmdAction::ShopBuy(_) => "Game::buy_shop",
         CmdAction::ShopTab(_) => "Ui::shop_panel.set_tab",
         CmdAction::ShopBuyGear(_) => "Game::buy_gear",
+        CmdAction::ShopBuyBuff(_) => "Game::buy_buff",
     }
 }
 
@@ -1925,6 +1930,17 @@ impl App {
                     }
                 }
             }
+            CmdAction::ShopBuyBuff(id) => {
+                // 唯一入口：判定/扣费在 `shop::buy_buff`；「坚韧」的补满在 `Game::buy_buff`
+                // 内部（买完立刻补满到新上限）。失败码 → 人话仍是 `shop::reason_text` 一处。
+                let name = game::shop::buff_def(id).map(|d| d.name).unwrap_or("补给");
+                match self.game.buy_buff(id) {
+                    Ok(()) => self.ui.toast(&format!("本局补给 · {name}")),
+                    Err(code) => {
+                        self.ui.toast(&format!("{name}: {}", game::shop::reason_text(code)));
+                    }
+                }
+            }
             CmdAction::EquipSkill(id) => {
                 // UI 不做第二套判定：这颗技能属于哪个槽、能不能装，全由 `game::skills` 回答
                 let name = game::skills::def(id).map(|d| d.name).unwrap_or("?");
@@ -2099,6 +2115,35 @@ async fn main() {
             app.game.player.shards = n;
             println!("[shop-ui] inject shards => {}", app.game.player.shards);
         }
+    }
+    // `XSJ_GOLD=500` 开局补本关金币（E5 补给页花的是金币，不是魂晶）——
+    // 与 `XSJ_SHARDS` 同款：只为让截图里同时存在"买得起 / 差 N 金 / 本局已购"三行
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(v) = std::env::var("XSJ_GOLD") {
+        if let Ok(n) = v.trim().parse::<u32>() {
+            app.game.player.gold = n;
+            println!("[shop-ui] inject gold => {}", app.game.player.gold);
+        }
+    }
+    // `XSJ_SHOP_BUY_BUFF="0,1"` 逐个走 **`UiCmd::ShopBuyBuff` → `ui_cmd_action` → `apply_cmd`
+    // → `Game::buy_buff`** 的真实路径（native only）。证明补给页不是只有单测绿。
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(v) = std::env::var("XSJ_SHOP_BUY_BUFF") {
+        for part in v.split(',') {
+            if let Ok(id) = part.trim().parse::<u8>() {
+                app.apply_cmd(UiCmd::ShopBuyBuff(id));
+                if let Some(t) = app.ui.toasts_last() {
+                    println!("[shop-ui] buy_buff id={} toast={}", id, t);
+                }
+            }
+        }
+        println!(
+            "[shop-ui] after buff buys gold={} buffs={:?} hp={:.0}/{:.0}",
+            app.game.player.gold,
+            app.game.run_buffs,
+            app.game.player.hp,
+            app.game.player.hp_max_eff(),
+        );
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(v) = std::env::var("XSJ_SHOP_BUY") {

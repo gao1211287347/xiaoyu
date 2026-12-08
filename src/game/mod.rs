@@ -127,6 +127,13 @@ pub struct Player {
     /// 由 [`Game::sync_shop_bonus`] 从 `Game.shop` 同步下来 —— 与 `bag_bonus`
     /// 同一条「派生量必须冗余一份」的纪律。**唯一写入口是 `sync_shop_bonus`**。
     pub shop: [u8; crate::save::SHOP_SLOTS],
+    /// **局内补给位图**的只读镜像（`Game.run_buffs` 的副本，E5 批）。
+    ///
+    /// 为什么要冗余一份：`atk_power()` / `hp_max_eff()` / `skill_cd_len()` 全是
+    /// `Player` 自己的方法（面板、伤害、回血到处在叫），而"买了没有"住在 `Game.run_buffs`。
+    /// 与 `shop` / `bag_bonus` 同一条纪律：**唯一写入口是 [`Game::sync_run_buffs`]**，
+    /// 其它任何地方直接写 `player.run_buffs` 都是 bug（面板会显示买了但伤害没变）。
+    pub run_buffs: [bool; shop::BUFF_SLOTS],
     pub eq_weapon: Option<Item>,
     pub eq_armor: Option<Item>,
     pub eq_trinket: Option<Item>,
@@ -202,6 +209,7 @@ impl Player {
             items: Vec::new(),
             bag_bonus: 0,
             shop: [0; crate::save::SHOP_SLOTS],
+            run_buffs: [false; shop::BUFF_SLOTS],
             eq_weapon: None,
             eq_armor: None,
             eq_trinket: None,
@@ -246,7 +254,10 @@ impl Player {
             + self.gear_atk()
             + self.gear_affixes().atk; // 词条：攻击 +N（真接进伤害）
         // 商店「力量」：满级 +30%，**乘法**叠在最后（与装备/升级加成相乘，不抢占比）
-        base * self.class_atk_mult() * (1.0 + shop::total_atk_pct(&self.shop))
+        // E5 局内补给「战意」：本局攻击 ×1.25（乘法叠在最后，只在这一局有效）
+        base * self.class_atk_mult()
+            * (1.0 + shop::total_atk_pct(&self.shop))
+            * shop::atk_mul(&self.run_buffs)
     }
 
     /// 职业动态攻击倍率。
@@ -289,7 +300,7 @@ impl Player {
     /// 所以不能在建号时乘一次就完；所有「上限」用途（加血 clamp / 回血比例 /
     /// 面板显示）都读这里。**当前血量 `hp` 不缩放** —— 否则买了坚韧会瞬间回满。
     pub fn hp_max_eff(&self) -> f32 {
-        self.hp_max * (1.0 + shop::total_hp_pct(&self.shop))
+        self.hp_max * (1.0 + shop::total_hp_pct(&self.shop)) * shop::hp_mul(&self.run_buffs)
     }
 
     /// **只读派生**：含商店「灵泉」的真实最大灵力（满级 ×1.50）。
@@ -344,6 +355,8 @@ impl Player {
         stats::skill_cd_for(slot, self.class)
             * (1.0 - self.cd_bonus).max(0.35)
             * (1.0 - self.gear_affixes().cd).max(0.55)
+            // E5 局内补给「急行」：本局冷却 ×0.75
+            * shop::cd_mul(&self.run_buffs)
     }
 
     /// 三件装备提供的攻击加成
@@ -1437,6 +1450,11 @@ pub struct Game {
     /// 抹掉，UI 永远看不到 `phase=5` → 结算面板不弹）。UI 取走后应调
     /// [`Game::take_run_end`] 清掉，避免重复弹。
     pub last_run_end: Option<RunEnd>,
+    // ---- 局内补给（E5 · 第三类商店）----
+    /// 本局买到的补给位图（`shop::BUFF_SLOTS` 项）。**永远不进存档**：
+    /// `start_run()` 清零（新的一局重新买）、`end_run_with()` 也清零（防"下一局白拿"）。
+    /// 三个倍率函数（`shop::atk_mul` / `hp_mul` / `cd_mul`）只读它。
+    pub run_buffs: [bool; shop::BUFF_SLOTS],
 }
 
 impl Game {
@@ -1549,6 +1567,8 @@ impl Game {
             level: 1,
             last_bag_drop: None,
             last_run_end: None,
+            // E5：全新实例没有任何局内补给（`new` 末尾的 `start_run()` 会再清一次，双保险）
+            run_buffs: [false; shop::BUFF_SLOTS],
         };
         npc::spawn_all(&mut g);
         // 村庄路灯（世界种子确定性布局，3~5 盏）
@@ -2384,7 +2404,9 @@ impl Game {
 
     /// 技能冷却秒数（**按技能 id**）：基数按 id 取，折扣（永久强化 × 词条）与老逻辑一致。
     pub fn skill_cd_len_for_id(&self, id: u8) -> f32 {
-        player::cd_len_for_id(id, &self.player)
+        // E5 局内补给「急行」：本局冷却 ×0.75（`player::cd_len_for_id` 不许改，
+        // 折扣就叠在 `Game` 这一层 —— 与 `skill_cd_len` 同一口径，两条路都不漏）
+        player::cd_len_for_id(id, &self.player) * shop::cd_mul(&self.run_buffs)
     }
 
     /// 槽位冷却比例 0..=1（0 = 可用）
@@ -3398,6 +3420,55 @@ impl Game {
         let pct = shop::total_pct(&self.shop, id);
         self.log(format!("{name} Lv.{lv}（{}+{:.1}%）", name, pct * 100.0));
         Ok(lv)
+    }
+
+    /// **局内补给**（E5 · 第三类商店）：花**本关金币**买一条本局增益。
+    ///
+    /// 职责切分（与 [`Game::buy_shop`] 同款）：
+    ///   · 判定/扣费 → [`shop::buy_buff`]（失败码 `"BAD_ID"` / `"OWNED"` / `"NO_GOLD"`，
+    ///     失败时金币与位图一个字节都不动）；
+    ///   · 倍率 → [`shop::atk_mul`] / [`shop::hp_mul`] / [`shop::cd_mul`]，本方法**不存数值**；
+    ///   · 「坚韧」的补满 → 本方法（局内补给与永久强化唯一的区别：买完当场补满到新上限，
+    ///     要的就是即时爽感；那条路是"只压不拉"，这条路是"主动拉满"）。
+    ///
+    /// 返回 `Ok(())` 表示已买到；补给**绝不写存档**（`run_buffs` 不在 `SaveData` 里）。
+    pub fn buy_buff(&mut self, id: u8) -> Result<(), &'static str> {
+        shop::buy_buff(&mut self.player.gold, &mut self.run_buffs, id)?;
+        // 同步到 Player 镜像（倍率/上限都读那里）。**唯一写入口**，见 `sync_run_buffs`。
+        self.sync_run_buffs();
+        let def = shop::buff_def(id);
+        let name = def.map(|d| d.name).unwrap_or("补给");
+        let effect = def.map(|d| d.effect).unwrap_or("?");
+        if id == shop::BUFF_HP {
+            // 先补满再 log：日志里的数值就是补完之后的真实血量
+            self.player.hp = self.player.hp_max_eff();
+            self.log(format!(
+                "本局补给：{name}（{effect}）→ 生命上限 {:.0}，已补满",
+                self.player.hp_max_eff()
+            ));
+        } else {
+            self.log(format!("本局补给：{name}（{effect}）"));
+        }
+        Ok(())
+    }
+
+    /// 清空本局补给（`start_run()` 与 `end_run_with()` 都调，双向防"下一局白拿"）。
+    ///
+    /// 顺带把当前血量夹回**不含补给**的上限：「坚韧」+30% 拿掉之后，hp 不许留在旧上限之上
+    /// （否则下一局开局就是"超标血量"，等于变相白拿）。**只压不拉**，与 `refresh_caps` 同一口径。
+    pub fn clear_run_buffs(&mut self) {
+        self.run_buffs = [false; shop::BUFF_SLOTS];
+        self.sync_run_buffs();
+    }
+
+    /// `Game.run_buffs` → `Player.run_buffs` 的**唯一同步点**（与 [`Game::sync_shop_bonus`]
+    /// 逐字同款：同步完立即把 hp 夹回真实上限，所以「坚韧」一拿掉当帧就生效）。
+    pub fn sync_run_buffs(&mut self) {
+        self.player.run_buffs = self.run_buffs;
+        let cap = self.player.hp_max_eff();
+        if self.player.hp > cap {
+            self.player.hp = cap;
+        }
     }
 
     /// 装备铺：花魂晶买一件指定装备位的装备（**唯一入口**，UI 只发 slot）。
@@ -5666,5 +5737,123 @@ mod shop_bonus_tests {
         assert_eq!(full, "[shop] lv=5,5,5,5 atk=1.30 hp=1.40 crit=+0.10 mp=1.50", "满级探针行");
         println!("{empty}");
         println!("{full}");
+    }
+}
+
+#[cfg(test)]
+mod run_buff_tests {
+    use super::*;
+
+    /// 干净局面（与 `shop_bonus_tests::fresh` 同款）：1 级战士、满血、0 补给。
+    fn fresh() -> Game {
+        let mut g = Game::new(0x5EED_2027);
+        g.player.class = Class::Warrior;
+        g.player.refresh_caps();
+        g.player.hp = g.player.hp_max_eff();
+        g.player.mp = g.player.mp_max_eff();
+        g.run_buffs = [false; shop::BUFF_SLOTS];
+        g.sync_run_buffs();
+        g
+    }
+
+    /// **关键**：`start_run()` 之后三个补给必须全 false（否则上一局的战意/坚韧白带到下一局）
+    #[test]
+    fn run_start_clears_buffs() {
+        let mut g = fresh();
+        g.player.gold = 10_000;
+        for id in 0..shop::BUFF_SLOTS as u8 {
+            assert_eq!(g.buy_buff(id), Ok(()), "钱够时第 {id} 条必须买得到");
+        }
+        assert_eq!(g.run_buffs, [true, true, true], "前置：三条都买到了");
+        assert_eq!(g.player.run_buffs, [true, true, true], "镜像必须同步");
+        g.start_run();
+        assert_eq!(
+            g.run_buffs, [false, false, false],
+            "start_run() 必须清空本局补给（新的一局要重新买）"
+        );
+        assert_eq!(g.player.run_buffs, [false, false, false], "Player 镜像也必须清空");
+        // 清完之后倍率回到 1.0
+        assert_eq!(shop::atk_mul(&g.player.run_buffs), 1.0);
+        assert_eq!(shop::cd_mul(&g.player.run_buffs), 1.0);
+    }
+
+    /// `end_run()` 也清：收尾后任何 buff 都不许留到下一局（"下一局白拿"的第二个入口）
+    #[test]
+    fn end_run_clears_buffs() {
+        let mut g = fresh();
+        g.player.gold = 10_000;
+        assert_eq!(g.buy_buff(shop::BUFF_HP), Ok(()));
+        assert!(g.run_buffs[shop::BUFF_HP as usize], "前置：坚韧买到了");
+        g.end_run();
+        assert_eq!(g.run_buffs, [false, false, false], "end_run() 必须清空补给");
+        // 拿掉「坚韧」后血量夹回不含补给的上限：不许留在旧上限之上
+        assert!(
+            g.player.hp <= g.player.hp_max_eff() + 1e-3,
+            "清补给后 hp 必须夹回真实上限（{} > {}）",
+            g.player.hp,
+            g.player.hp_max_eff()
+        );
+    }
+
+    /// **关键**：`atk_power()` 真的 ×1.25（不是"变大了"，是正好 1.25 倍）
+    #[test]
+    fn buff_atk_actually_applies() {
+        let mut g = fresh();
+        let atk0 = g.player.atk_power();
+        assert!(atk0 > 0.0, "前置：1 级战士攻击力必须为正");
+        g.player.gold = 500;
+        assert_eq!(g.buy_buff(shop::BUFF_ATK), Ok(()));
+        let atk1 = g.player.atk_power();
+        assert!(
+            (atk1 / atk0 - 1.25).abs() < 1e-4,
+            "战意必须让 atk_power 正好 ×1.25（{atk0} → {atk1}，比值 {}）",
+            atk1 / atk0
+        );
+    }
+
+    /// 「坚韧」：上限 ×1.30，并且**当场补满到新上限**（局内补给的即时爽感）
+    #[test]
+    fn buff_hp_max_and_refill_immediately() {
+        let mut g = fresh();
+        let hp0 = g.player.hp_max_eff();
+        g.player.hp = hp0 * 0.4; // 掉血状态
+        g.player.gold = 500;
+        assert_eq!(g.buy_buff(shop::BUFF_HP), Ok(()));
+        let hp1 = g.player.hp_max_eff();
+        assert!((hp1 / hp0 - 1.30).abs() < 1e-4, "坚韧必须 ×1.30（{hp0} → {hp1}）");
+        assert!(
+            (g.player.hp - hp1).abs() < 1e-3,
+            "买坚韧必须当场补满到新上限（{} != {}）",
+            g.player.hp,
+            hp1
+        );
+    }
+
+    /// 「急行」：两条冷却路径（`skill_cd_len` / `skill_cd_len_for_id`）都必须 ×0.75
+    #[test]
+    fn buff_cd_applies_on_both_cd_paths() {
+        let mut g = fresh();
+        let slot_cd0 = g.player.skill_cd_len(1);
+        let id_cd0 = g.skill_cd_len_for_id(1);
+        g.player.gold = 500;
+        assert_eq!(g.buy_buff(shop::BUFF_CD), Ok(()));
+        let slot_cd1 = g.player.skill_cd_len(1);
+        let id_cd1 = g.skill_cd_len_for_id(1);
+        assert!((slot_cd1 / slot_cd0 - 0.75).abs() < 1e-4, "槽位冷却必须 ×0.75（{slot_cd0} → {slot_cd1}）");
+        assert!((id_cd1 / id_cd0 - 0.75).abs() < 1e-4, "按 id 的冷却必须 ×0.75（{id_cd0} → {id_cd1}）");
+    }
+
+    /// 失败路径：钱不够时 `Game::buy_buff` 透传 `"NO_GOLD"` 且不改任何状态
+    #[test]
+    fn buy_buff_through_game_rejects_poor() {
+        let mut g = fresh();
+        g.player.gold = 0;
+        let atk0 = g.player.atk_power();
+        let hp0 = g.player.hp_max_eff();
+        assert_eq!(g.buy_buff(shop::BUFF_ATK), Err("NO_GOLD"));
+        assert_eq!(g.buy_buff(9), Err("BAD_ID"));
+        assert_eq!(g.run_buffs, [false; shop::BUFF_SLOTS], "失败不许点亮");
+        assert_eq!(g.player.atk_power(), atk0, "失败不许改攻击");
+        assert_eq!(g.player.hp_max_eff(), hp0, "失败不许改上限");
     }
 }

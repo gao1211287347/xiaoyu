@@ -656,6 +656,12 @@ define_ui_cmds! {
     /// 入包走 `Game::acquire_item` —— 一条现成路径都没有被绕过）。
     /// **钱不够 / 坏货位不会发这条**（`shop_panel::point_action` 只看 `shop::gear_row_state`）。
     ShopBuyGear(u8 = 1),
+    /// **局内补给**（E5 · `docs/PLAN-亡灵杀手.md` §4 第三类）：买第 id 条本局增益（0..2，
+    /// 顺序 = `shop::BUFFS`）→ `Game::buy_buff(id)`（判定/扣**本关金币**在 `shop::buy_buff`，
+    /// 「坚韧」的补满在 `Game::buy_buff` —— UI 一个字节都不写）。
+    /// **金币不够 / 本局已购不会发这条**（`shop_panel::buff_point_action` 只看
+    /// `shop::buff_row_state`，与 `buy_buff` 同源）。
+    ShopBuyBuff(u8 = 0),
 }
 
 /// toast 存活秒数（读档截断这种"我少东西了"要看得清，又不该赖着不走）
@@ -2162,11 +2168,8 @@ impl Ui {
         // `Tab` 在「强化 / 装备铺」两页之间切（页签按钮是触屏入口，这条是键盘入口）。
         // **只在面板开着时**吃这个键：否则 Tab 会在别处被当成"下一个控件"。
         if open && was_open && is_key_pressed(KeyCode::Tab) {
-            *cmd = UiCmd::ShopTab(if self.shop_panel.tab() == shop_panel::TAB_ENHANCE {
-                shop_panel::TAB_GEAR
-            } else {
-                shop_panel::TAB_ENHANCE
-            });
+            // 三个页签循环（强化 → 装备铺 → 补给 → 强化）；循环规则只有 `next_tab` 一份
+            *cmd = UiCmd::ShopTab(shop_panel::next_tab(self.shop_panel.tab()));
         }
 
         let lay = shop_panel::layout(sw, screen_height(), s);
@@ -2174,7 +2177,8 @@ impl Ui {
         if was_open {
             // 玩家等级只给装备铺报价用（`shop::gear_row_state`），面板不写任何存档字段
             let lv8 = g.player.level.min(u8::MAX as u32) as u8;
-            hud.input(&lay, g.player.shards, &g.shop, lv8, cmd);
+            // 补给页要多两样：本关金币 + 局内位图（都是只读，面板不写任何存档字段）
+            hud.input(&lay, g.player.shards, &g.shop, lv8, g.player.gold, &g.run_buffs, cmd);
         }
         if hud.is_open() {
             shop_panel::draw(self, &hud, g, &lay);

@@ -15,6 +15,11 @@
 //!   | 1  | 坚韧 | 最大生命 +8% | 60 | `60*(n+1)` |
 //!   | 2  | 锐目 | 暴击率 +2% | 80 | `80*(n+1)` |
 //!   | 3  | 灵泉 | 最大灵力 +10% | 70 | `70*(n+1)` |
+//!
+//! 三类商店在同一文件、**三套互不干扰的状态**（E5 后齐了）：
+//!   1. 永久强化 [`SHOP`]：货币魂晶，进存档第 22 段；
+//!   2. 装备铺 [`GEAR_SLOTS`]：货币魂晶，出门即入包；
+//!   3. **局内补给 [`BUFFS`]：货币本关金币，一局结束就清，不进存档**（见文件下半节）。
 
 /// 强化槽数（= 存档第 22 段的字段数，二者必须一致；`save::SHOP_SLOTS` 是同一口径）
 pub const SHOP_SLOTS: usize = 4;
@@ -136,6 +141,9 @@ pub fn reason_text(code: &str) -> &'static str {
         "MAX" => "已经满级了",
         "NO_SHARDS" => "魂晶不够：再打几关",
         "BAD_SLOT" => "没有这个装备位",
+        // 局内补给（E5）的两个失败码
+        "OWNED" => "本局已经买过这条补给",
+        "NO_GOLD" => "金币不够：先打怪攒钱",
         _ => "购买失败",
     }
 }
@@ -311,9 +319,228 @@ pub fn gear_row_state(shards: u32, slot: u8, player_level: u8) -> RowState {
     }
 }
 
+// ------------------------------------------------------------ 局内补给（E5 · 第三类）
+//
+// `docs/PLAN-亡灵杀手.md` §4 的第三类商店：**每关开局的临时增益**。
+// 与前两类（[`SHOP`] 永久强化 / 装备铺）有三点**刻意的**不同：
+//   · 货币是**本关金币**（`Player::gold`），不是魂晶；
+//   · **一个字都不进存档** —— 上面那套 `encode`/`decode` 在本节完全不存在，
+//     所以"存档格式一字不动"是结构性成立的，不是靠自觉；
+//   · **一局结束就清**（`Game::start_run` 与 `Game::end_run_with` 双向清零），
+//     所以 `OWNED` 是**局内**状态，下一局必须重新买。
+//
+// ⚠️ **价格待实测后调**：120/100/140 是按「一关毛收入约 150~250 金、买 1~2 个」粗估的，
+// 不是平衡结论。要调只改下面这张表的 `price` 一处，面板与单测都跟着走。
+
+/// 补给槽数（= `Game::run_buffs` 的字段数；数据层变了面板行数跟着变，单测会红）
+pub const BUFF_SLOTS: usize = 3;
+
+/// 一条局内补给的静态定义（名字/效果文案/价格；数值在 `BUFF_*_MUL`）
+pub struct BuffDef {
+    pub id: u8,
+    pub name: &'static str,
+    pub effect: &'static str,
+    pub price: u32,
+}
+
+/// 三条补给，**顺序 = id 顺序 = `run_buffs` 下标**（面板行号同源，不许重排）
+pub const BUFFS: [BuffDef; BUFF_SLOTS] = [
+    BuffDef {
+        id: 0,
+        name: "战意",
+        effect: "本局攻击 +25%",
+        price: 120,
+    },
+    BuffDef {
+        id: 1,
+        name: "坚韧",
+        effect: "本局生命 +30%·补满",
+        price: 100,
+    },
+    BuffDef {
+        id: 2,
+        name: "急行",
+        effect: "本局冷却 -25%",
+        price: 140,
+    },
+];
+
+/// 「战意」的乘法倍率（`atk_power()` 乘它；1.00 / 1.25）
+pub const BUFF_ATK_MUL: f32 = 1.25;
+/// 「坚韧」的乘法倍率（`hp_max_eff()` 乘它；1.00 / 1.30）
+pub const BUFF_HP_MUL: f32 = 1.30;
+/// 「急行」的乘法倍率（冷却**乘以**它；1.00 / 0.75）
+pub const BUFF_CD_MUL: f32 = 0.75;
+
+/// 买「战意」的下标（语义常量：`Game::buy_buff` 里"要补满血"的那条靠它判断，不写裸 1）
+pub const BUFF_ATK: u8 = 0;
+/// 买「坚韧」的下标（唯一一条要**立即补满**的，见 `Game::buy_buff`）
+pub const BUFF_HP: u8 = 1;
+/// 买「急行」的下标
+pub const BUFF_CD: u8 = 2;
+
+/// id → 定义（越界给 `None`，不 panic）
+pub fn buff_def(id: u8) -> Option<&'static BuffDef> {
+    BUFFS.get(id as usize)
+}
+
+/// 买一条补给（金币 + 局内拥有位图）。成功 `Ok(())`，失败机器可读码：
+/// `"BAD_ID"`（没有这一条）/ `"OWNED"`（本局已买过）/ `"NO_GOLD"`（金币不够）。
+///
+/// **唯一一处扣费**：失败时 `gold` 与 `owned` 一个字节都不动（单测断言）。
+pub fn buy_buff(
+    gold: &mut u32,
+    owned: &mut [bool; BUFF_SLOTS],
+    id: u8,
+) -> Result<(), &'static str> {
+    let i = id as usize;
+    if i >= BUFF_SLOTS {
+        return Err("BAD_ID");
+    }
+    if owned[i] {
+        return Err("OWNED");
+    }
+    let cost = BUFFS[i].price;
+    if *gold < cost {
+        return Err("NO_GOLD");
+    }
+    *gold -= cost;
+    owned[i] = true;
+    Ok(())
+}
+
+/// 攻击倍率：买了「战意」→ 1.25，否则 1.00（**乘法**叠在 `atk_power()` 最后，
+/// 与永久强化「力量」、职业倍率、装备全都相乘，不抢占比）
+pub fn atk_mul(owned: &[bool; BUFF_SLOTS]) -> f32 {
+    if owned.get(BUFF_ATK as usize).copied().unwrap_or(false) {
+        BUFF_ATK_MUL
+    } else {
+        1.0
+    }
+}
+
+/// 生命倍率：买了「坚韧」→ 1.30，否则 1.00（只乘上限，**不缩放当前 hp** ——
+/// "补满"是 `Game::buy_buff` 的即时副作用，不是这个纯函数的事）
+pub fn hp_mul(owned: &[bool; BUFF_SLOTS]) -> f32 {
+    if owned.get(BUFF_HP as usize).copied().unwrap_or(false) {
+        BUFF_HP_MUL
+    } else {
+        1.0
+    }
+}
+
+/// 冷却倍率：买了「急行」→ 0.75，否则 1.00（冷却长度**乘**它，越小越快）
+pub fn cd_mul(owned: &[bool; BUFF_SLOTS]) -> f32 {
+    if owned.get(BUFF_CD as usize).copied().unwrap_or(false) {
+        BUFF_CD_MUL
+    } else {
+        1.0
+    }
+}
+
+/// 补给一行能不能买（与 [`buy_buff`] 同源；UI 只信这一条，不自己算价）。
+///
+/// 借用 [`RowState`] 表达三种状态：`Max` = **本局已购**（借"灰着不可买"这一义，
+/// UI 文案另判 `本局已购`），`Poor` = 金币不够，`Ready` = 可买。
+pub fn buff_row_state(gold: u32, owned: &[bool; BUFF_SLOTS], id: u8) -> RowState {
+    let i = id as usize;
+    if i >= BUFF_SLOTS {
+        return RowState::Max;
+    }
+    if owned[i] {
+        RowState::Max
+    } else if gold < BUFFS[i].price {
+        RowState::Poor
+    } else {
+        RowState::Ready
+    }
+}
+
 #[cfg(test)]
 mod shop_tests {
     use super::*;
+    // ---------------- 局内补给（E5）----------------
+
+    /// 三条补给的 id / 价格 / 倍率必须与面板和文档同一口径
+    #[test]
+    fn buff_prices_and_ids() {
+        assert_eq!(BUFFS.len(), BUFF_SLOTS, "补给表长度 = 槽数");
+        for (i, d) in BUFFS.iter().enumerate() {
+            assert_eq!(d.id, i as u8, "第 {i} 条补给的 id 必须是 {i}（顺序 = run_buffs 下标）");
+            assert_eq!(buff_def(d.id).map(|x| x.name), Some(d.name), "id → 定义反查失败");
+            assert!(!d.name.is_empty() && !d.effect.is_empty(), "名字/效果文案不许为空");
+            assert!(d.price > 0, "补给价格必须为正");
+        }
+        // 价格是"本关金币"量级（120/100/140），不是魂晶量级（几百上千）
+        assert_eq!(BUFFS.map(|d| d.price), [120, 100, 140], "补给价格：战意 120 / 坚韧 100 / 急行 140");
+        // 倍率三条各不相同（复用到同一格 = 有一条白花钱）
+        assert!((atk_mul(&[true, false, false]) - 1.25).abs() < 1e-6);
+        assert!((hp_mul(&[false, true, false]) - 1.30).abs() < 1e-6);
+        assert!((cd_mul(&[false, false, true]) - 0.75).abs() < 1e-6);
+        assert!(buff_def(BUFF_SLOTS as u8).is_none(), "越界 id 必须没有定义");
+    }
+
+    /// 买一条：金币正好扣掉价格，位图对应位置亮
+    #[test]
+    fn buy_buff_deducts_gold() {
+        let mut gold = 500u32;
+        let mut owned = [false; BUFF_SLOTS];
+        assert_eq!(buy_buff(&mut gold, &mut owned, BUFF_ATK), Ok(()));
+        assert_eq!(gold, 500 - BUFFS[0].price, "金币必须正好扣掉价格");
+        assert_eq!(owned, [true, false, false], "只亮买到的那一格");
+        assert_eq!(buff_row_state(gold, &owned, BUFF_ATK), RowState::Max, "买到后行状态 = 已购");
+        // 第二条（坚韧）还能买，价格独立
+        assert_eq!(buy_buff(&mut gold, &mut owned, BUFF_HP), Ok(()));
+        assert_eq!(gold, 500 - BUFFS[0].price - BUFFS[1].price);
+        assert_eq!(owned, [true, true, false]);
+    }
+
+    /// 同一条买两次 → `"OWNED"`，且**金币一分不扣**（幂等，不重复收费）
+    #[test]
+    fn buy_buff_twice_is_owned() {
+        let mut gold = 1000u32;
+        let mut owned = [false; BUFF_SLOTS];
+        assert_eq!(buy_buff(&mut gold, &mut owned, BUFF_CD), Ok(()));
+        let after_first = gold;
+        assert_eq!(buy_buff(&mut gold, &mut owned, BUFF_CD), Err("OWNED"));
+        assert_eq!(gold, after_first, "重复购买不许再扣钱");
+        assert!(owned[BUFF_CD as usize], "位图不许被第二次购买抹掉");
+    }
+
+    /// 金币不够 → `"NO_GOLD"`，`gold` 与 `owned` 一个字节都不动（与 `buy` 同一条纪律）
+    #[test]
+    fn buy_buff_rejects_poor() {
+        let mut gold = BUFFS[0].price - 1;
+        let mut owned = [false; BUFF_SLOTS];
+        assert_eq!(buy_buff(&mut gold, &mut owned, BUFF_ATK), Err("NO_GOLD"));
+        assert_eq!(gold, BUFFS[0].price - 1, "失败不许扣钱");
+        assert_eq!(owned, [false, false, false], "失败不许点亮位图");
+        assert_eq!(buff_row_state(gold, &owned, BUFF_ATK), RowState::Poor, "钱不够 → Poor（灰）");
+        // 坏 id 两条路径都拒
+        assert_eq!(buy_buff(&mut gold, &mut owned, 9), Err("BAD_ID"));
+        assert_eq!(buff_row_state(gold, &owned, 9), RowState::Max, "越界 id 永远不可买");
+        // 失败码有人话（唯一翻译处）
+        assert_eq!(reason_text("OWNED"), "本局已经买过这条补给");
+        assert_eq!(reason_text("NO_GOLD"), "金币不够：先打怪攒钱");
+    }
+
+    /// 没买任何补给 → 三个倍率都是 1.0（默认值绝不能悄悄给加成）
+    #[test]
+    fn buff_muls_default_one() {
+        let none = [false; BUFF_SLOTS];
+        assert_eq!(atk_mul(&none), 1.0);
+        assert_eq!(hp_mul(&none), 1.0);
+        assert_eq!(cd_mul(&none), 1.0);
+        // 全买：三条互不串味（战意不影响冷却，急行不影响攻击）
+        let all = [true; BUFF_SLOTS];
+        assert_eq!(atk_mul(&all), 1.25);
+        assert_eq!(hp_mul(&all), 1.30);
+        assert_eq!(cd_mul(&all), 0.75);
+        let only_cd = [false, false, true];
+        assert_eq!(atk_mul(&only_cd), 1.0, "只买急行不许加攻击");
+        assert_eq!(hp_mul(&only_cd), 1.0, "只买急行不许加生命");
+    }
+
 
     #[test]
     fn prices_ramp_linearly() {

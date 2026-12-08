@@ -494,6 +494,8 @@ impl Game {
     /// 祭坛给的复活次数 = 祭坛等级（0~3）。设施等级本身由 `Game::village` 持有，进存档。
     pub fn start_run(&mut self) {
         self.run = RunTrack::default();
+        // E5：**本局补给一局一清**（新的一局必须重新买 —— 否则上一局的战意会白送过来）
+        self.clear_run_buffs();
         // 本局复活次数 = 祭坛等级（每局重置；跨局买到的等级不清）
         let shrine_lv = self.village.level(crate::game::Facility::Shrine);
         self.village.set_revives_left(shrine_lv);
@@ -577,6 +579,9 @@ impl Game {
         });
         let ev = self.last_run_end.clone().unwrap_or_default();
         self.log(ev.line());
+        // E5：**收尾即清补给**（结算面板读的是上面那份快照，与补给无关）。
+        // 与 `start_run()` 双向清零：任一条路径漏掉都不会出现"下一局白拿"。
+        self.clear_run_buffs();
     }
 
     /// 每帧推进一局（`Game::update` 里调，**在 `player::update` 之前**）：本局时钟 /
