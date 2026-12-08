@@ -24,7 +24,7 @@
 
 use macroquad::prelude::*;
 
-use super::{combat, levels, monster, AiState, Game, ItemKind};
+use super::{combat, dialogue, levels, monster, AiState, Game, ItemKind};
 
 /// 一局分几段；第 3 段完成 = 关底 BOSS
 pub const SEG_COUNT: u8 = 3;
@@ -513,9 +513,15 @@ impl Game {
         self.combo_max = 0;
         self.banner = None;
         let need = self.run.seg_need;
+        // 开场旁白：第 N 关一句（文案唯一源在 `game/dialogue.rs` 的 `STORY_OPENINGS`）。
+        // 横幅第一行仍给"第N关·名字"（可读性），第二行换成剧情旁白 —— 目标秒数进 log。
+        let opening = dialogue::STORY_OPENINGS
+            .get((def.id as usize).saturating_sub(1))
+            .copied()
+            .unwrap_or("");
         self.show_banner(
             format!("第 {} 关 · {}", def.id, def.name),
-            format!("击杀 {need} 只魔物 · 目标 {:.0}s", def.par_time),
+            opening,
         );
         self.log(format!(
             "一局开始：第 {} 关「{}」（{} 只 · 目标 {:.0}s · 关底 x{:.2}）",

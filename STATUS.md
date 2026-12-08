@@ -1342,3 +1342,8 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 01:15 lead（北京）: 巡检：线上 200（1209-011137）/ 磁盘 38G / 内存 3.1G。商店披在写（`shop_panel.rs` 已改），背包/任务指引尚未落盘。
 01:25 lead（北京）: 巡检：线上 200 / 磁盘 38G。三批同时在改：`bag.rs`、`shop_panel.rs`、`dialogue.rs`+`mod.rs`+`quest.rs`(新)；当前 2 个编译错属多批交汇的中间态（`quest.rs` 还没接进 mod）。
 01:35 lead（北京）: 巡检：线上 200。编译已过。`game/quest.rs`(15.2KB) + `ui/quest.rs`(15.2KB) 已建，`dialogue.rs`/`bag.rs`/`shop_panel.rs`/`ui/mod.rs` 在改 —— 三批都在落盘中。
+02:05 lead（北京）: 【用户要的三点全部上线 build 1209-020438】wasm **3072065B**（本地=线上，FRESH）、**295 passed**（274+21）、warning 5、wasm 0 error、verify 99/99。提交 `4e8161b`。
+①**背包**（`ui/bag.rs`）：5 列 × **15 格网格**（空背包也画格子）+ 顶部三装备槽 + 详情区 + 格子区可翻页；截图 `/root/preview/q_bag.png`。
+②**商店**（`ui/shop_panel.rs`）：每行两行制 —— 主行（名字/等级/效果/价格/购买）+ **一句简介**（"抡起来更狠，砍谁都快一点。" / "皮糙肉厚，多挨两刀也能站着。" …共 12 条）+ `→ 升级 +6.0%`；截图 `/root/preview/q_shop2.png`。
+③**任务指引**（`game/quest.rs` + `ui/quest.rs`，我接线）：**8 步主线链**（`任务 0/8` + 当前步 + 8 个进度点），点卡片展开全表；NPC 台词 4→8 句、`GUIDE_LINES`/`quest_hint` 齐备。截图 `/root/preview/q3_hud.png`。
+**我接线时踩到并修掉一个真 bug**：任务卡布局只按「关卡」按钮（第四颗）算底边 → 卡片落在技能/商店按钮**底下**，被后画的按钮整个盖住（截图里一个像素都看不见）。改成按「整列最下面那颗」（`shop_button_rect`）算，卡片才现形。这条写进代码注释了。
