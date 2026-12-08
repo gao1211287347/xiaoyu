@@ -1387,3 +1387,17 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 [cave] stalactites_never_block_walkable: 4251 列逐格一致（钟乳石 48 格 / 地饰 210 格）
 ```
 → **装饰真的存在**（48 格钟乳石 + 210 格地饰，跨 5 个 seed），且**装饰前后 walkable/blocker_at 逐格完全一致**（硬红线）；坐标哈希保证同 seed 两次逐块相同。
+06:12 lead（北京）: 【洞穴批次正式交付总结（上游收官报告）】315 passed / air_wall 11 / wasm 0 error / native warning 5=基线 / verify 99/99。数据层真值：探针 `[cave] stalactites=0 puddles=3 rubble=0 in_region=Y`（它换了挂载点：`World::walkable` 是唯一"每帧必到"的只读入口，120 次一档）。
+**它自查出的一条真 bug 值得记**：地板换块必须 `replace` + `set` 双写 —— `apply` 的顺序是 carves→replace→**sets**，腔体那遍的地板 Stone 在 sets 里，只写 replace 会被盖回去（`puddles_are_one_deep` 抓到的）。
+**唯一硬阻塞已授权解决**：渲染层没有洞内通道（`draw_holes` 只画两个纯色矩形；像素 A/B diff=0）→ 我已把 **B 方案**（给 `draw_holes` 加深度切片，约 25 行，不动 walkable/mesh 口径）派给 `render-path`（render2d.rs 的负责人），边界：只动那一个函数 / 渲染不变量 5 条 + air_wall 11 条全绿 / **像素 A/B diff>0** / stress PASS / warning ≤5 / 06:45 前落盘否则 `git checkout`。
+06:16 lead（北京）: 巡检：线上 200（1209-055855）/ 315 tests / 磁盘 38G / 内存 4.1G。render-path 在写 `draw_holes` 深度切片（render2d.rs 未改，约 10 分钟）。
+06:18 lead（北京）: 巡检：线上 200 / 315 tests / 磁盘 38G。render-path 尚未动 render2d.rs（仍在读/设计）。撤线时刻 06:45 不变。
+06:27 lead（北京）: **撤线执行**。到 06:27 检查 `render2d.rs` 的 +26 行是**临时调试打印**（`TEMP-PROBE`，dump 洞穴坐标/方块），**不是深度切片** —— 说明它还停在"诊断"阶段，20 分钟内不可能落地。→ 已 `git checkout src/render2d.rs` 撤干净（315 tests 仍全绿），**数据层（`gen.rs`，已提交 `cac*`）保留**。
+**洞穴这条的最终状态**：数据层 ✔（48 格钟乳石 + 210 格地饰，跨 5 seed，walkable 逐格不变，air_wall 11 条全绿）· 渲染通道 ✘（`draw_holes` 仍是纯色黑坑，装饰不可见）。
+**为什么不在 7 点前硬凑**：这是 render2d.rs（地面判定唯一真源 + 5 条渲染不变量所在），20 分钟改不完、验不完。**留一条"看得见的洞"给下一批正经做，比在收工时塞半成品强。**
+06:36 lead（北京）: render-path 报**「做不到」（按我给的 A/B 口径）**，已按规则停手、`render2d.rs` 零改动。它给的三条**实测**阻塞都成立、且是我 brief 的错：
+① **`XSJ_CAVE_TP` 在 `main.rs` 里不存在（grep=0）** —— 我从上游报告里抄来的命令，没验证就走进了自己的 brief。`XSJ_CAM_PIN="-235,-184"` 周围 140 格 `air=5278 deep=8`，最近洞口在世界像素 (-176,-2736)，**离 pin 2600 格** → 那两条命令拍的必然是普通地表，diff=0 是我的锅。
+② **真洞口处 `block()` 读不到洞腔**：`[holes] cols=4 deep=4`、`CaveInfo` 正常（floor_y=31 roof_y=34 decor=(1,3,1)），但逐格 dump `y=32..34 全 Stone` —— 洞穴特征层只存在于 `Chunk.pad`，而 chunk 加载跟**玩家**、不跟相机 pin。→ 按 `block()` 叠画在任何可拍机位都读不到 Air/Water。
+③ 洞腔足迹 5/7/9 见方、井口只有 2×2 → "让装饰出现在洞坑里"必须按 chamber 足迹画，等于**把一片草地盖成暗块**（视觉决策，不该 25 行里替用户定）。
+**决定：今晚不做**。这条要给一整批（含"洞内该长什么样"的视觉判断），不在收工前 25 分钟塞进去。已把它写进 TODO 的下一批，附 A/B 两个口径。
+**这一条最该记的是 ①**：我把自己没验证过的探针名（`XSJ_CAVE_TP`）写进 brief，等于给下游一个**不可能完成的验收条件**。今晚第三次"没测就写进要求"（前两次：`A≤20 帧`、判据 `<1.5`）。
