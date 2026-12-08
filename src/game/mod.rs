@@ -1413,6 +1413,8 @@ pub struct Game {
     pub first_death_seen: bool,
     /// 首次击杀 BOSS 是否已经播过指引（`GUIDE_LINES[5]`）
     pub first_boss_seen: bool,
+    /// 首次进守村是否已经播过指引（`GUIDE_LINES[4]`）
+    pub first_siege_seen: bool,
 
     // ---- 内部状态 ----
     /// 上一帧从 Camera3D 推断出的相机朝向（让 WASD 相对相机）
@@ -1571,6 +1573,7 @@ impl Game {
             story_end_shown: false,
             first_death_seen: false,
             first_boss_seen: false,
+            first_siege_seen: false,
             cam_yaw: std::cell::Cell::new(0.0),
             cam_yaw_user: 0.0,
             spawn_t: 0.0,

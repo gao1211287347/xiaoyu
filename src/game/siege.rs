@@ -321,6 +321,15 @@ impl Game {
             "守村开局：发放 {} 金币（够建两座塔）",
             SIEGE_START_GOLD
         ));
+        // 首次守村补一句指引（`GUIDE_LINES[4]` 恰好就是"守住一次村子，再往塔上去"）。
+        // 走 log 不抢横幅：横幅此刻在报"发多少金币"，那是当下的关键信息。
+        if !self.first_siege_seen {
+            self.first_siege_seen = true;
+            self.log(format!(
+                "阿婆说过：{}",
+                crate::game::dialogue::GUIDE_LINES[4]
+            ));
+        }
         // 与「一局」互斥：`run_tick` 在 Idle 下只清 seg_advanced_frame，不推任何阶段
         self.run.phase = RunPhase::Idle;
         // 场内旧怪清掉：本模式的每一只怪都该是"从村外来的"
