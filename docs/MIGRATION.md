@@ -1,0 +1,188 @@
+# 迁移交接书 · 小雨世界（xsj）
+
+> 用途：把本会话的全部上下文压缩进这一个文件。**新会话先读这里，再读 `HANDOFF.md` 第 0 节与 `TODO.md`。**
+> 生成时间：2026-12-09（本轮会话已连续工作约 20 小时，上下文接近上限）
+
+---
+
+## 0. 三十秒速览
+
+- **项目**：`/root/workspace/xsj` — Rust + macroquad 0.4.16 → wasm32 的 2D 俯视像素 ARPG《小雨世界》，从 3D 体素世界渲染而来。
+- **线上**：https://iqiv.cn/sj/ · 部署在 `ascv.cn` 的 `/www/wwwroot/ascv.cn/sj`。
+- **当前线上 build**：`1209-055855-ecd81ca`（wasm 3095288B，**本地=线上=留痕，FRESH**）。
+- **测试**：`cargo test --release` → **315 passed**；真 warning **5**（基线）；native/wasm32 双 0 error；`verify-page.sh` 99/99；`stress.sh` **PASS**。
+- **规模**：41 个 `.rs` 文件 / 约 5.5 万行；git **42 提交**（2026-12-07 首次建仓）。
+- **唯一阻塞**：所有数值（魂晶收入、技能价格、关卡 par、塔价/波数/村血、任务奖励）都是**拍的**，需要用户打一关给三个数。
+
+---
+
+## 1. 环境与命令（照抄即可）
+
+```bash
+cd /root/workspace/xsj
+export PATH=$HOME/.cargo/bin:$PATH          # 非交互 shell 必须！cargo 在 /root/.cargo/bin
+
+cargo test --release                        # 315 passed
+cargo build --release                       # native
+cargo build --release --target wasm32-unknown-unknown
+bash scripts/verify-page.sh                 # 99/99，改 web/ 必跑
+bash scripts/deploy.sh                      # 内含单测门禁 + verify-page，失败即拒绝部署
+bash scripts/check-deploy-freshness.sh      # FRESH / STALE_SOURCE / STALE_LOCAL
+bash scripts/stress.sh                      # 长跑门禁，VERDICT 必须 PASS
+```
+
+- **native 截图/探针**：`XSJ_SIZE=414x896 XSJ_QUALITY=2 XSJ_AUTOSHOT=60 XSJ_SHOT=/root/preview/x.png timeout 150 xvfb-run -a target/release/xsj`
+- **按钮点击注入**：`XSJ_CLICK_AT="x,y" XSJ_CLICK_FRAME=30`（**注意**：探针按"第 n 次调用"计数，不是第 n 帧；同一坐标换帧号会落到不同控件 → 不可靠，见 §6）
+- **指令探针**：`XSJ_CMD_LOG=1` 把每条真正到达 main 的 `UiCmd` 打一行（**排查"按钮点了没反应"的第一步**）
+- **部署凭据**：在 `scripts/deploy.sh` 里（`SSHPASS=...`，root@<deploy-host>:51453）。**不在服务器上编译**。
+- **本机时钟与调度器时钟不同步**（容器 `date -u` 12:00 时调度器报 11:44Z）→ 改 rrule 后**先看返回的 `scheduledAt` 是不是几分钟后**。
+
+---
+
+## 2. 这个游戏现在长什么样（全部可玩）
+
+**七颗按钮 / 四条成长线 / 一条剧情线**
+
+| 按钮 | 内容 |
+|---|---|
+| **关卡 L** | 8 关（三波杀数 `70..185 ×1.15^id`、par 90~148s、关底倍率 1.0~4.2）· 星级（通关 / 血量≥70% / 用时≤par）· 上一关 ≥1 星解锁 · **点一次选中看小传、再点开打；锁着的关也能看小传** |
+| **技能 K** | 12 技能（id 1..4 是老的震波/旋风/冲锋/治疗，永久解锁）· 4 槽 × 3 候选换装 · 未解锁条件摊开写（星+魂晶+等级三条同时满足） |
+| **商店 O** | 三个页签：**强化**（力量+6%攻 / 坚韧+8%血 / 锐目+2%暴击 / 灵泉+10%灵力，各 5 级，**加成真生效**）/ **装备铺**（3 货位，魂晶买指定品质装备）/ **补给**（战意+25%攻 / 坚韧+30%血且买完补满 / 急行-25%冷却，**本局金币买，一局一清**）· 每行带一句人话简介 · 可滚动 |
+| **守村 G** | 塔防 5 波 · 开局 900 金 · 4 塔位（450 金 / 射程 5 / 3 级）· 村血 100 · 怪绕墙冲村 · `phase=won` 可达 |
+| **村庄 V** | 4 设施 × 3 级（祭坛=复活次数 / 猎人小屋=金币 / 铁匠铺 / 药圃） |
+| **背包 B** | **15 格网格**（5×3，空背包也画格）+ 顶部三装备槽 + 选中详情（名字/品质/词条/简介）+ 翻页 · 点一次选中、再点穿上 |
+| **角色** | 等级 / 属性 / 职业（战士·射手·法师，含狂暴掉血加攻、连击回怒） |
+
+**剧情线（`docs/STORY-剧情与对话.md`，文案唯一源在 `src/game/dialogue.rs`）**
+
+- 世界观：七夜灰 / 镇魂灯 / 主角**傲绝**是上一任守灯人
+- **每关进门旁白**（`STORY_OPENINGS` 8 句，接在横幅第二行）
+- **每关出门旁白**（`STORY_CLEARS` 8 句，第 8 关走结局 `STORY_WIN`）
+- **关卡小传** 8 段（`STORY_LEVEL_LORE`，选关面板里选中那关时显示）
+- **4 位 NPC 各 12 句轮换**（老闫 180Hz / 无名 150 / 阿岚 320 / 阿婆 260）+ **打字机 + 哔哔啵啵**
+- **三个引导触发点**：首次死亡（`first_death_seen`）/ 首杀 BOSS（`first_boss_seen`）/ 首次守村（`first_siege_seen`），文案取 `GUIDE_LINES`
+- **任务链**：`game/quest.rs` 8 步主线 + 右上角常驻卡（进度/标题/提示句/8 个进度点，点开可滚动）+ **奖励 1550 金 / 41 魂晶**（`claim_quest_rewards` 幂等，`Claimed` **不进存档**）
+
+**哔哔啵啵语音**：`web/index.html` 的 `__xsjSfx` 里 `case 20..=23` = 锯齿波 180/150/320/260Hz → ×0.85，45ms，gain .10。**纯程序化，零素材零联网**。用户给的参考站点 `hakihakii.github.io/bibibobo` 只是"这种声音"，**不要接它的服务**。
+
+---
+
+## 3. 架构要点（改东西前必读）
+
+### 3.1 渲染
+- 只画每列**最高块**；地面块判定唯一真源 **`render2d::ground_tile_of(w,tx,tz) -> (Block,bool)`**（勿再复制第二份，有文本扫描测试拦）。
+- `FS_COMPOSITE` GLSL ES 1.00 + `u_glow`（x=强度,y=阈值,z=半径px）：**bloom 是 composite 里的 8-tap bright-pass**，没有额外 RT。`u_glow` 必须在 `make_comp_mat()` 的 uniforms 里（曾漏过 → set_uniform 静默无效）。
+- 相机：`CAM_DEAD_SCREEN=0.06` / `CAM_FOLLOW_RATE=5.25` / `cam.zoom = fit_zoom()`（竖屏 18 / 横屏 24 格）—— **已封板，用户说"相机先这样"，不许动**。
+- **洞穴渲染通道未通**：`draw_holes` 只画两个纯色矩形（HOLE_WALL/HOLE_FLOOR），洞内装饰**物理不可见**（§5）。
+
+### 3.2 存档（`src/save.rs`）
+- **22 段**：前 19 段是老的（装备/背包/纪录/村庄/…）；`SEG_SKILLS=19`（技能位图+槽位，内部 `|`→`~` 转义）/ `SEG_STARS=20`（"33021000" + `|L` 存当前关）/ `SEG_SHOP=21`（`a,b,c,d`）。
+- 老档（≤19 段）读出：技能=默认 4 / 星=0 / shop=0，其余一字不变（有单测）。
+- **不许再加段**：`SEG_TOTAL` 改动要写迁移；多个新系统刻意做成"会话内状态"（`Claimed` / `run_buffs` / `story_end_shown` / `first_*_seen`）。
+
+### 3.3 UI 纪律
+- 指令走 `UiCmd` → `ui_cmd_action`（纯）→ `CmdAction` → `main::apply_cmd`，**三处 match 全部穷尽，不许 `_`**；`UNWIRED_UI_CMDS` 必须为空。
+- 面板几何**全用纯函数**（`layout`/`row_rect`），单测可喂 `(414,896,0.6)`/`(896,414,0.6)`。
+- **底边必须 `47.0 * ps.max(1.0)`**（横屏也不压技能栏）。
+- **点击穿透保护**：`opened_at + CLICK_THROUGH_GUARD=0.15s` + 调用方 `was_open` 判据（点按钮开面板时，同一次点击会被面板当成"选中第一行"）。
+- **面板必须实现 `zone_blocked`**（DOM 摇杆热区 `y ≥ sh*0.54`，不挡住的话手机上点不到下半部分）。
+- **按钮列几何真源**：`ui::siege_hud::{bag_rect,village_rect,button_rect}` → `levels_panel::levels_button_rect` → `skill_panel::skills_button_rect` → `shop_panel::shop_button_rect`（**7 颗**）。新面板/卡片定位要按"最下面那颗"算，否则会被后画的按钮盖住。
+- `Ui::toast()` 已有绘制点（`tick_toasts` + `draw_toasts`），4.5s 淡出、同屏最多 3 条。
+
+### 3.4 游戏侧
+- 一局：3 段 + 关底 BOSS（HP 按 DPS 反推，TTK 钉 ~25s），`RunPhase{Idle,Seg(n),Boss,Cleared}`。
+- 技能分发**按 id 且穷尽 match**（漏实现就编译失败）；`skill_cd_base(id)` / `skill_cost_for_id(id,slot,cls)` 按 id 不按槽。
+- 商店加成：`atk_power()` 乘 `1+total_atk_pct`；`crit_chance()` 加 `total_crit_pct` 后 clamp 0.85；**上限用派生 `hp_max_eff()/mp_max_eff()`**，买完**只裁不加**；`Player.shop` 是镜像，**唯一写入口 `sync_shop_bonus()`**（绕过就不同步）。
+- AI 四层追击兜底（对角→侧滑→±20 格 BFS→脱困瞬移，落点需 L 形走廊；≤2 次/怪、≤1 次/帧）；`[ai]` 探针有 `stuck/max_stuck_s/hug/detour`。
+
+---
+
+## 4. 门禁与探针（10 类，都验证过"真会红"）
+
+1. **单测门禁**：`scripts/deploy.sh` 里 `cargo test --release` 失败即 `die`
+2. **STALE_SOURCE / STALE_LOCAL**：`check-deploy-freshness.sh`（**只把"比 wasm 新 且 与 HEAD 不同"的源码算未部署** —— mtime 假阳性修过一次）
+3. **探针台账棘轮**：`src/probe_gate.rs`（`WHITELIST` 空、`KNOWN_LEAKS` ~31、只许缩）
+4. **`UiCmd` 穷尽 match**：`every_ui_cmd_has_a_handler`
+5. **空气墙**：`src/world/air_wall_tests.rs`（11 条，含 `air_surface_is_never_drawn_as_nothing`）
+6. **存档往返 / 老档兼容**：19/22 段都测
+7. **切槽不串号**
+8. **TTK 区间**、**塔/村血区间**
+9. **渲染不变量 5 条**（含 `ground_tile_matches_pre_refactor_inline_oracle`）
+10. **面板几何**（含摇杆热区、按钮列不重叠、横屏不出界）
+
+**常用探针**：`[level] [skills] [shop] [quest] [ai] [siege] [cave] [holes] [props] [gfx] [fx] [ui] [cmd] [path]`
+开关一律 `cfg(not(target_arch="wasm32"))`（`probe_gate` 会红）。
+`XSJ_CMD_LOG=1`（指令）、`XSJ_BAG_DBG=1`（背包按钮矩形）、`XSJ_FX_DEMO=1`（循环放 4 个技能，拍特效）、`XSJ_SHOP_TAB/GEAR/TALK/LEVELS_SEL`（UI 取证）。
+
+---
+
+## 5. 未完成 / 阻塞（按优先级）
+
+1. **洞内渲染通道（做了一半）**
+   - ✅ 数据层已上线：`gen.rs` 洞内装饰（钟乳石 48 格 / 地饰 210 格，跨 5 seed，坐标哈希确定，`walkable` 逐格全等，`air_wall` 11 条全绿）
+   - ❌ 渲染：`draw_holes` 只画纯色矩形 → **装饰不可见**（像素 A/B diff=0，2026-12-09 实测）
+   - 三条实测阻塞：①`XSJ_CAVE_TP` **不存在**（我当时抄错了，别再找它）②真洞口处 `block()` 读不到洞腔（特征只在 `Chunk.pad`，chunk 加载跟玩家不跟相机 pin）③洞腔足迹 5/7/9 见方 vs 井口 2×2 → 必须按 chamber 足迹画
+   - **已定方案 A**：改读 `caves_in_range()` 的 `CaveInfo`，按 chamber 足迹画深度切片；**几何抽成纯函数**用单测取证（不再要求像素 A/B）。视觉口径：**把已有的那块黑坑画细**，不是新增暗区。
+2. **用户三个数（阻塞所有数值调优）**：一关赚多少魂晶 / 打完想不想立刻下一关 / 有没有卡手
+3. **真机 FPS**：需用户解锁手机；`?diag=1` 读 `window.__xsjFps`；本机 llvmpipe 报过 18~121，**不可当指标**
+4. 全图寻路：倒推 BFS 版已写好并被撤（`[path]` 尺子证明两版一致 → 留简单版）；要再做需先造更强的确定性指标
+5. HD 素材 32 版（要用户审美）、合成趟 Standard 档优化（要用户看画面）、洞穴群系微结构
+
+---
+
+## 6. 方法论（用血换的，别丢）
+
+1. **"文件写好了" ≠ "功能生效"**：必须看 ①有没有 `mod` 接线 ②`cargo test` 绿 ③**探针数字真的变了**。曾出现 11.7KB 的 `shop.rs` 从没参与编译。
+2. **子代理的 `failed` ≠ 零产出**：先看 `git status` 与测试，再看状态字符串。
+3. **小样本均值型指标不能做 A/B**：守村 `avg_speed` 900 帧同代码实测 1.0 与 2.84。要么用确定性量（帧数/计数），要么 ≥4 次取中位数。
+4. **报警先 `git diff` 再判断**：`STALE_SOURCE` 曾被误当 mtime 噪声，实际抓到"面板盖住摇杆热区"的真机 bug。
+5. **部署前再看一次 `git status`**：agent 报"完成"之后仍可能继续改文件（一晚 3 次）。
+6. **新系统首版自己写、成型后交出去扩展**：新系统首版成功率约 1/4，照现有骨架改约 3/4。
+7. **不要把自己没验证的探针/阈值写进 brief**：`A≤20 帧`、判据 `<1.5`、`XSJ_CAVE_TP` 三次都变成下游的死路。
+8. **断言不要把两个无关量绑死**（`主线步数 == 台词表长度`、硬编码 `-300 金`）。
+9. **奖励可视性 > 剧情**：首杀 BOSS 的横幅必须写奖励（`boss_award_matches_banner` 就钉这个），剧情走 log。
+10. **核心文件有门禁就可以改**（`render2d.rs` 有 5 条不变量 + `ground_tile_of` 唯一真源），没门禁的地方才要怕。
+
+---
+
+## 7. 关键文件地图
+
+```
+src/main.rs            入口 + apply_cmd（三处穷尽 match 的最后一处）
+src/game/mod.rs         Game 主状态（5.5k 行）：属性/结算/技能分发/商店/任务/剧情旁白
+src/game/run.rs         一局：段推进/结算写星级/开场+过关旁白
+src/game/skills.rs      12 技能表 + 解锁三条件 + 编解码
+src/game/levels.rs      8 关表 + 星级 + 解锁链
+src/game/quest.rs       8 步主线 + 奖励表
+src/game/shop.rs        魂晶强化 / 装备铺 / 局内补给（三处价格表）
+src/game/dialogue.rs    ★ 所有文案唯一源（旁白/结局/小传/NPC 台词/GUIDE_LINES）
+src/game/siege.rs       塔防
+src/game/monster.rs     AI（四层兜底）+ 寻路基准 `[path]`
+src/game/fx.rs          特效积木（trail/shockwave/ring2/ring/burst_g）
+src/game/npc.rs         交互：先对话后交易
+src/render2d.rs         ★ 渲染（ground_tile_of 唯一真源 / draw_holes / props）
+src/gfx/mod.rs          ★ FS_COMPOSITE + bloom + u_glow
+src/ui/mod.rs           ★ HUD 总装（三处穷尽 match 的 UiCmd 侧 / 13+ 个面板挂载）
+src/ui/*.rs             各面板（bag/levels_panel/skill_panel/shop_panel/quest/village_panel/siege_*）
+src/world/gen.rs        世界生成 + 洞穴（含洞内装饰数据层）
+web/index.html          ★ 加载流程 + __xsjSfx（音效/哔哔啵啵）+ 摇杆热区
+scripts/deploy.sh       ★ 部署（含单测门禁）
+scripts/check-deploy-freshness.sh / stress.sh / verify-page.sh
+docs/STORY-剧情与对话.md  剧情设定 + NPC 台词表 + 实现口径
+docs/PLAN-亡灵杀手.md    亡灵杀手路线大纲（十批）
+HANDOFF.md 第 0 节       ★ 现状（自动读 docs/last-deploy.json）
+TODO.md                 ★ 待办（含洞内渲染整批的 A/B 口径）
+STATUS.md               全程留痕（append-only，392KB，grep 用）
+ROADMAP.md / CONTRACT.md 路线图 / 硬约定
+```
+
+---
+
+## 8. 新会话开工清单
+
+1. `cd /root/workspace/xsj && export PATH=$HOME/.cargo/bin:$PATH && cargo test --release | tail -2` → 应 **315 passed**
+2. `bash scripts/check-deploy-freshness.sh` → 应 **FRESH**
+3. 读 `TODO.md` 的「★ 只等用户的三件」与 `HANDOFF.md` 第 0 节
+4. 要动代码：**先 `git log --oneline | head`** 看最新提交，再决定派活还是自己写
+5. 要改数值：**先问用户那三个数**（没有它任何调参都是猜）
+6. 部署一律走 `bash scripts/deploy.sh`（它会跑单测门禁 + verify-page），**不要手搓 rsync**
