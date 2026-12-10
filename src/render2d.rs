@@ -100,6 +100,205 @@ const HOLE_FLOOR: Color = Color::new(0.030, 0.028, 0.036, 1.0);
 /// 洞口边缘高光（只在"洞外那一侧"画一条细边，2×2 竖井内部不会出现网格亮线）
 const HOLE_LIP: Color = Color::new(0.42, 0.375, 0.315, 1.0);
 
+// ---------------------------------------------------------------- 坑内深度切片
+//
+// 洞内渲染通道第一批：**把已有的那块黑坑画细，不是新增暗区**。
+//
+// 数据层（`world::gen` 的钟乳石 / 水洼 / 碎石）早就有了，但 `draw_holes` 只画
+// 两个纯色矩形 → 一块死黑，读不出"这是个竖井"。这一批只做坑**内部**的层次：
+// 光口分层下坠 + 闭合侧内倒角 + 腔体有水的反光点，几何全部由 `pit_bands` 产出。
+//
+// 口径（可测形式，见 `pit_band_tests`）：
+//   * 每条带都**在坑列矩形内部**（归一化 0..=1）→ 坑的可见足迹一个像素都不外扩；
+//   * 纯函数：不读世界 / 相机 / env / 时钟 → 单测能直接喂参数，不吃机位。
+
+/// 坑内深度切片的一条带。几何用**归一化**坐标（相对所在坑列的屏幕矩形），
+/// 绘制侧只做一次线性映射 `(px*u, pxy*v, px*w, pxy*h)`。
+///
+/// 归一化而不是像素，是为了把几何抽成纯函数喂单测：像素要相机、缩放、纹素吸附，
+/// 那些东西一进来就测不动了（上一批就是死在"没有可喂的确定性机位"上）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PitBand {
+    u: f32,
+    v: f32,
+    w: f32,
+    h: f32,
+    rgba: [f32; 4],
+}
+
+/// 颜色乘一个系数（保持 alpha）。给"同一族颜色随深度变暗"用。
+#[inline]
+fn pit_shade(c: Color, k: f32) -> [f32; 4] {
+    [c.r * k, c.g * k, c.b * k, c.a]
+}
+
+/// 光口分层的逐层压暗系数（第 i 层 = `HOLE_FLOOR * PIT_STEP_SHADE^i`）。
+/// 单独抽成常量是为了让"越深越暗"这条能量化成断言：见 `pit_bands_go_darker_with_depth`。
+const PIT_STEP_SHADE: f32 = 0.62;
+
+/// 一层坑内深度切片的几何。**纯函数**：不读世界、不读相机、不读 env、不读时钟。
+///
+/// * `d` —— `hole_depth` 的返回值：`2..=6` 是洞口深度，`HOLE_SCAN_DEPTH + 1` 是
+///   扫满 6 格仍全空的深竖井。`< 2` = 不是洞 → 返回空（绘制侧原样不画）。
+/// * `open` —— 四邻"洞还在延续"的掩码 `(北, 南, 西, 东)`，与 `draw_holes` 里的
+///   `inner()` **同一口径**：只有**闭合**侧才出内倒角，开口侧不许画壁，
+///   否则 2×2 竖井的四格之间会出现网格亮线（那是老 bug 的形态）。
+/// * `wet` —— 该列下方腔体有水洼（`CaveDecor.puddles` 命中这一列）。
+/// * `glow` —— 该列下方腔体有晶体微光（`CaveInfo.lodes` 命中这一列）。
+///
+/// 绘制顺序即返回顺序：坑壁底 → 光口分层（由外到内）→ 闭合侧内倒角 → 水/微光点。
+fn pit_bands(d: i32, open: (bool, bool, bool, bool), wet: bool, glow: bool) -> Vec<PitBand> {
+    if d < 2 {
+        return Vec::new();
+    }
+    // 深竖井（扫满）按最深层算：再深也只是更黑，不需要更多层
+    let dd = d.clamp(2, HOLE_SCAN_DEPTH);
+    // 层数随深度涨：2 格坑 1 层、3~4 格 2 层、5 格以上 3 层
+    let steps = match dd {
+        2 => 1,
+        3 | 4 => 2,
+        _ => 3,
+    };
+    let mut out: Vec<PitBand> = Vec::with_capacity(2 + steps * 2 + 4);
+
+    // ① 坑壁底色（整列）——与改前同一块 `HOLE_WALL`，观感基线不动
+    out.push(PitBand { u: 0.0, v: 0.0, w: 1.0, h: 1.0, rgba: [HOLE_WALL.r, HOLE_WALL.g, HOLE_WALL.b, HOLE_WALL.a] });
+
+    // ② 光口分层：同心内缩，逐层收窄 + 逐层变暗 = "往下看到更深处"。
+    //    每层顶边压一条**受光台阶边**（ledger）：纯黑之间只有 3/255 的差是看不见的
+    //    （实测：只靠明度乘法，max delta 仅 14/255），台阶边才是"看得出有层"的东西。
+    const PIT_STEP_SHRINK: f32 = 0.14;
+    const PIT_LEDGER_H: f32 = 0.035;
+    const PIT_LEDGER: [f32; 4] = [0.16, 0.145, 0.13, 1.0];
+    let mut s = 0.56f32;
+    let mut k = 1.0f32;
+    for _ in 0..steps {
+        let i = (1.0 - s) * 0.5;
+        out.push(PitBand { u: i, v: i, w: s, h: s, rgba: pit_shade(HOLE_FLOOR, k) });
+        // 台阶边只压在本层顶边内侧（闭合北侧才有光打进来）
+        if !open.0 {
+            out.push(PitBand {
+                u: i,
+                v: i,
+                w: s,
+                h: PIT_LEDGER_H * s,
+                rgba: pit_shade(Color::new(PIT_LEDGER[0], PIT_LEDGER[1], PIT_LEDGER[2], 1.0), k.min(1.0)),
+            });
+        }
+        s = (s - PIT_STEP_SHRINK).max(0.20);
+        k *= PIT_STEP_SHADE;
+    }
+
+    // ③ 受光内壁带（北侧闭合）：这是"这块黑坑"读成竖井的主线索 ——
+    //    从坑口往里 14%~32% 是一条暖灰带，明度是坑壁底的 3 倍以上（单测钉住"看得见"）。
+    //    开口侧不画：2×2 竖井的四格之间不能出现横向亮带（那是老 bug 的形态）。
+    const WALL_BAND_V: f32 = 0.14;
+    const WALL_BAND_H: f32 = 0.18;
+    const WALL_LIT: [f32; 4] = [0.26, 0.225, 0.19, 1.0];
+    if !open.0 {
+        out.push(PitBand { u: 0.0, v: WALL_BAND_V, w: 1.0, h: WALL_BAND_H, rgba: WALL_LIT });
+    }
+    // 近侧（南）内壁背光：一条更暗的窄带，给坑"前壁"一点厚度
+    const NEAR_H: f32 = 0.10;
+    if !open.1 {
+        out.push(PitBand {
+            u: 0.0,
+            v: 1.0 - NEAR_H,
+            w: 1.0,
+            h: NEAR_H,
+            rgba: pit_shade(HOLE_WALL, 0.55),
+        });
+    }
+
+    // ④ 腔体事实：水洼反光点 / 晶体微光点。都只在"真的挖到 4 格以上"才出，
+    //    免得浅坑上凭空长出一个亮点（图上会读成 bug）。
+    if dd >= 4 {
+        let mid = (1.0 - 0.30) * 0.5;
+        if wet {
+            out.push(PitBand {
+                u: mid,
+                v: mid + 0.08,
+                w: 0.30,
+                h: 0.10,
+                rgba: [0.075, 0.105, 0.145, 1.0],
+            });
+        }
+        if glow {
+            let g = (1.0 - 0.14) * 0.5;
+            out.push(PitBand { u: g, v: g, w: 0.14, h: 0.14, rgba: [0.16, 0.19, 0.26, 1.0] });
+        }
+    }
+    out
+}
+
+
+// ---------------------------------------------------------------- 暗腔足迹（chamber 投影）
+//
+// 12-10 用户点头后的视觉决策：`CaveInfo.chamber` 是 5/7/9 见方的**地下**腔体，俯视角下
+// 它本来完全不可见（只有 2×2 井口那一小块黑坑）。这一层把它**投影到地表**画成
+// "沉下去的暗腔" —— 用半透明叠加而不是纯色块，草皮/砖石纹理还透得出来，读成凹陷而不是贴纸。
+//
+// 为什么不读 `block()` 叠画：洞腔特征只活在 `Chunk.pad` 里，`block()` 在真洞口处读不到
+// Air（上一批实测 `y=32..34 全 Stone`）→ 只能以 `CaveInfo.chamber` 为真值。
+
+/// 暗腔底色（半透明叠加，草纹透得出来）
+const HOLE_ROOF: Color = Color::new(0.020, 0.022, 0.030, 1.0);
+/// 暗腔外沿高光（很淡，只勾一圈"这里是边"）
+const HOLE_ROOF_RIM: Color = Color::new(0.42, 0.375, 0.315, 1.0);
+
+/// 暗腔里一格的明暗：`ring` = 到足迹边缘的最小格距（0 = 最外一圈），`rings` = 总环数。
+/// 返回 `(alpha, 是否外沿)`。越往里越暗 → 读成"往下沉的腔"。
+///
+/// 纯函数（不读世界/相机/env/时钟），单测在 `chamber_tiles_tests`。
+fn chamber_cell(ring: i32, rings: i32) -> (f32, bool) {
+    // 第一版用 0.42→0.86 的线性渐变，实测**太黑**、读成一块 UI 黑贴纸
+    // （整块视野里像个矩形遮罩，而不是地面凹陷）。改成低起点、薄步进：
+    // 外圈 0.18（草纹/砖纹明显透得出来）→ 每往里一环 +0.11，封顶 0.62。
+    let ring = ring.max(0);
+    let _ = rings;
+    ((0.18 + 0.11 * ring as f32).min(0.62), ring == 0)
+}
+
+/// 把一处洞腔足迹按"环"枚举出来，裁到可见矩形。
+///
+/// 返回 `(tx, tz, ring, rings, sides)`，`sides` 是 bit0=北 / bit1=南 / bit2=西 / bit3=东，
+/// 置位表示**这一侧是足迹边界**（只有边界侧才画外沿）。
+/// 纯函数：同样入参两次结果逐位相同；与可见区无交集时返回空。
+fn chamber_tiles(
+    chamber: (i32, i32, i32, i32),
+    vis: (i32, i32, i32, i32),
+) -> Vec<(i32, i32, i32, i32, u8)> {
+    let (cx0, cz0, cx1, cz1) = chamber;
+    let (vx0, vz0, vx1, vz1) = vis;
+    let (x0, z0) = (cx0.max(vx0), cz0.max(vz0));
+    let (x1, z1) = (cx1.min(vx1), cz1.min(vz1));
+    if x1 < x0 || z1 < z0 {
+        return Vec::new();
+    }
+    let rings = (cx1 - cx0 + 1).min(cz1 - cz0 + 1) / 2 + 1;
+    let mut out = Vec::with_capacity(((x1 - x0 + 1) * (z1 - z0 + 1)) as usize);
+    for tz in z0..=z1 {
+        for tx in x0..=x1 {
+            let ring = (tx - cx0).min(cx1 - tx).min(tz - cz0).min(cz1 - tz);
+            let mut sides = 0u8;
+            if tz == cz0 {
+                sides |= 1; // 北
+            }
+            if tz == cz1 {
+                sides |= 2; // 南
+            }
+            if tx == cx0 {
+                sides |= 4; // 西
+            }
+            if tx == cx1 {
+                sides |= 8; // 东
+            }
+            out.push((tx, tz, ring, rings, sides));
+        }
+    }
+    out
+}
+
 /// 坑深判据的返回值（供 `[holes]` 探针与绘制分支共用，语义单一）：
 /// 0 = **不是洞**（1 格以内的小凹 / 第一个非 Air 是水面 / 池底），保持原观感画草地；
 /// 2..=6 = 洞口，值 = 向下第几格碰到第一个实心块；
@@ -2292,17 +2491,18 @@ impl Art {
         // deep = 其中判为洞口、真正走了深坑分支的列数，marks = 本帧排了几个洞口地标
         // （判据是"洞口连通块的代表格" → 2×2 竖井 4 格也必须只有 marks=1）。
         let hz0 = get_time();
-        let (hcols, hdeep, hmarks) = self.draw_holes(w, cam, (x0, y0, x1, y1));
+        let (hcols, hdeep, hmarks, hcav) = self.draw_holes(w, cam, (x0, y0, x1, y1));
         let h_ms = (get_time() - hz0) as f32 * 1000.0;
         HOLES_MS.with(|c| c.set(c.get() + h_ms));
         HOLES_N.with(|c| {
             let n = c.get() + 1;
             if n % 60 == 0 {
                 println!(
-                    "[holes] cols={} deep={} marks={} ms={:.3} path={} off={}",
+                    "[holes] cols={} deep={} marks={} cav={} ms={:.3} path={} off={}",
                     hcols,
                     hdeep,
                     hmarks,
+                    hcav,
                     HOLES_MS.with(|m| m.get()) / 60.0,
                     if chunk_draws > 0 { "mesh" } else { "legacy" },
                     holes_off() as u8
@@ -2727,11 +2927,11 @@ impl Art {
     ///
     /// 返回 `(top==Air 的可见列数, 其中走了深坑分支的列数, 本帧排了几个地标)` ——
     /// `[holes]` 探针逐项打印，`marks` 就是"一个洞口只画一次"的核对口径。
-    fn draw_holes(&self, w: &World, cam: &Cam2D, r: (i32, i32, i32, i32)) -> (u32, u32, u32) {
+    fn draw_holes(&self, w: &World, cam: &Cam2D, r: (i32, i32, i32, i32)) -> (u32, u32, u32, u32) {
         // 队列每帧重排：地标是"这一帧的洞口视野"决定的，不缓存、不跨帧累积
         HOLE_MARKS.with(|m| m.borrow_mut().clear());
         if holes_off() {
-            return (0, 0, 0);
+            return (0, 0, 0, 0);
         }
         let (x0, y0, x1, y1) = r;
         let px = TILE as f32 * cam.zoom;
@@ -2740,6 +2940,42 @@ impl Art {
         let mut cols = 0u32;
         let mut deep = 0u32;
         let mut marks = 0u32;
+        // 洞腔真值（只读）：**暗腔投影和坑内切片共用这一批 `CaveInfo`**，
+        // 所以每帧查一次（`gen.cave` 是 `Rc` 缓存，可见区只有几个 chunk 的查表）。
+        let caves = w.caves_in_range(
+            x0.div_euclid(CHUNK),
+            y0.div_euclid(CHUNK),
+            x1.div_euclid(CHUNK),
+            y1.div_euclid(CHUNK),
+        );
+        // ① 暗腔足迹（chamber 投影到地表）——必须在洞口黑坑**之前**画，
+        //    否则半透明叠加会盖到井口上、把刚画细的坑重新糊掉。
+        let mut cav = 0u32;
+        for c in caves.iter() {
+            for (tx, tz, ring, rings, sides) in chamber_tiles(c.chamber, r) {
+                let (a, rim) = chamber_cell(ring, rings);
+                let p = cam.w2s(vec2(tx as f32 * TILE as f32, tz as f32 * TILE as f32));
+                draw_rectangle(p.x, p.y, px, pxy, Color::new(HOLE_ROOF.r, HOLE_ROOF.g, HOLE_ROOF.b, a));
+                if rim {
+                    // 外沿：只在"这一侧是足迹边界"的边上勾一条细线（12% 带宽）
+                    let t = 0.12;
+                    let c_rim = Color::new(HOLE_ROOF_RIM.r, HOLE_ROOF_RIM.g, HOLE_ROOF_RIM.b, 0.12);
+                    if sides & 1 != 0 {
+                        draw_rectangle(p.x, p.y, px, pxy * t, c_rim);
+                    }
+                    if sides & 2 != 0 {
+                        draw_rectangle(p.x, p.y + pxy * (1.0 - t), px, pxy * t, c_rim);
+                    }
+                    if sides & 4 != 0 {
+                        draw_rectangle(p.x, p.y, px * t, pxy, c_rim);
+                    }
+                    if sides & 8 != 0 {
+                        draw_rectangle(p.x + px * (1.0 - t), p.y, px * t, pxy, c_rim);
+                    }
+                }
+                cav += 1;
+            }
+        }
         for tz in y0..=y1 {
             for tx in x0..=x1 {
                 let h = w.height_at(tx, tz);
@@ -2750,8 +2986,9 @@ impl Art {
                 cols += 1;
                 // 判据与取块同源（`hole_deep`，见 `ground_tile_of`）：这里以前自己写
                 // `hole_depth(...) >= 2`，是"≥2 格才算洞"的**第三份**抄本；`holes_off()`
-                // 已在函数头提前返回，所以换成 `hole_deep` 与原来的表达式逐位等价。
-                if !hole_deep(w, tx, tz, h) {
+                // 已在函数头提前返回，所以换成留一次 `hole_depth` 与原来的表达式逐位等价。
+                let hd = hole_depth(w, tx, tz, h);
+                if hd < 2 {
                     continue; // 1 格小凹 / 池底：保持原来画草地的观感
                 }
                 deep += 1;
@@ -2769,16 +3006,33 @@ impl Art {
                     }
                 }
                 let p = cam.w2s(vec2(tx as f32 * TILE as f32, tz as f32 * TILE as f32));
-                draw_rectangle(p.x, p.y, px, pxy, HOLE_WALL);
-                draw_rectangle(
-                    p.x + px * 0.22,
-                    p.y + pxy * 0.22,
-                    px * 0.56,
-                    pxy * 0.56,
-                    HOLE_FLOOR,
-                );
-                // 邻列在同一高度也是 Air → 洞还在延续，那一侧不画高光
+                // 邻列在同一高度也是 Air → 洞还在延续，那一侧不画高光、也不画内倒角
                 let inner = |dx: i32, dz: i32| w.block(tx + dx, h, tz + dz) == Block::Air;
+                // 腔体事实（只读，`CaveInfo` 是数据层真值）：这一列下方有水洼 / 晶体
+                let (wet, glow) = match caves.iter().find(|c| {
+                    let (cx0, cz0, cx1, cz1) = c.chamber;
+                    tx >= cx0 - 1 && tx <= cx1 + 1 && tz >= cz0 - 1 && tz <= cz1 + 1
+                }) {
+                    Some(c) => (
+                        c.decor.puddles.iter().any(|&(x, _, z)| x == tx && z == tz),
+                        c.lodes.iter().any(|&(x, _, z)| x == tx && z == tz),
+                    ),
+                    None => (false, false),
+                };
+                // 坑内深度切片：几何来自纯函数 `pit_bands`（单测在 `pit_band_tests`），
+                // 这里只做一次归一化 → 屏幕像素的线性映射。每条带都在坑列内部画，
+                // **坑的可见足迹不外扩** —— 这是"把已有的黑坑画细、不新增暗区"的口径。
+                let open = (inner(0, -1), inner(0, 1), inner(-1, 0), inner(1, 0));
+                for b in pit_bands(hd, open, wet, glow).iter() {
+                    draw_rectangle(
+                        p.x + px * b.u,
+                        p.y + pxy * b.v,
+                        px * b.w,
+                        pxy * b.h,
+                        Color::new(b.rgba[0], b.rgba[1], b.rgba[2], b.rgba[3]),
+                    );
+                }
+
                 if !inner(0, -1) {
                     draw_rectangle(p.x, p.y, px, sh, HOLE_LIP);
                 }
@@ -2793,7 +3047,7 @@ impl Art {
                 }
             }
         }
-        (cols, deep, marks)
+        (cols, deep, marks, cav)
     }
 
     /// 洞口地标统一绘制（`draw_holes` 排好队的那些格）。
@@ -4407,5 +4661,283 @@ mod render_invariant_tests {
             flat.contains("fn ground_tile_of(w: &World, tx: i32, tz: i32) -> (Block, bool)"),
             "`ground_tile_of` 的签名变了：请同步更新本条不变量（它靠文本定位唯一来源）"
         );
+    }
+}
+
+// ---------------------------------------------------------------- 坑内深度切片（纯几何）
+//
+// 这一组**只吃参数**，不建世界、不建相机、不读 env —— 上一批洞内渲染死在
+// "没有可喂的确定性机位"，所以这批把几何从机位里彻底摘出来。
+#[cfg(test)]
+mod pit_band_tests {
+    use super::*;
+
+    fn lum(b: &PitBand) -> f32 {
+        0.299 * b.rgba[0] + 0.587 * b.rgba[1] + 0.114 * b.rgba[2]
+    }
+
+    /// 光口层数（与 `pit_bands` 内同步：2 格 1 层 / 3~4 格 2 层 / 5 格以上 3 层）
+    fn steps_of(d: i32) -> usize {
+        match d.clamp(2, HOLE_SCAN_DEPTH) {
+            2 => 1,
+            3 | 4 => 2,
+            _ => 3,
+        }
+    }
+
+    /// **不新增暗区**的可测形式：每条带都落在坑列矩形内部（归一化 0..=1）。
+    /// 坑的可见足迹一旦外扩，这条就红。
+    #[test]
+    fn pit_bands_stay_inside_the_pit_column() {
+        for d in 0..=(HOLE_SCAN_DEPTH + 1) {
+            for mask in 0u8..16 {
+                let open = (
+                    mask & 1 != 0,
+                    mask & 2 != 0,
+                    mask & 4 != 0,
+                    mask & 8 != 0,
+                );
+                for wet in [false, true] {
+                    for glow in [false, true] {
+                        for b in pit_bands(d, open, wet, glow).iter() {
+                            let eps = 1e-6;
+                            assert!(
+                                b.u >= -eps && b.v >= -eps,
+                                "d={d} mask={mask}: 带越出左上 (u={} v={})",
+                                b.u,
+                                b.v
+                            );
+                            assert!(
+                                b.u + b.w <= 1.0 + eps && b.v + b.h <= 1.0 + eps,
+                                "d={d} mask={mask}: 带越出右下 (u+w={} v+h={})",
+                                b.u + b.w,
+                                b.v + b.h
+                            );
+                            assert!(b.w > 0.0 && b.h > 0.0, "d={d}: 零宽高的带");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 确定性：同输入两次逐位相同（渲染路径不许有随机/时钟成分）
+    #[test]
+    fn pit_bands_are_deterministic() {
+        for d in 2..=(HOLE_SCAN_DEPTH + 1) {
+            for mask in 0u8..16 {
+                let open = (
+                    mask & 1 != 0,
+                    mask & 2 != 0,
+                    mask & 4 != 0,
+                    mask & 8 != 0,
+                );
+                let a = pit_bands(d, open, true, true);
+                let b = pit_bands(d, open, true, true);
+                assert_eq!(a, b, "d={d} mask={mask} 两次结果不同");
+            }
+        }
+    }
+
+    /// 光口分层（同心正方形）：`u==v`、`w==h`、`w<1`
+    fn terraces(bands: &[PitBand]) -> Vec<&PitBand> {
+        bands
+            .iter()
+            .filter(|b| (b.u - b.v).abs() < 1e-6 && (b.w - b.h).abs() < 1e-6 && b.w < 1.0)
+            .collect()
+    }
+
+    /// 深度方向单调：坑越深，最内层越暗（且层数不减）→ "看得到往下走"
+    #[test]
+    fn pit_bands_go_darker_with_depth() {
+        let all_closed = (false, false, false, false);
+        let mut prev: Option<(usize, f32)> = None;
+        for d in 2..=HOLE_SCAN_DEPTH {
+            let bands = pit_bands(d, all_closed, false, false);
+            let t = terraces(&bands);
+            assert_eq!(t.len(), steps_of(d), "d={d}: 光口层数应为 {}", steps_of(d));
+            let inner = lum(t[t.len() - 1]);
+            match prev {
+                None => assert!(
+                    inner < lum(&bands[0]),
+                    "最内层（{inner}）必须比坑壁底色（{}）暗",
+                    lum(&bands[0])
+                ),
+                Some((ps, pl)) => {
+                    assert!(t.len() >= ps, "d={d}: 层数回退了（{ps} → {}）", t.len());
+                    assert!(inner <= pl + 1e-6, "d={d}: 越深反而变亮了（{pl} → {inner}）");
+                }
+            }
+            prev = Some((t.len(), inner));
+        }
+        // 必须有**严格**变暗（否则这条只是在测"相等"）
+        let shallow = lum(terraces(&pit_bands(2, all_closed, false, false))[0]);
+        let deep_bands = pit_bands(5, all_closed, false, false);
+        let dt = terraces(&deep_bands);
+        let deep = lum(dt[dt.len() - 1]);
+        assert!(deep < shallow * 0.9, "深坑最内层 {deep} 没比浅坑 {shallow} 明显更暗");
+    }
+
+    /// **这条是这次改动的真正门槛**：改动必须在 8bit 上看得见。
+    ///
+    /// 第一版只做"在近黑（7/255）上乘系数"，实测同机位像素 A/B 的 max delta 只有
+    /// **14/255** —— 改了等于没改（"文件写好了 ≠ 功能生效"的像素版）。所以钉住：
+    /// 受光内壁带必须比坑壁底色亮出**至少 40/255**，肉眼能读出来。
+    #[test]
+    fn pit_bands_lit_wall_is_perceptibly_brighter() {
+        let bands = pit_bands(4, (false, true, true, true), false, false);
+        let lit = bands
+            .iter()
+            .find(|b| b.rgba[0] > 0.2 && b.w == 1.0)
+            .expect("北侧闭合时必须有受光内壁带");
+        let wall = Color::new(HOLE_WALL.r, HOLE_WALL.g, HOLE_WALL.b, 1.0);
+        let delta = (lum(lit) - lum(&PitBand { u: 0.0, v: 0.0, w: 1.0, h: 1.0, rgba: [wall.r, wall.g, wall.b, 1.0] }))
+            * 255.0;
+        assert!(delta >= 40.0, "受光内壁带只比坑壁底色亮 {delta:.1}/255，肉眼读不出来");
+        // 台阶边也要在近黑光口上分得开（≥ 20/255）
+        let ledger = bands
+            .iter()
+            .filter(|b| b.w < 1.0 && b.h < b.w)
+            .map(lum)
+            .fold(0.0f32, f32::max);
+        let floor = lum(terraces(&bands)[0]);
+        assert!(
+            (ledger - floor) * 255.0 >= 20.0,
+            "台阶边与光口底色只差 {:.1}/255，层次读不出来",
+            (ledger - floor) * 255.0
+        );
+    }
+
+    /// 不是洞 → 一条都不画（1 格小凹/池底保持原观感，走的是 `ground_tile_of` 的草地分支）
+    #[test]
+    fn pit_bands_empty_for_non_holes() {
+        for d in [-3, 0, 1] {
+            assert!(pit_bands(d, (false, false, false, false), true, true).is_empty(), "d={d}");
+        }
+    }
+
+    /// 受光内壁带 / 台阶边**只出现在闭合侧**：开口侧画亮带会让 2×2 竖井内部
+    /// 冒出横向亮线（这正是老 bug 的形态）→ 竖井内部格必须一条都不出。
+    #[test]
+    fn pit_bands_light_bands_only_on_closed_sides() {
+        // 四面全开（竖井内部格）：只有坑壁底 + 光口层，没有受光带、没有台阶边
+        let open_all = pit_bands(4, (true, true, true, true), false, false);
+        assert!(
+            !open_all.iter().any(|b| b.w == 1.0 && b.rgba[0] > 0.2),
+            "四面全开的格子里出现了受光内壁带"
+        );
+        assert!(
+            !open_all.iter().any(|b| b.w < 1.0 && b.h < b.w),
+            "四面全开的格子里出现了台阶边"
+        );
+        // 北侧闭合：受光带 1 条 + 每条光口层 1 条台阶边
+        let north = pit_bands(4, (false, true, true, true), false, false);
+        assert_eq!(
+            north.iter().filter(|b| b.w == 1.0 && b.rgba[0] > 0.2).count(),
+            1,
+            "北侧闭合应恰好 1 条受光内壁带"
+        );
+        assert_eq!(
+            north.iter().filter(|b| b.w < 1.0 && b.h < b.w).count(),
+            steps_of(4),
+            "北侧闭合时每条光口层应各压 1 条台阶边"
+        );
+        // 南侧闭合：只多 1 条背光带（更暗，不是亮点）
+        let south = pit_bands(4, (true, false, true, true), false, false);
+        assert!(
+            !south.iter().any(|b| b.w == 1.0 && b.rgba[0] > 0.2),
+            "只闭南侧时不该有受光内壁带"
+        );
+    }
+
+    /// 腔体内的水/晶体只在真挖到 4 格以上才出（浅坑上凭空长亮点会被读成 bug）
+    #[test]
+    fn pit_bands_cave_facts_need_depth() {
+        let open = (true, true, true, true);
+        // 浅坑：带不带腔体事实都一样多（层数不同是深度决定的，不是事实决定的）
+        assert_eq!(
+            pit_bands(2, open, true, true).len(),
+            pit_bands(2, open, false, false).len(),
+            "2 格浅坑不该出水/微光点"
+        );
+        let deep_dry = pit_bands(5, open, false, false).len();
+        let deep_wet = pit_bands(5, open, true, false).len();
+        let deep_both = pit_bands(5, open, true, true).len();
+        assert_eq!(deep_wet, deep_dry + 1, "有水的深坑应多一条反光带");
+        assert_eq!(deep_both, deep_dry + 2, "既有水又有晶体应多两条");
+    }
+}
+
+// ---------------------------------------------------------------- 暗腔足迹（纯几何）
+#[cfg(test)]
+mod chamber_tiles_tests {
+    use super::*;
+
+    /// 完整可见的 5×5 足迹：格数 / 环数 / 边界边数都要对得上
+    #[test]
+    fn chamber_tiles_cover_the_footprint() {
+        let ch = (-6, -86, -2, -82); // 5×5
+        let t = chamber_tiles(ch, (-40, -140, 40, -20));
+        assert_eq!(t.len(), 25, "5×5 应有 25 格");
+        // 环：外圈 ring=0、中心 ring=2
+        let rings: Vec<i32> = t.iter().map(|c| c.2).collect();
+        assert_eq!(*rings.iter().min().unwrap(), 0);
+        assert_eq!(*rings.iter().max().unwrap(), 2);
+        assert_eq!(t[0].3, 3, "5 格的足迹应有 3 环");
+        // 边界边数 = 2w + 2h = 20（角 2 边、边中 1 边、内部 0 边）
+        let sides: u32 = t.iter().map(|c| c.4.count_ones()).sum();
+        assert_eq!(sides, 2 * 5 + 2 * 5, "边界边数应为周长 20");
+        // 只有 ring=0 带边界位
+        for c in t.iter() {
+            if c.2 > 0 {
+                assert_eq!(c.4, 0, "内圈格不该有边界位");
+            }
+        }
+    }
+
+    /// 裁到可见矩形；完全不相交 → 空
+    #[test]
+    fn chamber_tiles_clip_to_visible_rect() {
+        let ch = (0, 0, 8, 8); // 9×9
+        let t = chamber_tiles(ch, (0, 0, 3, 3));
+        assert_eq!(t.len(), 16, "只应出可见的 4×4");
+        for c in t.iter() {
+            assert!((0..=3).contains(&c.0) && (0..=3).contains(&c.1), "越界格 ({},{})", c.0, c.1);
+        }
+        assert!(chamber_tiles(ch, (100, 100, 120, 120)).is_empty(), "不相交应为空");
+        // 裁切后边界位按**足迹**算，不按可见区算（否则外沿会画在视野切开处）
+        let edge = chamber_tiles((0, 0, 4, 4), (0, 0, 0, 0));
+        assert_eq!(edge.len(), 1);
+        assert_eq!(edge[0].4, 1 | 4, "足迹西北角应带北、西两条边界");
+    }
+
+    /// 确定性：同入参两次逐位相同
+    #[test]
+    fn chamber_tiles_are_deterministic() {
+        let ch = (-3, 7, 4, 14);
+        let vis = (-10, 0, 10, 20);
+        assert_eq!(chamber_tiles(ch, vis), chamber_tiles(ch, vis));
+    }
+
+    /// 越往里越暗、只有外圈算外沿、alpha 在 (0,1) 内
+    #[test]
+    fn chamber_cell_goes_darker_inward() {
+        let rings = 3;
+        let mut prev = -1.0f32;
+        for ring in 0..rings {
+            let (a, rim) = chamber_cell(ring, rings);
+            assert!(a > 0.0 && a < 1.0, "ring={ring} alpha {a} 越界");
+            assert!(a > prev, "ring={ring}: 内圈必须更暗（alpha {a} 没大于 {prev}）");
+            assert_eq!(rim, ring == 0, "ring={ring}: 只有外圈算外沿");
+            prev = a;
+        }
+        // 外圈必须真的透（草纹/砖纹要透得出来），中心必须明显更暗
+        let (outer, _) = chamber_cell(0, rings);
+        let (inner, _) = chamber_cell(rings - 1, rings);
+        assert!(outer <= 0.3, "外圈 alpha {outer} 太厚，纹理会被糊掉");
+        assert!(inner >= 0.4, "中心 alpha {inner} 太薄，读不出凹陷");
+        assert!(inner >= outer * 1.8, "内外明暗差不够（{outer} → {inner}），读不出下沉感");
+        // 9×9 那种大足迹不许越界变全黑
+        assert!(chamber_cell(8, 5).0 <= 0.62, "大足迹内圈 alpha 封顶失效");
     }
 }
