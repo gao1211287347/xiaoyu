@@ -1410,3 +1410,54 @@ run2 avg_speed=1.3  stuck=0 max_stuck_s=0.1 hug=0 detour=0
 07:45 lead（北京）: 【用户要求"继续做到明天 7 点"】定时任务已重新 active。
 **注意：本机时钟与调度器时钟不同步** —— 容器 `date -u` 报 23:44，调度器 `updatedAt` 报 11:44Z（差约 12 小时）。第一次 resume 时我把 DTSTART 写成 `20261209T140500`（北京 14:05）→ 下一次被排到 19:45，等于白等；改成 `DTSTART:20261209T113000Z` 后下一次 = `11:50Z`（调度器的 5 分钟后）→ 正常。
 **教训**：改 rrule 时先看返回值里的 `scheduledAt` 是不是"几分钟后"，别假设本机时钟对。
+20:15 lead: 用户要求迁移上下文 → 写 `docs/MIGRATION.md`（迁移交接书，约 300 行）：环境命令 / 游戏现状七按钮四线一剧情 / 架构要点（渲染·存档·UI纪律·游戏侧）/ 10 类门禁与探针清单 / 未完成与阻塞 / **方法论 10 条** / 关键文件地图 / 新会话开工清单。已提交。
+20:20 lead: **定时任务已暂停**（status=paused，下一次本该 12:20Z）—— 因为用户要迁移到新会话，这个 schedule 指向的是本会话（旧 session），继续跑只会烧旧上下文。
+**迁移后要在新会话里重建**（target 是会话级的），或告诉新会话"给我建个每 10 分钟的巡检任务"。
+交付物：`docs/MIGRATION.md`（188 行交接书）+ 本会话最后一次全绿验证。
+
+---
+## 12-10 19:48 新会话（迁移后第一批：洞内渲染通道 第一批）
+
+19:48 lead（本机时钟 CST）: 【开工清单 1–4 条全绿】`cargo test --release` **315 passed** · `check-deploy-freshness` **FRESH**（线上/本地/留痕三方一致，stamp 1209-055855-ecd81ca）· 读 `TODO.md` / `HANDOFF.md` §0 / 本文件末尾（含 20:20「定时任务已暂停」）· `git log` 最新 `b844e04`（迁移交接书）。
+**本轮批次选定**：唯一非阻塞大项 = 洞内渲染通道，`docs/MIGRATION.md` §5.1 已定**方案 A**。
+
+19:52 lead: **先把上一批致死的"机位尺子"验通，再派活。** 上一批 brief 里写的 `XSJ_CAVE_TP` 根本不存在（grep=0），拍到的全是普通地表、diff 恒 0。
+实测可用的机位（本文件首次记录，以后直接用）：
+```
+XSJ_SIZE=414x896 XSJ_QUALITY=2 XSJ_AUTOSHOT=90 XSJ_SHOT=/root/preview/pit.png \
+  XSJ_CAM_PIN="-176,-2736" timeout 200 xvfb-run -a target/release/xsj
+```
+→ 打 `[holes] cols=4 deep=4 marks=1 path=mesh`，坑列 = tile `(-6,-86) (-5,-86) (-6,-85) (-5,-85)`，`h=41/42`，`d=6 first=Stone`。另有 `XSJ_HOLES_PROBE=1 XSJ_HOLES_PROBE_R=40` 列洞口清单（`[holes-probe] deep (-6,-86) h=41 d=6 first=Stone px=-192 pz=-2752`）。
+
+19:55 lead: 【派活失败记档】`render-path`（render2d.rs）与 `pit-ab`（尺子脚本）两个 teammate **都返回 failed、零产出**（先按 §6.2 查过树：`render2d.rs` 一行没动，`scripts/pit-ab.sh` 不存在，不是"报了 failed 其实落盘了"那种情况）。→ 不重派，`render2d.rs` 我自己写（§6.6 首版自己写）。
+
+20:20 lead: 【洞内渲染通道 第一批上线 build 1210-073049-b844e04】wasm **3097019B** md5 `c48d74035c2f`（本地=线上=留痕，**FRESH**）/ **322 passed**（315+7）/ 真 warning **5**（基线）/ native+wasm32 双 0 error / `verify-page` **99/99** / `stress.sh` **VERDICT PASS**（tris 1.00x / RSS 尾段抖动 0.5% / 最低 fps 31）。
+`src/render2d.rs` 改动（**只在这一个文件**）：
+- `draw_holes` 里那两块内联纯色矩形 → **纯函数 `pit_bands(d, open, wet, glow)`** 产出的归一化条带：坑壁底 / 光口分层（同心内缩，逐层收窄+变暗）/ 台阶边 / 受光内壁带（北侧闭合）/ 近侧背光带（南侧闭合）/ 腔体水·晶体点。
+- 归一化（`u,v,w,h ∈ 0..=1`）而不是像素：**几何从机位里彻底摘出来** → 单测能直接喂参数，不建世界、不建相机、不读 env/时钟。上一批就是死在"没有可喂的确定性机位"。
+- `hole_deep(...)` → 留一次 `hole_depth(...) >= 2`（等价：`holes_off()` 已在函数头提前返回），把深度值**复用**给条带，不再重复下扫。
+- `CaveInfo`（`w.caves_in_range`）**懒查**：`Option<Vec<Rc<CaveInfo>>>` + `get_or_insert_with`，本帧没有坑列就一次都不查 → 常规帧零开销。
+- 未动：`ground_tile_of` / `hole_depth` / `hole_deep` / `HOLE_MARKS` 队列 / 相机 / `cam.zoom`；未新增任何 `env::var`（`probe_gate` 台账没涨）。
+
+**这一批真正学到的一条（比代码重要）**：第一版条带是"在 `HOLE_FLOOR`(7/255) 上乘系数"（0.030→0.019→0.011），编译绿、单测绿、截图看着"似乎有层次"，但**同机位像素 A/B 的 max delta 只有 14/255** —— 改了等于没改。**"文件写好了≠功能生效"的像素版**。
+修法：受光内壁带抬到 0.26（比坑壁底亮 **48/255**）、台阶边 0.16（比光口底亮 **27/255**），并把"看得见"写成断言 `pit_bands_lit_wall_is_perceptibly_brighter`（受光带 ≥40/255、台阶边 ≥20/255）。**结果：坑区域内 842 像素变化，max delta 78/255。**
+**另一条**：整屏像素 A/B 在这个项目里**根本不可用** —— 同代码连拍两次整屏差 **163190 像素**（HUD/云影/精灵动画在动）。有效口径是"同区域 + 与噪声掩膜求差"：本轮改动掩膜与噪声掩膜**零重叠**（噪声 678 px / 改动 842 px，交集 0）→ 差异来自几何而不是动画。**任何拿整屏 diff 当证据的说法都是假的**（含我自己第一版）。
+
+20:22 lead: 新增 `scripts/pit-ab.sh`（**尺子固化**，别再每批重新摸机位）：
+- `bash scripts/pit-ab.sh shot OUT.png` 固定机位拍一张
+- `bash scripts/pit-ab.sh afloor` 同代码连拍两次 → **噪声地板** + 拍一张 `XSJ_HOLES_OFF=1` 供人眼对照
+- `bash scripts/pit-ab.sh cmp A.png B.png` → 坑区域差异像素 + max delta + 判据（`>0 且 ≥40/255` → PASS）
+实测：`[pit-ab] 坑区域差异 842/7650 像素 max delta 78/255 → PASS`。
+
+**洞内通道现状（交接要点）**：坑内**已经**有深度层次，但**洞腔足迹（5/7/9 见方）铺暗腔**这一步仍未做 —— 那是**视觉决策**（等于在草地上开一块暗区），`MIGRATION.md` §5.1 明写要用户点头，本轮不替用户定。`[holes] ms` 从 0.077~0.081 涨到 0.105~0.114（+0.03ms/帧，8.3ms 预算的 0.4%，`stress.sh` PASS 兜住）。
+未提交（按规矩等用户开口）：`src/render2d.rs` / `scripts/pit-ab.sh` / `docs/last-deploy.json`。
+20:11 lead（本机时钟）: 巡检：线上 **200**（https://iqiv.cn/sj/，build 1210-073049-b844e04）/ **FRESH** 三方一致 / **322 passed**（warning 5=基线）/ 磁盘 419G 已用、36G 可用（93%，较上一批 38G 略降）/ 内存 3.3G 可用。工作树 = 本轮批次仍**未提交**（`src/render2d.rs` + `scripts/pit-ab.sh` + 四份记录 + `last-deploy.json`）。**无可推进项**：唯一待做「洞内渲染第二批（chamber 足迹铺暗腔）」是视觉决策，等用户点头 → 本档不开新批、不重复部署。
+**记一笔（自己的低级错误）**：上面这条第一次是用双引号拼 `printf` 追加的，里面的反引号被 shell 当命令替换执行了 —— 把 `scripts/pit-ab.sh` 跑了一遍、把自己脚本的前 18 行**灌进了 STATUS.md 末尾**（1454~1472 行）。已用 `head -1453` 截掉重写。**以后往 markdown 里追加带反引号的正文，一律用单引号 heredoc（`<<'EOF'`），不许用双引号拼。**
+20:21 lead（本机时钟）: 巡检（第 2 档，10 分钟后）：线上 **200** / **FRESH** / **322 passed** / 磁盘 36G 可用（93%，与上档持平）/ 内存 3.0G 可用（上档 3.3G）/ 工作树 7 项未提交（与上档相同）。**与上档完全一致，无新情况** → 未开新批、未部署。待用户点头的仍是那一件：chamber 足迹铺暗腔（视觉决策）。
+21:05 lead（本机时钟）: **用户答复四条**（用提问方式问的）：①暗腔**直接做**（不做 mock 先看）②改动**分两次提交**③数值三件先解**「一关赚多少魂晶」**④巡检**保持每 10 分钟**。
+21:07 lead: 【洞内渲染 第二批：暗腔足迹上线 build 1210-211240-da62ead】wasm **3098130B** md5 `1aed92ef81da`（FRESH）/ **326 passed**（315→326）/ warning 5 / native+wasm32 双 0 error / verify-page 99/99 / stress **PASS**。
+`chamber_tiles(chamber, vis)` + `chamber_cell(ring, rings)`（纯函数）：把 5/7/9 见方的 `CaveInfo.chamber` 投影到地表画半透明暗腔，裁到可见区、环明暗、只有足迹边界侧勾外沿。暗腔**画在井口之前**（否则半透明叠加会把刚画细的坑糊掉）。
+**第一版参数是错的（又一个"看着像其实不行"）**：alpha 0.42→0.86 线性渐变 → 整片读成"一块 UI 黑贴纸"、外沿那道亮框更像 HUD 边框。改成 0.18 起、每环 +0.11、封顶 0.62、外沿 0.12 → 草纹/砖纹透得出来，读成"沉下去的一层"。**指标**：足迹区平均亮度 **99.9 → 84.3**，差异像素 13618/19044，max delta 62；探针 `[holes] cols=4 deep=4 marks=1 cav=25 ms=0.085`（`cav` 是本批新加的字段，= 本帧画了几格暗腔）。
+**提交**（用户批的"分两次"）：`da62ead` 代码（`src/render2d.rs` + `scripts/pit-ab.sh`）→ 部署（stamp 指向 `da62ead`）→ 记录（本次，第二个提交）。**顺手补了 git 身份**：仓库此前没有 `user.name/email`，新提交会报 `Author identity unknown` → 按历史作者设成 `lead <lead@xsj.local>`（只设本仓库）。
+21:09 lead: **排队的 4 档巡检提醒（12:30/12:40/12:50/13:00）合并记录**：这期间我在跑本批门禁与部署，未另发巡检 → 现在一并复验：`cargo test` 326 绿 / 部署后 FRESH 三方一致 / 线上 200 / stress PASS。**不另写四行"无变化"**（避免刷日志）。
+21:10 lead: **定时任务的 prompt 已过时，要改**：第 5 条还写着"洞内渲染第二批是视觉决策、不要自行开工"，而这批已获用户点头并上线。→ 已把 prompt 改成"洞内渲染两批已完成；下一层（装饰逐格可视化）同属视觉决策，仍需用户点头"，基线 322 → **326**。

@@ -1,7 +1,7 @@
 # 迁移交接书 · 小雨世界（xsj）
 
 > 用途：把本会话的全部上下文压缩进这一个文件。**新会话先读这里，再读 `HANDOFF.md` 第 0 节与 `TODO.md`。**
-> 生成时间：2026-12-09（本轮会话已连续工作约 20 小时，上下文接近上限）
+> 生成时间：2026-12-09（迁移会话）｜**最近更新：2026-12-10 21:12（洞内渲染两批已上线，见 §0 / §5.1）**
 
 ---
 
@@ -9,9 +9,10 @@
 
 - **项目**：`/root/workspace/xsj` — Rust + macroquad 0.4.16 → wasm32 的 2D 俯视像素 ARPG《小雨世界》，从 3D 体素世界渲染而来。
 - **线上**：https://iqiv.cn/sj/ · 部署在 `ascv.cn` 的 `/www/wwwroot/ascv.cn/sj`。
-- **当前线上 build**：`1209-055855-ecd81ca`（wasm 3095288B，**本地=线上=留痕，FRESH**）。
-- **测试**：`cargo test --release` → **315 passed**；真 warning **5**（基线）；native/wasm32 双 0 error；`verify-page.sh` 99/99；`stress.sh` **PASS**。
-- **规模**：41 个 `.rs` 文件 / 约 5.5 万行；git **42 提交**（2026-12-07 首次建仓）。
+- **当前线上 build**：`1210-211240-da62ead`（wasm 3098130B，md5 1aed92ef81da，**本地=线上=留痕，FRESH**）。
+- **测试**：`cargo test --release` → **326 passed**；真 warning **5**（基线）；native/wasm32 双 0 error；`verify-page.sh` 99/99；`stress.sh` **PASS**。
+- **规模**：41 个 `.rs` 文件 / 约 5.5 万行；git **44 提交**（2026-12-07 首次建仓）。
+- **最近一批（12-10）**：洞内渲染**两批已完结** —— ①坑内从「两块纯色矩形」变成 `pit_bands()` 产出的深度层次 ②洞腔足迹（5/7/9 见方）用 `chamber_tiles()/chamber_cell()` 投影成**半透明暗腔**（用户点头的视觉决策）。新增像素尺子 `scripts/pit-ab.sh`。
 - **唯一阻塞**：所有数值（魂晶收入、技能价格、关卡 par、塔价/波数/村血、任务奖励）都是**拍的**，需要用户打一关给三个数。
 
 ---
@@ -73,7 +74,7 @@ bash scripts/stress.sh                      # 长跑门禁，VERDICT 必须 PASS
 - 只画每列**最高块**；地面块判定唯一真源 **`render2d::ground_tile_of(w,tx,tz) -> (Block,bool)`**（勿再复制第二份，有文本扫描测试拦）。
 - `FS_COMPOSITE` GLSL ES 1.00 + `u_glow`（x=强度,y=阈值,z=半径px）：**bloom 是 composite 里的 8-tap bright-pass**，没有额外 RT。`u_glow` 必须在 `make_comp_mat()` 的 uniforms 里（曾漏过 → set_uniform 静默无效）。
 - 相机：`CAM_DEAD_SCREEN=0.06` / `CAM_FOLLOW_RATE=5.25` / `cam.zoom = fit_zoom()`（竖屏 18 / 横屏 24 格）—— **已封板，用户说"相机先这样"，不许动**。
-- **洞穴渲染通道未通**：`draw_holes` 只画两个纯色矩形（HOLE_WALL/HOLE_FLOOR），洞内装饰**物理不可见**（§5）。
+- **洞穴渲染通道 = 已通（12-10 两批）**：坑**内部**有深度层次（`pit_bands`，归一化几何可单测）；**洞腔足迹**用 `chamber_tiles`/`chamber_cell` 投影成半透明暗腔（外圈 alpha 0.18 → 每环 +0.11 封顶 0.62，外沿 0.12，纹理透得出来）。**注意**：真洞口处 `block()` **读不到洞腔**（特征只活在 `Chunk.pad`），所以暗腔只认 `CaveInfo.chamber`。
 
 ### 3.2 存档（`src/save.rs`）
 - **22 段**：前 19 段是老的（装备/背包/纪录/村庄/…）；`SEG_SKILLS=19`（技能位图+槽位，内部 `|`→`~` 转义）/ `SEG_STARS=20`（"33021000" + `|L` 存当前关）/ `SEG_SHOP=21`（`a,b,c,d`）。
@@ -118,11 +119,13 @@ bash scripts/stress.sh                      # 长跑门禁，VERDICT 必须 PASS
 
 ## 5. 未完成 / 阻塞（按优先级）
 
-1. **洞内渲染通道（做了一半）**
-   - ✅ 数据层已上线：`gen.rs` 洞内装饰（钟乳石 48 格 / 地饰 210 格，跨 5 seed，坐标哈希确定，`walkable` 逐格全等，`air_wall` 11 条全绿）
-   - ❌ 渲染：`draw_holes` 只画纯色矩形 → **装饰不可见**（像素 A/B diff=0，2026-12-09 实测）
-   - 三条实测阻塞：①`XSJ_CAVE_TP` **不存在**（我当时抄错了，别再找它）②真洞口处 `block()` 读不到洞腔（特征只在 `Chunk.pad`，chunk 加载跟玩家不跟相机 pin）③洞腔足迹 5/7/9 见方 vs 井口 2×2 → 必须按 chamber 足迹画
-   - **已定方案 A**：改读 `caves_in_range()` 的 `CaveInfo`，按 chamber 足迹画深度切片；**几何抽成纯函数**用单测取证（不再要求像素 A/B）。视觉口径：**把已有的那块黑坑画细**，不是新增暗区。
+1. ~~洞内渲染通道~~ **已完成（12-10 两批，build 1210-211240）**
+   - ✅ 数据层：`gen.rs` 洞内装饰（钟乳石 48 格 / 地饰 210 格，跨 5 seed，坐标哈希确定，`walkable` 逐格全等，air_wall 11 条全绿）
+   - ✅ 第一批（build 1210-073049）：`draw_holes` 内联两块纯色矩形 → 纯函数 `pit_bands()`；坑内光口分层 + 台阶边 + 受光内壁 + 近侧背光 + 腔体水/晶体点；**坑的可见足迹零外扩**（单测逐条断言）
+   - ✅ 第二批（build 1210-211240，用户点头的视觉决策）：`chamber_tiles()` + `chamber_cell()` 把 5/7/9 见方足迹投影成半透明暗腔；实测足迹区平均亮度 99.9 → 84.3、`[holes] cav=25`
+   - **取证工具**：`bash scripts/pit-ab.sh cmp A.png B.png`（判据 `>0 且 ≥40/255`）。机位 `XSJ_CAM_PIN="-176,-2736"` → `[holes] cols=4 deep=4 marks=1 cav=25`（**实测**）
+   - **三条实测阻塞（留档，别再走）**：①`XSJ_CAVE_TP` **不存在**（grep=0）②真洞口处 `block()` 读不到洞腔（只在 `Chunk.pad`）③洞腔足迹 5/7/9 见方 vs 井口 2×2
+   - 若要继续：装饰（钟乳石/水洼/碎石）目前只用作坑内"水·微光"两处提示，**逐格画出装饰**是下一层的活（需要暗腔上再叠逐格标记，属新视觉决策）
 2. **用户三个数（阻塞所有数值调优）**：一关赚多少魂晶 / 打完想不想立刻下一关 / 有没有卡手
 3. **真机 FPS**：需用户解锁手机；`?diag=1` 读 `window.__xsjFps`；本机 llvmpipe 报过 18~121，**不可当指标**
 4. 全图寻路：倒推 BFS 版已写好并被撤（`[path]` 尺子证明两版一致 → 留简单版）；要再做需先造更强的确定性指标
@@ -141,7 +144,9 @@ bash scripts/stress.sh                      # 长跑门禁，VERDICT 必须 PASS
 7. **不要把自己没验证的探针/阈值写进 brief**：`A≤20 帧`、判据 `<1.5`、`XSJ_CAVE_TP` 三次都变成下游的死路。
 8. **断言不要把两个无关量绑死**（`主线步数 == 台词表长度`、硬编码 `-300 金`）。
 9. **奖励可视性 > 剧情**：首杀 BOSS 的横幅必须写奖励（`boss_award_matches_banner` 就钉这个），剧情走 log。
-10. **核心文件有门禁就可以改**（`render2d.rs` 有 5 条不变量 + `ground_tile_of` 唯一真源），没门禁的地方才要怕。
+10. **"编译绿 + 单测绿 + 看着像有变化" 也可以是假生效**：只在近黑（7/255）上乘系数，同机位像素 A/B 的 max delta 只有 **14/255**，肉眼等于没改。**把"看得见"写成阈值断言**（12-10：受光带 ≥40/255、台阶边 ≥20/255），否则整批白做。
+11. **整屏像素 A/B 在本项目永远不可用**：HUD/云影/精灵动画让"同代码连拍两次"整屏差 **163190 像素**。有效口径 = **同区域 + 与噪声掩膜求差**（12-10：噪声 678 px / 改动 842 px / 交集 0）。
+12. **核心文件有门禁就可以改**（`render2d.rs` 有 5 条不变量 + `ground_tile_of` 唯一真源），没门禁的地方才要怕。
 
 ---
 
@@ -167,6 +172,7 @@ src/ui/*.rs             各面板（bag/levels_panel/skill_panel/shop_panel/ques
 src/world/gen.rs        世界生成 + 洞穴（含洞内装饰数据层）
 web/index.html          ★ 加载流程 + __xsjSfx（音效/哔哔啵啵）+ 摇杆热区
 scripts/deploy.sh       ★ 部署（含单测门禁）
+scripts/pit-ab.sh        ★ 洞口渲染像素尺子（固定机位 + 噪声地板 + cmp 判据）
 scripts/check-deploy-freshness.sh / stress.sh / verify-page.sh
 docs/STORY-剧情与对话.md  剧情设定 + NPC 台词表 + 实现口径
 docs/PLAN-亡灵杀手.md    亡灵杀手路线大纲（十批）
@@ -180,9 +186,10 @@ ROADMAP.md / CONTRACT.md 路线图 / 硬约定
 
 ## 8. 新会话开工清单
 
-1. `cd /root/workspace/xsj && export PATH=$HOME/.cargo/bin:$PATH && cargo test --release | tail -2` → 应 **315 passed**
+1. `cd /root/workspace/xsj && export PATH=$HOME/.cargo/bin:$PATH && cargo test --release | tail -2` → 应 **322 passed**
 2. `bash scripts/check-deploy-freshness.sh` → 应 **FRESH**
 3. 读 `TODO.md` 的「★ 只等用户的三件」与 `HANDOFF.md` 第 0 节
 4. 要动代码：**先 `git log --oneline | head`** 看最新提交，再决定派活还是自己写
 5. 要改数值：**先问用户那三个数**（没有它任何调参都是猜）
 6. 部署一律走 `bash scripts/deploy.sh`（它会跑单测门禁 + verify-page），**不要手搓 rsync**
+7. 动洞口渲染：**先用 `bash scripts/pit-ab.sh afloor` 量噪声地板**，改完 `bash scripts/pit-ab.sh cmp 改前.png 改后.png`（判据 `>0 且 ≥40/255`）。**别拿整屏 diff 当证据**（§6.11）
