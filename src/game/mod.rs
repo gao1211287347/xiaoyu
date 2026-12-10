@@ -1415,6 +1415,9 @@ pub struct Game {
     pub first_boss_seen: bool,
     /// 首次进守村是否已经播过指引（`GUIDE_LINES[4]`）
     pub first_siege_seen: bool,
+    /// **本局拿到的首通奖励魂晶**（0 = 这局不是首通）。给结算横幅读，会话内状态、不进存档。
+    /// 判据只有一处：`record_level_result` 里"结算前 `stars[i] == 0`"。
+    pub first_clear_shards_got: u32,
 
     // ---- 内部状态 ----
     /// 上一帧从 Camera3D 推断出的相机朝向（让 WASD 相对相机）
@@ -1574,6 +1577,7 @@ impl Game {
             first_death_seen: false,
             first_boss_seen: false,
             first_siege_seen: false,
+            first_clear_shards_got: 0,
             cam_yaw: std::cell::Cell::new(0.0),
             cam_yaw_user: 0.0,
             spawn_t: 0.0,
@@ -3436,6 +3440,19 @@ impl Game {
         if s == 0 {
             return 0;
         }
+        // **首通奖励**（用户 2026-12-10 定的口径）：结算前这关还是 0 星 = 第一次通关，
+        // 发 `level.first_clear_shards`；再打同一关一分不发（`stars` 已在存档里，
+        // 不需要新存档段）。发放点只有这一处，重复发放由这条单测钉死。
+        self.first_clear_shards_got = 0;
+        let i = level as usize - 1;
+        if self.stars.get(i).copied().unwrap_or(0) == 0 {
+            let bonus = levels::first_clear_shards(level);
+            if bonus > 0 {
+                self.player.shards = self.player.shards.saturating_add(bonus);
+                self.first_clear_shards_got = bonus;
+                self.log(format!("首通奖励：第 {level} 关 +{bonus} 魂晶"));
+            }
+        }
         self.set_level_stars(level, s)
     }
 
@@ -4811,6 +4828,51 @@ mod save_slot_tests {
         assert_eq!(g2.skills, skills::Skills::default(), "读回新档技能树要默认");
     }
 
+    /// **首通奖励魂晶**（用户 2026-12-10 定的口径：首通 150~800、重复不变）。
+    ///
+    /// 两条硬约束：①第一次通关发、第二次一分不发（客户端不许靠重打刷首通）
+    /// ②`first_clear_shards_got` 是横幅读的字段，非首通时必须清零，否则结算面板会
+    /// 挂着上一局的数字（"横幅说 +N 就必须真发 N"那条规矩的反向）。
+    #[test]
+    fn first_clear_award_pays_exactly_once() {
+        let mut g = Game::new(0x5EED_2026);
+        g.stars = [0u8; levels::LEVEL_COUNT];
+        let before = g.player.shards;
+        assert_eq!(g.record_level_result(1, true, 1.0, 10.0), 3, "首通满血飞快 = 3 星");
+        let bonus = levels::first_clear_shards(1);
+        assert!(bonus >= 150, "第 1 关首通奖励应 ≥150");
+        assert_eq!(g.player.shards, before + bonus, "首通必须真发 {bonus} 魂晶");
+        assert_eq!(g.first_clear_shards_got, bonus, "横幅字段应等于实发数");
+
+        // 第二次通关（哪怕打得更好）：一分不发，字段归零
+        let mid = g.player.shards;
+        assert_eq!(g.record_level_result(1, true, 1.0, 10.0), 3);
+        assert_eq!(g.player.shards, mid, "重复通关不许再发首通奖励");
+        assert_eq!(g.first_clear_shards_got, 0, "非首通的横幅字段必须清零");
+
+        // 没通关（0 星）也不许发
+        let j = g.player.shards;
+        assert_eq!(g.record_level_result(2, false, 1.0, 10.0), 0);
+        assert_eq!(g.player.shards, j, "没通关不许发首通奖励");
+        assert_eq!(g.first_clear_shards_got, 0);
+
+        // 另一关的首通照发（按关卡表各自一份）
+        let k0 = g.player.shards;
+        g.record_level_result(2, true, 1.0, 10.0);
+        assert_eq!(g.player.shards, k0 + levels::first_clear_shards(2), "第 2 关首通按自己的价发");
+    }
+
+    /// 首通奖励的经济账（文档化断言）：8 关首通合计应把"打通一轮"从 ~600 拉到 ~3.9k
+    #[test]
+    fn first_clear_awards_total_keeps_economy_sane() {
+        let total: u32 = (1..=levels::LEVEL_COUNT as u8)
+            .map(levels::first_clear_shards)
+            .sum();
+        assert_eq!(total, 3270, "8 关首通奖励合计变了 → 请同步更新 TODO 的经济账");
+        // 与实测一关掉落（kills×14% + 1，首轮约 525）相加后，要能摸到商店满级的一半
+        assert!(total + 525 > 4050 / 2, "首通奖励没让经济账改善");
+    }
+
     /// ***B 批*** 星级记账：取 max、不降级；越界关卡不许 panic；探针行格式钉死。
     #[test]
     fn set_level_stars_never_downgrades_and_probe_line_is_stable() {
@@ -4836,7 +4898,7 @@ mod save_slot_tests {
         let line = g.level_probe_line();
         assert_eq!(
             line,
-            "[level] cur=1 next=3 stars=33000000 skills=5/12 shop=0,0,0,0 kills=[70,90,110] par=90",
+            "[level] cur=1 next=3 stars=33000000 skills=5/12 shop=0,0,0,0 kills=[47,60,73] par=90",
             "探针行格式与列义不许漂（B2：cur/星级明细/kills/par）"
         );
         assert!(line.starts_with("[level] "), "探针前缀");

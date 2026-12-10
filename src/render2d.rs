@@ -232,6 +232,34 @@ fn pit_bands(d: i32, open: (bool, bool, bool, bool), wet: bool, glow: bool) -> V
 }
 
 
+// ---------------------------------------------------------------- 洞腔真值缓冲
+//
+// `draw_holes` 每帧要两次用到同一批 `CaveInfo`（暗腔投影 + 坑内装饰事实）。
+// 直接 `caves_in_range()` 每帧都会 new 一个 Vec —— 120Hz 目标下这类"每帧小分配"
+// 会堆成 GC 压力之外的内存抖动（stress 的 RSS 抖动就是这么被看出来的）。
+// 这里用 thread_local 复用同一块 Vec：稳态只 clear+push，容量只涨不还。
+
+thread_local! {
+    /// `draw_holes` 专用的 `CaveInfo` 缓冲（只在这个文件里用，不跨模块共享）
+    static CAVE_BUF: std::cell::RefCell<Vec<std::rc::Rc<crate::world::gen::CaveInfo>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 取出缓冲（已清空，容量保留）→ 调用方填 → 用 `cave_buf_put` 还回去。
+fn cave_buf_take() -> Vec<std::rc::Rc<crate::world::gen::CaveInfo>> {
+    CAVE_BUF.with(|c| {
+        let mut v = std::mem::take(&mut *c.borrow_mut());
+        v.clear();
+        v
+    })
+}
+
+/// 还回缓冲（容量留着，下一帧接着用）
+fn cave_buf_put(mut v: Vec<std::rc::Rc<crate::world::gen::CaveInfo>>) {
+    v.clear();
+    CAVE_BUF.with(|c| *c.borrow_mut() = v);
+}
+
 // ---------------------------------------------------------------- 暗腔足迹（chamber 投影）
 //
 // 12-10 用户点头后的视觉决策：`CaveInfo.chamber` 是 5/7/9 见方的**地下**腔体，俯视角下
@@ -245,6 +273,69 @@ fn pit_bands(d: i32, open: (bool, bool, bool, bool), wet: bool, glow: bool) -> V
 const HOLE_ROOF: Color = Color::new(0.020, 0.022, 0.030, 1.0);
 /// 暗腔外沿高光（很淡，只勾一圈"这里是边"）
 const HOLE_ROOF_RIM: Color = Color::new(0.42, 0.375, 0.315, 1.0);
+
+/// 暗腔上逐格画的装饰种类（与 `gen::CaveDecor` 的四个 Vec 一一对应）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DecorKind {
+    /// 钟乳石（挂洞顶）→ 俯视看是个小尖点
+    Stalactite,
+    /// 水洼（地板换成 Water）→ 一小块暗蓝
+    Puddle,
+    /// 碎石堆 → 一小撮灰点
+    Rubble,
+    /// 苔藓斑 → 一小片暗绿
+    Moss,
+}
+
+/// 装饰标记的几何 + 颜色（**纯函数**，归一化到所在格）。
+///
+/// 每格出**两块错开的碎片**而不是一整块矩形：一块矩形画在小格子上会读成
+/// "贴了一张蓝色便利贴"（第一版实拍就是这样），两块错开才有"底下有东西"的感觉。
+///
+/// 返回值 `(碎片列表, 颜色)`；`(u,v,w,h)` 均为归一化坐标。单测钉死：
+/// 每块都在格内、总面积 ≤ 35%、同种同参数、四种互不相同。
+fn decor_mark(kind: DecorKind) -> (Vec<(f32, f32, f32, f32)>, [f32; 4]) {
+    match kind {
+        // 钟乳石（挂洞顶）：俯视是个偏上的小尖点，加一小片底影
+        DecorKind::Stalactite => (
+            vec![(0.40, 0.30, 0.20, 0.20), (0.46, 0.48, 0.10, 0.08)],
+            [0.30, 0.29, 0.33, 1.0],
+        ),
+        // 水洼：横向两块错开、暗蓝（比暗腔略亮一点就够，不许变成"蓝块"）
+        DecorKind::Puddle => (
+            vec![(0.16, 0.42, 0.46, 0.26), (0.50, 0.50, 0.30, 0.20)],
+            [0.075, 0.125, 0.185, 1.0],
+        ),
+        // 碎石堆：一小撮 + 一粒散石
+        DecorKind::Rubble => (
+            vec![(0.40, 0.46, 0.22, 0.18), (0.62, 0.38, 0.10, 0.10)],
+            [0.25, 0.23, 0.20, 1.0],
+        ),
+        // 苔藓斑：最扁的两片
+        DecorKind::Moss => (
+            vec![(0.12, 0.30, 0.42, 0.30), (0.52, 0.42, 0.26, 0.20)],
+            [0.11, 0.21, 0.13, 1.0],
+        ),
+    }
+}
+
+/// 一处洞穴里的四种装饰格（世界格坐标 + 种类）。纯收集，不碰世界状态。
+fn cave_decor_cells(decor: &crate::world::gen::CaveDecor) -> Vec<(i32, i32, DecorKind)> {
+    let mut out = Vec::with_capacity(decor.total());
+    for &(x, _, z) in decor.stalactites.iter() {
+        out.push((x, z, DecorKind::Stalactite));
+    }
+    for &(x, _, z) in decor.puddles.iter() {
+        out.push((x, z, DecorKind::Puddle));
+    }
+    for &(x, _, z) in decor.rubble.iter() {
+        out.push((x, z, DecorKind::Rubble));
+    }
+    for &(x, _, z) in decor.moss.iter() {
+        out.push((x, z, DecorKind::Moss));
+    }
+    out
+}
 
 /// 暗腔里一格的明暗：`ring` = 到足迹边缘的最小格距（0 = 最外一圈），`rings` = 总环数。
 /// 返回 `(alpha, 是否外沿)`。越往里越暗 → 读成"往下沉的腔"。
@@ -2491,18 +2582,19 @@ impl Art {
         // deep = 其中判为洞口、真正走了深坑分支的列数，marks = 本帧排了几个洞口地标
         // （判据是"洞口连通块的代表格" → 2×2 竖井 4 格也必须只有 marks=1）。
         let hz0 = get_time();
-        let (hcols, hdeep, hmarks, hcav) = self.draw_holes(w, cam, (x0, y0, x1, y1));
+        let (hcols, hdeep, hmarks, hcav, hdeco) = self.draw_holes(w, cam, (x0, y0, x1, y1));
         let h_ms = (get_time() - hz0) as f32 * 1000.0;
         HOLES_MS.with(|c| c.set(c.get() + h_ms));
         HOLES_N.with(|c| {
             let n = c.get() + 1;
             if n % 60 == 0 {
                 println!(
-                    "[holes] cols={} deep={} marks={} cav={} ms={:.3} path={} off={}",
+                    "[holes] cols={} deep={} marks={} cav={} deco={} ms={:.3} path={} off={}",
                     hcols,
                     hdeep,
                     hmarks,
                     hcav,
+                    hdeco,
                     HOLES_MS.with(|m| m.get()) / 60.0,
                     if chunk_draws > 0 { "mesh" } else { "legacy" },
                     holes_off() as u8
@@ -2927,11 +3019,11 @@ impl Art {
     ///
     /// 返回 `(top==Air 的可见列数, 其中走了深坑分支的列数, 本帧排了几个地标)` ——
     /// `[holes]` 探针逐项打印，`marks` 就是"一个洞口只画一次"的核对口径。
-    fn draw_holes(&self, w: &World, cam: &Cam2D, r: (i32, i32, i32, i32)) -> (u32, u32, u32, u32) {
+    fn draw_holes(&self, w: &World, cam: &Cam2D, r: (i32, i32, i32, i32)) -> (u32, u32, u32, u32, u32) {
         // 队列每帧重排：地标是"这一帧的洞口视野"决定的，不缓存、不跨帧累积
         HOLE_MARKS.with(|m| m.borrow_mut().clear());
         if holes_off() {
-            return (0, 0, 0, 0);
+            return (0, 0, 0, 0, 0);
         }
         let (x0, y0, x1, y1) = r;
         let px = TILE as f32 * cam.zoom;
@@ -2940,17 +3032,24 @@ impl Art {
         let mut cols = 0u32;
         let mut deep = 0u32;
         let mut marks = 0u32;
-        // 洞腔真值（只读）：**暗腔投影和坑内切片共用这一批 `CaveInfo`**，
-        // 所以每帧查一次（`gen.cave` 是 `Rc` 缓存，可见区只有几个 chunk 的查表）。
-        let caves = w.caves_in_range(
-            x0.div_euclid(CHUNK),
-            y0.div_euclid(CHUNK),
-            x1.div_euclid(CHUNK),
-            y1.div_euclid(CHUNK),
-        );
+        // 洞腔真值（只读）：**暗腔投影和坑内切片共用这一批 `CaveInfo`**。
+        // 走 `gen().cave()` 逐 chunk 取（`Rc` 缓存命中），填进复用的缓冲 —— 稳态零分配。
+        let mut caves = cave_buf_take();
+        {
+            let (ax0, az0) = (x0.div_euclid(CHUNK), y0.div_euclid(CHUNK));
+            let (ax1, az1) = (x1.div_euclid(CHUNK), y1.div_euclid(CHUNK));
+            for az in az0..=az1 {
+                for ax in ax0..=ax1 {
+                    if let Some(c) = w.gen().cave(ax, az) {
+                        caves.push(c);
+                    }
+                }
+            }
+        }
         // ① 暗腔足迹（chamber 投影到地表）——必须在洞口黑坑**之前**画，
         //    否则半透明叠加会盖到井口上、把刚画细的坑重新糊掉。
         let mut cav = 0u32;
+        let mut deco = 0u32;
         for c in caves.iter() {
             for (tx, tz, ring, rings, sides) in chamber_tiles(c.chamber, r) {
                 let (a, rim) = chamber_cell(ring, rings);
@@ -2974,6 +3073,21 @@ impl Art {
                     }
                 }
                 cav += 1;
+            }
+            // ③ 暗腔上的逐格装饰（钟乳石 / 水洼 / 碎石 / 苔藓）。
+            //    数据层 `CaveDecor` 早就有坐标（跨 5 seed 确定性生成、walkable 逐格不变），
+            //    第一批/第二批只是没有"能被看见的地方" —— 暗腔就是那个地方。
+            for (dx, dz, kind) in cave_decor_cells(&c.decor) {
+                if dx < x0 || dx > x1 || dz < y0 || dz > y1 {
+                    continue;
+                }
+                let (pieces, rgba) = decor_mark(kind);
+                let p = cam.w2s(vec2(dx as f32 * TILE as f32, dz as f32 * TILE as f32));
+                let col = Color::new(rgba[0], rgba[1], rgba[2], rgba[3]);
+                for (u, v, w, h) in pieces {
+                    draw_rectangle(p.x + px * u, p.y + pxy * v, px * w, pxy * h, col);
+                }
+                deco += 1;
             }
         }
         for tz in y0..=y1 {
@@ -3047,7 +3161,8 @@ impl Art {
                 }
             }
         }
-        (cols, deep, marks, cav)
+        cave_buf_put(caves);
+        (cols, deep, marks, cav, deco)
     }
 
     /// 洞口地标统一绘制（`draw_holes` 排好队的那些格）。
@@ -4939,5 +5054,71 @@ mod chamber_tiles_tests {
         assert!(inner >= outer * 1.8, "内外明暗差不够（{outer} → {inner}），读不出下沉感");
         // 9×9 那种大足迹不许越界变全黑
         assert!(chamber_cell(8, 5).0 <= 0.62, "大足迹内圈 alpha 封顶失效");
+    }
+}
+
+// ---------------------------------------------------------------- 暗腔逐格装饰（纯几何）
+#[cfg(test)]
+mod decor_mark_tests {
+    use super::*;
+
+    /// 每种装饰标记都必须在**自己那一格内部**（不许外扩到邻格 → 不会糊成一片花地板）
+    #[test]
+    fn decor_marks_stay_inside_their_cell() {
+        for kind in [
+            DecorKind::Stalactite,
+            DecorKind::Puddle,
+            DecorKind::Rubble,
+            DecorKind::Moss,
+        ] {
+            let (pieces, rgba) = decor_mark(kind);
+            let eps = 1e-6;
+            assert!(!pieces.is_empty(), "{kind:?} 一块碎片都没有");
+            let mut area = 0.0;
+            for (u, v, w, h) in pieces {
+                assert!(u >= -eps && v >= -eps, "{kind:?} 碎片越出左上");
+                assert!(u + w <= 1.0 + eps && v + h <= 1.0 + eps, "{kind:?} 碎片越出右下");
+                assert!(w > 0.0 && h > 0.0, "{kind:?} 零尺寸碎片");
+                area += w * h;
+            }
+            // 只占格子的一部分：整格铺满就成了"花地板"而不是"洞底有东西"
+            assert!(area <= 0.35, "{kind:?} 占格面积 {area} 太大");
+            assert!(rgba[3] > 0.0, "{kind:?} 透明 = 等于没画");
+        }
+    }
+
+    /// 四种标记互不相同（否则数据层分了四类、画出来一股样）
+    #[test]
+    fn decor_marks_are_distinct_and_deterministic() {
+        let kinds = [
+            DecorKind::Stalactite,
+            DecorKind::Puddle,
+            DecorKind::Rubble,
+            DecorKind::Moss,
+        ];
+        for (i, a) in kinds.iter().enumerate() {
+            assert_eq!(decor_mark(*a), decor_mark(*a), "同种两次结果不同");
+            for b in kinds.iter().skip(i + 1) {
+                assert_ne!(decor_mark(*a), decor_mark(*b), "{a:?} 与 {b:?} 画出来一样");
+            }
+        }
+    }
+
+    /// 收集函数：四种装饰格一条不漏、种类对得上
+    #[test]
+    fn cave_decor_cells_maps_every_kind() {
+        let d = crate::world::gen::CaveDecor {
+            stalactites: vec![(1, 30, 2)],
+            puddles: vec![(3, 29, 4)],
+            rubble: vec![(5, 29, 6)],
+            moss: vec![(7, 29, 8)],
+            clusters: Vec::new(),
+        };
+        let cells = cave_decor_cells(&d);
+        assert_eq!(cells.len(), 4, "四类各一格应出 4 条");
+        assert!(cells.contains(&(1, 2, DecorKind::Stalactite)));
+        assert!(cells.contains(&(3, 4, DecorKind::Puddle)));
+        assert!(cells.contains(&(5, 6, DecorKind::Rubble)));
+        assert!(cells.contains(&(7, 8, DecorKind::Moss)));
     }
 }

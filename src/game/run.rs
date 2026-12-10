@@ -511,6 +511,7 @@ impl Game {
         self.combo_kill = 0;
         self.combo_win = 0.0;
         self.combo_max = 0;
+        self.first_clear_shards_got = 0; // 上一局的首通奖励不许漏到这一局的横幅里
         self.banner = None;
         let need = self.run.seg_need;
         // 开场旁白：第 N 关一句（文案唯一源在 `game/dialogue.rs` 的 `STORY_OPENINGS`）。
@@ -700,10 +701,20 @@ impl Game {
                     self.settle_level_stars();
                     let (t, k, c, bt) =
                         (self.run_t, self.run.kills, self.combo_max, self.run.boss_t);
-                    let sub = format!(
-                        "用时 {:.1}s · 击杀 {} · 最高连杀 {} · BOSS {:.1}s",
-                        t, k, c, bt
-                    );
+                    // 首通奖励必须出现在**横幅**里（奖励可视性 > 剧情：这条规矩来自
+                    // 首杀 BOSS 那次 —— 只有文案没有发放、或发放了但玩家看不见，都算假数字）
+                    let bonus = self.first_clear_shards_got;
+                    let sub = if bonus > 0 {
+                        format!(
+                            "用时 {:.1}s · 击杀 {} · 最高连杀 {} · BOSS {:.1}s · **首通 +{} 魂晶**",
+                            t, k, c, bt, bonus
+                        )
+                    } else {
+                        format!(
+                            "用时 {:.1}s · 击杀 {} · 最高连杀 {} · BOSS {:.1}s",
+                            t, k, c, bt
+                        )
+                    };
                     self.show_banner("本局完成 · 撤离", sub.clone());
                     self.log(format!("本局完成：{}（回村口可开下一局）", sub));
                     crate::input::sfx(8);
@@ -902,27 +913,27 @@ mod run_tests {
         assert_eq!(g.run_state().phase, 5, "BOSS 倒下 → Cleared");
     }
 
-    /// ① 三波杀数**从 8 关表读**（第 3 关必须是 [92,118,145]，而不是那份常量组）
+    /// ① 三波杀数**从 8 关表读**（第 3 关必须是 [61,79,97]，而不是那份常量组）
     #[test]
     fn run_reads_level_kills_from_table() {
         use crate::game::levels;
         let mut g = Game::new(0x5EED_2026);
         g.set_level(3);
         assert_eq!(g.monster_target, 22, "这条测试按「标准画质档」跑（>14 不做 -3 修正）");
-        assert_eq!(levels::level_def(3).unwrap().kills, [92, 118, 145], "表原文");
+        assert_eq!(levels::level_def(3).unwrap().kills, [61, 79, 97], "表原文");
         g.start_run();
-        assert_eq!(g.run_state().seg_need, 92, "第 3 关第 1 波 = 表里的 92");
+        assert_eq!(g.run_state().seg_need, 61, "第 3 关第 1 波 = 表里的 61（节奏批 ÷1.5）");
         // 逐波走过去，三段需求必须与表逐字对齐
-        for want in [118u32, 145u32] {
+        for want in [79u32, 97u32] {
             let need = g.run_state().seg_need as usize;
             kill_n(&mut g, need);
             g.run_tick(0.01);
             assert_eq!(g.run_state().seg_need, want, "下一波需求要等于表里的 {want}");
         }
-        // 第 1 关是表里的另一组（70/90/110）：接线错了这里就一样短
+        // 第 1 关是表里的另一组（47/60/73）：接线错了这里就一样短
         let mut g1 = Game::new(0x5EED_2026);
         g1.start_run();
-        assert_eq!(g1.run_state().seg_need, 70, "第 1 关第 1 波 = 70");
+        assert_eq!(g1.run_state().seg_need, 47, "第 1 关第 1 波 = 47（节奏批 ÷1.5）");
         assert_ne!(g.run_state().seg_need, g1.run_state().seg_need, "关卡不同需求必须不同");
     }
 

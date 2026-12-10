@@ -34,6 +34,12 @@ pub struct LevelDef {
     pub par_time: f32,
     /// 关底血量倍率（1.0 = 现有 BOSS 原血量）
     pub boss_hp_mul: f32,
+    /// **首通奖励魂晶**（只在第一次拿到 ≥1 星时发一次，重复打不再发）。
+    ///
+    /// 为什么要它：实测一小关期望收入只有 kills×14% + 1（L1 ≈ 39 颗），而商店满级
+    /// 要 4050、技能解锁要 2100 —— 首轮 8 关全通才 ~600 → 等于逼玩家把 8 关刷 10 轮。
+    /// 用户 2026-12-10 定：**加首通奖励 150~800，重复不变**（不靠改掉率）。
+    pub first_clear_shards: u32,
 }
 
 /// 8 关表。
@@ -45,58 +51,66 @@ pub const LEVELS: [LevelDef; LEVEL_COUNT] = [
     LevelDef {
         id: 1,
         name: "青草原野",
-        kills: [70, 90, 110],
+        kills: [47, 60, 73],
         par_time: 90.0,
         boss_hp_mul: 1.00,
+        first_clear_shards: 150,
     },
     LevelDef {
         id: 2,
         name: "黄沙荒径",
-        kills: [80, 103, 126],
+        kills: [53, 69, 84],
         par_time: 96.0,
         boss_hp_mul: 1.25,
+        first_clear_shards: 200,
     },
     LevelDef {
         id: 3,
         name: "幽暗洞穴",
-        kills: [92, 118, 145],
+        kills: [61, 79, 97],
         par_time: 102.0,
         boss_hp_mul: 1.55,
+        first_clear_shards: 260,
     },
     LevelDef {
         id: 4,
         name: "塔基回廊",
-        kills: [106, 136, 167],
+        kills: [71, 91, 111],
         par_time: 110.0,
         boss_hp_mul: 1.90,
+        first_clear_shards: 320,
     },
     LevelDef {
         id: 5,
         name: "枯骨墓园",
-        kills: [122, 156, 192],
+        kills: [81, 104, 128],
         par_time: 118.0,
         boss_hp_mul: 2.35,
+        first_clear_shards: 400,
     },
     LevelDef {
         id: 6,
         name: "熔岩裂谷",
-        kills: [140, 180, 221],
+        kills: [93, 120, 147],
         par_time: 126.0,
         boss_hp_mul: 2.90,
+        first_clear_shards: 500,
     },
     LevelDef {
         id: 7,
         name: "霜封高塔",
-        kills: [161, 207, 254],
+        kills: [107, 138, 169],
         par_time: 136.0,
         boss_hp_mul: 3.50,
+        first_clear_shards: 640,
     },
     LevelDef {
         id: 8,
         name: "亡者王座",
-        kills: [185, 238, 292],
+        kills: [123, 159, 195],
         par_time: 148.0,
         boss_hp_mul: 4.20,
+        first_clear_shards: 800,
     },
 ];
 
@@ -106,6 +120,11 @@ pub fn level_def(id: u8) -> Option<&'static LevelDef> {
         return None;
     }
     LEVELS.get(id as usize - 1)
+}
+
+/// 第 `id` 关的**首通奖励魂晶**（越界给 0）。发放点只有 `Game::record_level_result` 一处。
+pub fn first_clear_shards(id: u8) -> u32 {
+    level_def(id).map(|d| d.first_clear_shards).unwrap_or(0)
 }
 
 /// 一关的星级（0..=3）。
@@ -215,6 +234,22 @@ pub fn level_from_stars_seg(body: &str) -> u8 {
 #[cfg(test)]
 mod levels_tests {
     use super::*;
+
+    /// 首通奖励：8 关都在用户给的 150~800 区间、单调不减、越界按 0
+    #[test]
+    fn first_clear_shards_in_band_and_monotone() {
+        let mut prev = 0;
+        for id in 1..=LEVEL_COUNT as u8 {
+            let v = first_clear_shards(id);
+            assert!((150..=800).contains(&v), "第 {id} 关首通奖励 {v} 越出 150~800");
+            assert!(v >= prev, "第 {id} 关首通奖励 {v} 比上一关 {prev} 还少");
+            prev = v;
+        }
+        assert_eq!(first_clear_shards(1), 150, "第 1 关应 150");
+        assert_eq!(first_clear_shards(LEVEL_COUNT as u8), 800, "最后一关应 800");
+        assert_eq!(first_clear_shards(0), 0);
+        assert_eq!(first_clear_shards(LEVEL_COUNT as u8 + 1), 0);
+    }
 
     #[test]
     fn eight_levels_are_well_formed() {
