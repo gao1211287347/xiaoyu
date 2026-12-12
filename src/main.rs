@@ -1224,6 +1224,8 @@ impl App {
         }
         self.map_prev = ti.map;
         if ti.axis.length_squared() > 0.0001 {
+            // 手动一推摇杆就接管：自动前往立刻取消（否则会跟玩家抢方向）
+            self.game.cancel_auto_walk();
             self.game.set_move_input(ti.axis);
         }
 
@@ -1758,6 +1760,10 @@ impl App {
 
         // 守村塔位标记要跟地表/实体同一套投影 → 把本帧的绘制相机交给 UI
         self.ui.set_world_cam(cam);
+        // 任务卡上的「自动前往」：UI 只记一个请求，这里落到 Game 上。
+        if let Some((tx, tz)) = self.ui.take_auto_go() {
+            self.game.auto_walk_to(tx, tz);
+        }
         let cmd = self.ui.update_and_draw(&self.game);
         // 穷尽分发（`ui_cmd_action` 里没有 `_`）：新增 `UiCmd` 变体 → 编译失败，
         // 不可能再出现"按钮点了没反应"却编译通过、测试全绿的情况。
@@ -2329,6 +2335,19 @@ async fn main() {
     }
     // 长跑/压测要直接在关卡里，不能停在菜单（菜单是 UI 密集但**世界时停**的状态，
     // 拿它测 fps 没有意义：`stress.sh` 全程停在 `lobby` 会把最低 fps 从 30+ 拉到 13）。
+    // native 验收：XSJ_AUTO_GO="x,z" 开局就自动走向该点（走真实 `auto_walk_to` 路径），
+    // 用 `[autoshot] player=(x,z)` 的首尾坐标差证明"它真的在走"。
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(v) = std::env::var("XSJ_AUTO_GO") {
+        let mut it = v.split(',');
+        if let (Some(x), Some(z)) = (it.next(), it.next()) {
+            if let (Ok(x), Ok(z)) = (x.trim().parse::<f32>(), z.trim().parse::<f32>()) {
+                app.game.auto_walk_to(x, z);
+                println!("[auto-go] target=({x:.1},{z:.1}) from=({:.1},{:.1})",
+                    app.game.player.pos.x, app.game.player.pos.z);
+            }
+        }
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_NO_LOBBY").is_ok() {
         app.ui.lobby = false;

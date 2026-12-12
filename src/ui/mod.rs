@@ -751,6 +751,9 @@ pub struct Ui {
     board_fetch_t: f64,
     /// 全区页签正在看第几关（1..=8；默认跟当前关卡）
     board_level: u8,
+    /// UI 侧请求"自动前往"的目标（世界格）；`main` 每帧取走一次。
+    /// 用字段而不是新 `UiCmd`：不碰三处穷尽 match，也就不会出现"加了枚举没接线"。
+    pub auto_go_req: Option<(f32, f32)>,
     /// 上一帧的 `RunState.phase`（0=Idle 1..3=Seg 4=Boss 5=Cleared）：
     /// 用来判断"这一帧刚打完一局" → 自动回大厅。**不新增存档字段**。
     last_run_phase: u8,
@@ -820,6 +823,7 @@ impl Ui {
             board_remote: String::new(),
             board_fetch_t: -9.0,
             board_level: 1,
+            auto_go_req: None,
             last_run_phase: 0,
             from_lobby: false,
             bigmap: None,
@@ -994,6 +998,11 @@ impl Ui {
             self.stick_active = false;
             self.stick_out = Vec2::ZERO;
         }
+    }
+
+    /// 取走一次"自动前往"请求（`main` 每帧调一次，取走即清）。
+    pub fn take_auto_go(&mut self) -> Option<(f32, f32)> {
+        self.auto_go_req.take()
     }
 
     /// 是否有**任何一个全屏/可读面板**开着 —— 决定"时停"。

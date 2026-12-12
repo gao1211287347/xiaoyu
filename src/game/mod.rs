@@ -1273,6 +1273,13 @@ pub enum GameMode {
 
 // ------------------------------------------------------------------ Game
 
+/// 自动前往的到达半径（格）：够近就停，别顶着目标原地抖
+const AUTO_ARRIVE_R: f32 = 2.5;
+/// 自动前往「卡住」判据（秒）：这么久几乎没位移就算被挡住
+const AUTO_STUCK_T: f32 = 1.2;
+/// 自动前往最长时长（秒）：防止绕圈绕到天荒地老
+const AUTO_MAX_T: f32 = 25.0;
+
 pub struct Game {
     pub player: Player,
     pub monsters: Vec<Monster>,
@@ -1436,6 +1443,9 @@ pub struct Game {
     /// 同屏怪物目标数（自适应画质会调小）
     /// **时停**：有面板开着时由 `main` 每帧写入（世界冻结，UI 照常）
     pub ui_paused: bool,
+    /// **自动前往**（任务引导的"自己走过去"）：`(目标x, 目标z, 已走时长, 卡住计时, 上帧位置)`。
+    /// 会话内状态、不进存档；手动输入/开面板/到达/卡住都会清掉。
+    pub auto_go: Option<(f32, f32, f32, f32, (f32, f32))>,
     /// **本机成绩榜**（会话内，不进存档）：每次通关往 `board::top_n` 里塞一条。
     /// 只读来源全在 `record_level_result` 那一处，UI 只负责画。
     pub board: Vec<board::BoardEntry>,
@@ -1594,6 +1604,7 @@ impl Game {
             last_landmark: None,
             view_radius: 3,
             ui_paused: false,
+            auto_go: None,
             board: Vec::new(),
             monster_target: 22,
             atk_req: false,
@@ -1706,6 +1717,35 @@ impl Game {
         self.tick_frenzy(dt);
 
         if !frozen {
+            // **自动前往**：每帧把方向喂给输入轴（与摇杆同一入口），到达/卡住/超时自动停。
+            // 放在 `player::update` 之前 —— 它读的就是 `player.in_axis`。
+            if let Some((tx, tz, t, stuck, last)) = self.auto_go {
+                let from = (self.player.pos.x, self.player.pos.z);
+                let moved = ((from.0 - last.0).powi(2) + (from.1 - last.1).powi(2)).sqrt();
+                let t2 = t + dt;
+                let stuck2 = if moved < 0.02 { stuck + dt } else { 0.0 };
+                match Self::steer_to(from, (tx, tz), AUTO_ARRIVE_R) {
+                    None => {
+                        self.auto_go = None;
+                        self.log("已到达目标附近");
+                        self.show_banner("已到达", "就在附近了");
+                    }
+                    Some(_) if stuck2 > AUTO_STUCK_T => {
+                        self.auto_go = None;
+                        self.log("自动前往中断：路被挡住了");
+                        self.show_banner("自动前往中断", "路被挡住了 —— 手动绕一下吧");
+                    }
+                    Some(_) if t2 > AUTO_MAX_T => {
+                        self.auto_go = None;
+                        self.log("自动前往中断：超时");
+                        self.show_banner("自动前往中断", "走了太久，先停一下");
+                    }
+                    Some((dx, dz)) => {
+                        self.set_move_input(vec2(dx, dz));
+                        self.auto_go = Some((tx, tz, t2, stuck2, from));
+                    }
+                }
+            }
             player::update(self, dt);
             monster::update(self, dt);
             // 守村模式里怪由波次刷（村外一圈），生态刷怪关掉，否则两套刷怪互相污染
@@ -4054,6 +4094,35 @@ impl Game {
         });
     }
 
+    /// 朝 `target` 的单位方向（**纯函数**，单测可喂）：距离 ≤ `arrive_r` 给 `None`。
+    fn steer_to(from: (f32, f32), target: (f32, f32), arrive_r: f32) -> Option<(f32, f32)> {
+        let (dx, dz) = (target.0 - from.0, target.1 - from.1);
+        let d = (dx * dx + dz * dz).sqrt();
+        if !d.is_finite() || d <= arrive_r.max(0.0) {
+            return None;
+        }
+        Some((dx / d, dz / d))
+    }
+
+    /// 自动走去 `(x, z)`：返回 `false` = 已经在那儿。
+    pub fn auto_walk_to(&mut self, x: f32, z: f32) -> bool {
+        if !x.is_finite() || !z.is_finite() {
+            return false;
+        }
+        let from = (self.player.pos.x, self.player.pos.z);
+        if Self::steer_to(from, (x, z), AUTO_ARRIVE_R).is_none() {
+            return false;
+        }
+        self.auto_go = Some((x, z, 0.0, 0.0, from));
+        self.log(format!("自动前往：({x:.0}, {z:.0})"));
+        true
+    }
+
+    /// 取消自动前往
+    pub fn cancel_auto_walk(&mut self) {
+        self.auto_go = None;
+    }
+
     pub(crate) fn log(&mut self, msg: impl Into<String>) {
         self.log.push((msg.into(), 6.0));
         let n = self.log.len();
@@ -6071,4 +6140,45 @@ mod ui_pause_tests {
     // 单测里调它会撞 `THREAD_ID.is_some()` 断言 —— 所以"时停真的冻住了世界"
     // 这条用端到端探针取证（`XSJ_MAP=1 XSJ_RUN_PROBE=1` → `[run] t=` 不涨），
     // 不用单测硬凑。本项目一贯纪律：纯函数才单测，帧上下文的东西走探针。
+}
+
+#[cfg(test)]
+mod auto_walk_tests {
+    use super::*;
+
+    /// 方向：朝目标、单位长度；到达半径内给 None（别顶着目标原地抖）
+    #[test]
+    fn steer_to_is_unit_and_stops_at_arrive_radius() {
+        let from = (0.0f32, 0.0f32);
+        // 正东：单位向量 (1,0)
+        let d = Game::steer_to(from, (10.0, 0.0), 2.5).expect("10 格外必须有方向");
+        assert!((d.0 - 1.0).abs() < 1e-6 && d.1.abs() < 1e-6, "实际 {d:?}");
+        // 斜向：长度必须是 1
+        let d2 = Game::steer_to(from, (3.0, 4.0), 0.5).expect("5 格外必须有方向");
+        assert!(((d2.0 * d2.0 + d2.1 * d2.1).sqrt() - 1.0).abs() < 1e-6, "不是单位向量：{d2:?}");
+        // 到达半径内 / 就在原点上 → None
+        assert!(Game::steer_to(from, (1.0, 1.0), 2.5).is_none(), "1.41 格 < 2.5 应算到达");
+        assert!(Game::steer_to(from, (0.0, 0.0), 0.0).is_none(), "原地不该给方向");
+        // 脏坐标（NaN）不许给出方向
+        assert!(Game::steer_to(from, (f32::NAN, 0.0), 2.5).is_none());
+    }
+
+    /// `auto_walk_to`：太近不给走、正常给走并落进 `auto_go`、脏坐标不接
+    #[test]
+    fn auto_walk_to_sets_and_rejects() {
+        let mut g = Game::new(0x5EED_2026);
+        let (px, pz) = (g.player.pos.x, g.player.pos.z);
+        assert!(!g.auto_walk_to(px, pz), "原地不该开始自动前往");
+        assert!(g.auto_go.is_none());
+        assert!(!g.auto_walk_to(f32::NAN, pz), "NaN 目标不许接");
+        assert!(g.auto_go.is_none());
+        // 40 格外：应接受
+        assert!(g.auto_walk_to(px + 40.0, pz), "40 格外必须接受");
+        let (tx, tz, t, stuck, _last) = g.auto_go.expect("应已记录目标");
+        assert!((tx - (px + 40.0)).abs() < 1e-3 && (tz - pz).abs() < 1e-3);
+        assert_eq!((t, stuck), (0.0, 0.0), "计时应从 0 开始");
+        // 取消
+        g.cancel_auto_walk();
+        assert!(g.auto_go.is_none(), "取消后必须清空");
+    }
 }

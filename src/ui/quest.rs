@@ -549,6 +549,30 @@ pub fn draw(ui: &mut Ui, g: &Game, lay: &QuestLayout) {
         theme::paper_dim(),
     );
 
+    // ---- ②.5 「自动前往」按钮（任务卡展开时出现）：直接走过去，不用手动按方向 ----
+    if !complete && is_expanded() {
+        if let Some(step) = quest::current(g) {
+            if let Some((tx, tz)) = quest::target_pos(g, step.target) {
+                let (cx0, cy0, cw0, ch0) = lay.card;
+                let bw = (76.0 * ps).max(64.0);
+                let bh = (20.0 * ps).max(18.0);
+                let bx = cx0 + cw0 * 0.5 - bw * 0.5;
+                let by = cy0 + ch0 - bh - 6.0 * ps;
+                widgets::pixel_frame(bx, by, bw, bh, theme::night(), theme::gold_dark(), 1.2 * ps);
+                let label = "自动前往";
+                let fs = (9.0 * ps).max(9.0);
+                let lw = ui.text_w(label, fs);
+                ui.text(label, bx + (bw - lw) * 0.5, by + bh * 0.72, fs, theme::gold());
+                if let Some(p) = super::run::click_point() {
+                    if p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh {
+                        // 交给 main 去调 `Game::auto_walk_to`（UI 只有 &Game）
+                        ui.auto_go_req = Some((tx, tz));
+                    }
+                }
+            }
+        }
+    }
+
     // ---- ③ 指引箭头（任务卡点开后出现）：指向当前步骤的目标 + 距离（格）----
     // 用户 2026-12-11：「任务最好是点一下然后引导跟着走」。这一版只给方向与距离，
     // 不做自动移动（走过去被怪围住是另一件事，得单独设计）。
