@@ -749,6 +749,8 @@ pub struct Ui {
     /// 全区榜缓存（服务端 TSV 原文）与上次拉取时刻（秒）
     board_remote: String,
     board_fetch_t: f64,
+    /// 全区页签正在看第几关（1..=8；默认跟当前关卡）
+    board_level: u8,
     /// 上一帧的 `RunState.phase`（0=Idle 1..3=Seg 4=Boss 5=Cleared）：
     /// 用来判断"这一帧刚打完一局" → 自动回大厅。**不新增存档字段**。
     last_run_phase: u8,
@@ -817,6 +819,7 @@ impl Ui {
             board_tab: 0,
             board_remote: String::new(),
             board_fetch_t: -9.0,
+            board_level: 1,
             last_run_phase: 0,
             from_lobby: false,
             bigmap: None,
@@ -1122,24 +1125,31 @@ impl Ui {
             // 全区页签：每 2 秒拉一次（异步，JS 侧 fetch → `board_read` 取文本）
             if self.board_tab == 1 && get_time() - self.board_fetch_t > 2.0 {
                 self.board_fetch_t = get_time();
-                crate::input::board_fetch(g.current_level().id);
+                crate::input::board_fetch(self.board_level);
                 self.board_remote = crate::input::board_read();
             }
             let blay = lobby::board_layout(screen_width(), screen_height(), self.s());
             // 先把只读数据取出来（`draw_board` 要 &mut self，不能同时借 self.board_remote）
             let tab_now = self.board_tab;
             let remote_now = std::mem::take(&mut self.board_remote);
-            let hit = lobby::draw_board(self, g, &blay, tab_now, &remote_now);
+            let lv_now = self.board_level;
+            let hit = lobby::draw_board(self, g, &blay, tab_now, lv_now, &remote_now);
             self.board_remote = remote_now;
             match hit {
                 lobby::BoardHit::Close => self.board_open = false,
                 lobby::BoardHit::Tab(t) => {
                     self.board_tab = t;
                     if t == 1 {
-                        // 切到全区立刻拉一次（别等 2 秒）
+                        // 切到全区：从"当前关卡"开始看，并立刻拉一次（别等 2 秒）
+                        self.board_level = g.current_level().id;
                         self.board_fetch_t = -9.0;
-                        crate::input::board_fetch(g.current_level().id);
+                        crate::input::board_fetch(self.board_level);
                     }
+                }
+                lobby::BoardHit::Level(lv) => {
+                    self.board_level = lv;
+                    self.board_fetch_t = -9.0;   // 换关立刻拉
+                    crate::input::board_fetch(lv);
                 }
                 lobby::BoardHit::None => {}
             }

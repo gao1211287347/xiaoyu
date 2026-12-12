@@ -380,6 +380,10 @@ pub struct BoardLayout {
     pub close: (f32, f32, f32, f32),
     /// 两个页签按钮：(本机, 全区)
     pub tabs: [(f32, f32, f32, f32); 2],
+    /// 全区页签里的 8 个关卡切换按钮（第 i 个 = 第 i+1 关）
+    pub levels: [(f32, f32, f32, f32); 8],
+    /// 列表起点（关卡按钮那一行下面）
+    pub list_top: f32,
     /// 行高（行数由数据决定）
     pub row_h: f32,
     /// 第一行的 y
@@ -393,21 +397,39 @@ pub fn board_layout(sw: f32, sh: f32, s: f32) -> BoardLayout {
     let b = (34.0 * s).max(30.0);
     let tw = (58.0 * s).max(52.0);
     let th = (22.0 * s).max(20.0);
+
+    // 8 个关卡按钮：一行平铺。**高度带下限 18px**（手机要能点）→ 列表起点必须
+    // 从"按钮真实底部"往下推，不能用 `40*s` 这种写着好看的常数（第一版就压住了，
+    // 被 `board_level_chips_are_usable` 抓到）。
+    let lw = ((w - 24.0 * s) / 8.0 - 4.0 * s).max(22.0);
+    let lh = (20.0 * s).max(18.0);
+    let ly = y + 40.0 * s;
+    let mut levels = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 8];
+    for (i, sl) in levels.iter_mut().enumerate() {
+        *sl = (x + 12.0 * s + (lw + 4.0 * s) * i as f32, ly, lw, lh);
+    }
+    let list_top = ly + lh + 8.0 * s;
+
     BoardLayout {
         panel: (x, y, w, h),
         close: (x + w - b - 6.0 * s.max(0.9), y + 6.0 * s.max(0.9), b, b),
         tabs: [(x + 12.0 * s, y + 8.0 * s, tw, th), (x + 12.0 * s + tw + 6.0 * s, y + 8.0 * s, tw, th)],
+        levels,
         row_h: (18.0 * s).max(16.0),
-        rows_top: y + 56.0 * s,
+        rows_top: list_top,
+        list_top,
     }
 }
 
 /// 画排行榜。返回值：`None` = 继续开着；`Some(())` = 请求关闭；
 /// `Some(tab)` 用 `BoardHit` 表达（页签切换 vs 关闭）。
+#[derive(Debug)]
 pub(super) enum BoardHit {
     None,
     Close,
     Tab(u8),
+    /// 全区页签里点了「第 N 关」
+    Level(u8),
 }
 
 /// 点在哪：页签 or 关闭 or 面板内
@@ -415,6 +437,11 @@ pub fn board_hit(lay: &BoardLayout, p: (f32, f32)) -> BoardHit {
     for (i, t) in lay.tabs.iter().enumerate() {
         if p.0 >= t.0 && p.0 <= t.0 + t.2 && p.1 >= t.1 && p.1 <= t.1 + t.3 {
             return BoardHit::Tab(i as u8);
+        }
+    }
+    for (i, b) in lay.levels.iter().enumerate() {
+        if p.0 >= b.0 && p.0 <= b.0 + b.2 && p.1 >= b.1 && p.1 <= b.1 + b.3 {
+            return BoardHit::Level(i as u8 + 1);
         }
     }
     let (bx, by, bw, bh) = lay.close;
@@ -429,7 +456,14 @@ pub fn board_hit(lay: &BoardLayout, p: (f32, f32)) -> BoardHit {
 }
 
 /// 画排行榜（`tab`: 0=本机 1=全区；`remote`: 已取到的全区榜 TSV 文本）。
-pub(super) fn draw_board(ui: &mut Ui, g: &Game, lay: &BoardLayout, tab: u8, remote: &str) -> BoardHit {
+pub(super) fn draw_board(
+    ui: &mut Ui,
+    g: &Game,
+    lay: &BoardLayout,
+    tab: u8,
+    level: u8,
+    remote: &str,
+) -> BoardHit {
     let s = ui.s();
     let (sw, sh) = (screen_width(), screen_height());
     let (x, y, w, h) = lay.panel;
@@ -459,6 +493,27 @@ pub(super) fn draw_board(ui: &mut Ui, g: &Game, lay: &BoardLayout, tab: u8, remo
         ui.text(label, tx + (tw2 - lw) * 0.5, ty + th2 * 0.7, fs, theme::paper());
     }
 
+    // 全区页签：8 个关卡切换按钮（高亮当前查看的那一关）
+    if tab == 1 {
+        for (i, b) in lay.levels.iter().enumerate() {
+            let lv = i as u8 + 1;
+            let on = lv == level;
+            widgets::pixel_frame(
+                b.0,
+                b.1,
+                b.2,
+                b.3,
+                if on { theme::gold_dark() } else { theme::night() },
+                if on { theme::gold() } else { theme::ink() },
+                1.0 * s,
+            );
+            let label = format!("{lv}");
+            let fs = (10.0 * s).max(10.0);
+            let lw2 = ui.text_w(&label, fs);
+            ui.text(&label, b.0 + (b.2 - lw2) * 0.5, b.1 + b.3 * 0.72, fs, theme::paper());
+        }
+    }
+
     let max_rows = (((y + h - 18.0 * s) - lay.rows_top) / lay.row_h) as usize;
     if tab == 1 {
         // 全区：服务端 TSV → `board::parse_tsv`（纯函数，坏行自动跳过）
@@ -466,7 +521,7 @@ pub(super) fn draw_board(ui: &mut Ui, g: &Game, lay: &BoardLayout, tab: u8, remo
         let head = if rows.is_empty() {
             "暂无全区数据（没人上榜或网络不通）".to_string()
         } else {
-            format!("全区 {} 条 · 第 {}/8 关", rows.len(), g.current_level().id)
+            format!("第 {level} 关 · 全区 {} 条", rows.len())
         };
         ui.text(&head, x + 12.0 * s, lay.rows_top - 6.0 * s, 10.0 * s, theme::paper_dim());
         for (i, r) in rows.iter().take(max_rows).enumerate() {
@@ -474,7 +529,7 @@ pub(super) fn draw_board(ui: &mut Ui, g: &Game, lay: &BoardLayout, tab: u8, remo
             let line = crate::game::board::format_line(
                 i,
                 &crate::game::board::BoardEntry::new(
-                    g.current_level().id,
+                    level,
                     r.stars,
                     r.run_t,
                     r.kills,
@@ -628,6 +683,37 @@ mod hero_grid_tests {
             let arr = [c.r, c.g, c.b, c.a];
             assert!(!seen.contains(&arr), "第 {i} 个职业的衣服色与前几个重复");
             seen.push(arr);
+        }
+    }
+}
+
+#[cfg(test)]
+mod board_level_chips_tests {
+    use super::*;
+
+    /// 8 个关卡按钮：都在面板内、互不重叠、够大好点，且命中返回正确关卡号
+    #[test]
+    fn board_level_chips_are_usable() {
+        for (sw, sh, s) in [(414.0f32, 896.0f32, 0.6f32), (896.0, 414.0, 0.6), (1280.0, 813.0, 1.0)] {
+            let l = board_layout(sw, sh, s);
+            let (x, y, w, h) = l.panel;
+            for (i, b) in l.levels.iter().enumerate() {
+                assert!(b.2 >= 22.0 && b.3 >= 18.0, "{sw}x{sh} 关卡按钮 {i} 太小（{}×{}）", b.2, b.3);
+                assert!(b.0 >= x - 1e-3 && b.0 + b.2 <= x + w + 1e-3, "关卡按钮 {i} 横向越界");
+                assert!(b.1 >= y && b.1 + b.3 <= y + h, "关卡按钮 {i} 纵向越界");
+                for j in (i + 1)..8 {
+                    let c = l.levels[j];
+                    assert!(b.0 + b.2 <= c.0 + 1e-3, "关卡按钮 {i} 与 {j} 重叠");
+                }
+                // 中心命中 → 第 i+1 关
+                let mid = (b.0 + b.2 * 0.5, b.1 + b.3 * 0.5);
+                match board_hit(&l, mid) {
+                    BoardHit::Level(lv) => assert_eq!(lv, i as u8 + 1, "第 {i} 个按钮应命中第 {} 关", i + 1),
+                    other => panic!("关卡按钮 {i} 命中了别的：{other:?}"),
+                }
+            }
+            // 列表起点必须在关卡按钮下面（别压住）
+            assert!(l.list_top > l.levels[0].1 + l.levels[0].3, "列表起点压到关卡按钮");
         }
     }
 }
