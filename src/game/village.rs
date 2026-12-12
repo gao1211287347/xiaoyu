@@ -392,7 +392,12 @@ impl Game {
     /// 所有 `gold += n` 都必须走这里（击杀 / 掉落拾取 / 宝箱 / 任务 / 成就），否则会出现
     /// "面板写着 +15% 但某条路径没乘"的裂缝。**只乘金币**：经验与魂晶一个字都不碰。
     pub fn add_gold(&mut self, base: u32) -> u32 {
-        let got = self.village.gold_gain(base);
+        // 顺序：村庄猎人小屋加成 → 装备词条「金币加成」（两者都是乘算，先小后大不影响结果）
+        let mut got = self.village.gold_gain(base);
+        let affix = self.player.gear_affixes().gold_gain;
+        if affix > 0.0 {
+            got = ((got as f32) * (1.0 + affix)).round() as u32;
+        }
         self.player.gold = self.player.gold.saturating_add(got);
         got
     }

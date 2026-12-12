@@ -311,7 +311,7 @@ impl Player {
 
     /// **只读派生**：含商店「灵泉」的真实最大灵力（满级 ×1.50）。
     pub fn mp_max_eff(&self) -> f32 {
-        self.mp_max * (1.0 + shop::total_mp_pct(&self.shop))
+        self.mp_max * (1.0 + shop::total_mp_pct(&self.shop)) * (1.0 + self.gear_affixes().mp_max)
     }
 
     /// 三件已穿装备的词条汇总（定长遍历，零分配，可每帧调用）
@@ -328,12 +328,18 @@ impl Player {
                     AffixKind::Cd => a.cd += af.value,
                     AffixKind::KillHeal => a.kill_heal += af.value,
                     AffixKind::BossDmg => a.boss_dmg += af.value,
+                    AffixKind::XpGain => a.xp_gain += af.value,
+                    AffixKind::GoldGain => a.gold_gain += af.value,
+                    AffixKind::MpMax => a.mp_max += af.value,
                 }
             }
         }
         // 上限：冷却缩减最多 45%，暴击率最多 +45%，避免词条堆到无敌
         a.cd = a.cd.min(0.45);
         a.crit = a.crit.min(0.45);
+        a.xp_gain = a.xp_gain.min(0.60);
+        a.gold_gain = a.gold_gain.min(0.80);
+        a.mp_max = a.mp_max.min(0.60);
         a
     }
 
@@ -681,6 +687,9 @@ pub fn affix_kind_index(k: AffixKind) -> u8 {
         AffixKind::Cd => 5,
         AffixKind::KillHeal => 6,
         AffixKind::BossDmg => 7,
+        AffixKind::XpGain => 8,
+        AffixKind::GoldGain => 9,
+        AffixKind::MpMax => 10,
     }
 }
 
@@ -708,10 +717,17 @@ pub enum AffixKind {
     KillHeal,
     /// 对 BOSS 伤害 +%
     BossDmg,
+    // ---- 2026-12-13 追加（**只在末尾追加**：存档码 = 池子下标，老档不受影响）----
+    /// 经验 +%（乘算）
+    XpGain,
+    /// 金币 +%（乘算）
+    GoldGain,
+    /// 灵力上限 +%（乘算）
+    MpMax,
 }
 
 /// 词条池（生成时用下标洗牌，保证同一件装备不出重复词条）
-pub const AFFIX_POOL: [AffixKind; 8] = [
+pub const AFFIX_POOL: [AffixKind; 11] = [
     AffixKind::Atk,
     AffixKind::Hp,
     AffixKind::Speed,
@@ -720,6 +736,9 @@ pub const AFFIX_POOL: [AffixKind; 8] = [
     AffixKind::Cd,
     AffixKind::KillHeal,
     AffixKind::BossDmg,
+    AffixKind::XpGain,
+    AffixKind::GoldGain,
+    AffixKind::MpMax,
 ];
 
 impl AffixKind {
@@ -734,6 +753,9 @@ impl AffixKind {
             AffixKind::Cd => "冷却缩减",
             AffixKind::KillHeal => "击杀回血",
             AffixKind::BossDmg => "对BOSS伤害",
+            AffixKind::XpGain => "经验加成",
+            AffixKind::GoldGain => "金币加成",
+            AffixKind::MpMax => "灵力上限",
         }
     }
     /// 短标签（探针/紧凑显示用）
@@ -747,13 +769,23 @@ impl AffixKind {
             AffixKind::Cd => "cdr",
             AffixKind::KillHeal => "heal",
             AffixKind::BossDmg => "boss",
+            AffixKind::XpGain => "xp",
+            AffixKind::GoldGain => "gold",
+            AffixKind::MpMax => "mp",
         }
     }
     /// 是否百分比词条（显示用）
     pub fn is_pct(self) -> bool {
         matches!(
             self,
-            AffixKind::Speed | AffixKind::Crit | AffixKind::CritDmg | AffixKind::Cd | AffixKind::BossDmg
+            AffixKind::Speed
+                | AffixKind::Crit
+                | AffixKind::CritDmg
+                | AffixKind::Cd
+                | AffixKind::BossDmg
+                | AffixKind::XpGain
+                | AffixKind::GoldGain
+                | AffixKind::MpMax
         )
     }
     /// 品质缩放后的基准值（scale 见 [`quality_affix_count`] / [`quality_scale`]）
@@ -767,6 +799,10 @@ impl AffixKind {
             AffixKind::Cd => 0.050,
             AffixKind::KillHeal => 2.4,
             AffixKind::BossDmg => 0.080,
+            // 三项新词条都按"百分比"给基准（品质缩放后普通也有感）
+            AffixKind::XpGain => 0.080,
+            AffixKind::GoldGain => 0.100,
+            AffixKind::MpMax => 0.090,
         }
     }
 }
@@ -852,6 +888,12 @@ pub struct AffixSum {
     pub cd: f32,
     /// 击杀回血 +N
     pub kill_heal: f32,
+    /// 经验 +%（0.08 = +8%）
+    pub xp_gain: f32,
+    /// 金币 +%（0.10 = +10%）
+    pub gold_gain: f32,
+    /// 灵力上限 +%（0.09 = +9%）
+    pub mp_max: f32,
     /// 对 BOSS 伤害 +%
     pub boss_dmg: f32,
 }
@@ -4132,7 +4174,8 @@ impl Game {
     }
 
     pub(crate) fn add_xp(&mut self, amount: f32) {
-        self.player.xp += amount;
+        // 词条「经验加成」真生效（乘在入账前，不是只显示）
+        self.player.xp += amount * (1.0 + self.player.gear_affixes().xp_gain);
         let mut guard = 0;
         while self.player.xp >= self.player.xp_need() && guard < 8 {
             guard += 1;
@@ -6180,5 +6223,71 @@ mod auto_walk_tests {
         // 取消
         g.cancel_auto_walk();
         assert!(g.auto_go.is_none(), "取消后必须清空");
+    }
+}
+
+#[cfg(test)]
+mod affix_pool_tests {
+    use super::*;
+
+    /// 池子与存档码必须一一对应、且**只在末尾追加**（老存档码不许位移）
+    #[test]
+    fn affix_pool_indices_are_stable_and_complete() {
+        for (i, k) in AFFIX_POOL.iter().enumerate() {
+            assert_eq!(affix_kind_index(*k), i as u8, "第 {i} 个词条的下标漂了");
+            assert_eq!(affix_kind_from_index(i as u8), *k, "下标 {i} 反查失败");
+        }
+        // 老八种的码必须还是 0..=7（这是"不动老档"的硬条件）
+        assert_eq!(affix_kind_index(AffixKind::Atk), 0);
+        assert_eq!(affix_kind_index(AffixKind::Hp), 1);
+        assert_eq!(affix_kind_index(AffixKind::BossDmg), 7);
+        // 新增三种在末尾
+        assert_eq!(affix_kind_index(AffixKind::XpGain), 8);
+        assert_eq!(affix_kind_index(AffixKind::GoldGain), 9);
+        assert_eq!(affix_kind_index(AffixKind::MpMax), 10);
+        // 每种都有名字/短标签，且互不重复（面板与探针都靠它）
+        let mut names = Vec::new();
+        let mut shorts = Vec::new();
+        for k in AFFIX_POOL.iter() {
+            assert!(!k.name().is_empty() && !k.short().is_empty());
+            assert!(!names.contains(&k.name()), "名字重复：{}", k.name());
+            assert!(!shorts.contains(&k.short()), "短标签重复：{}", k.short());
+            names.push(k.name());
+            shorts.push(k.short());
+            // 基准值必须为正（0 就是"这词条没意义"）
+            assert!(k.base_value() > 0.0, "{} 的基准值必须 > 0", k.name());
+        }
+    }
+
+    /// 词条真的进派生量（不是只显示）：灵力上限/经验/金币三条都要有可见效果
+    #[test]
+    fn new_affixes_actually_apply() {
+        let mut g = Game::new(0x5EED_2026);
+        let base_mp = g.player.mp_max_eff();
+        g.player.eq_weapon = Some(Item {
+            kind: ItemKind::Weapon,
+            quality: 2,
+            power: 10.0,
+            name: "测试剑".to_string(),
+            affixes: [
+                Some(Affix { kind: AffixKind::MpMax, value: 0.20 }),
+                Some(Affix { kind: AffixKind::XpGain, value: 0.50 }),
+                Some(Affix { kind: AffixKind::GoldGain, value: 0.50 }),
+            ],
+        });
+        assert!(
+            g.player.mp_max_eff() > base_mp * 1.15,
+            "灵力上限词条没生效：{base_mp} → {}",
+            g.player.mp_max_eff()
+        );
+        // 经验：+50% 后入账的 xp 应约等于 1.5 倍（升级会扣 xp，所以用小值避免升级）
+        g.player.level = 1;
+        g.player.xp = 0.0;
+        g.add_xp(10.0);
+        assert!((g.player.xp - 15.0).abs() < 0.01, "经验词条没生效：{}", g.player.xp);
+        // 金币：+50% 后 base=100 应得 150（村庄 0 级不加成）
+        g.player.gold = 0;
+        let got = g.add_gold(100);
+        assert_eq!(got, 150, "金币词条没生效：{got}");
     }
 }
