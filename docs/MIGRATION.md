@@ -1,7 +1,7 @@
 # 迁移交接书 · 小雨世界（xsj）
 
 > 用途：把本会话的全部上下文压缩进这一个文件。**新会话先读这里，再读 `HANDOFF.md` 第 0 节与 `TODO.md`。**
-> 生成时间：2026-12-09（迁移会话）｜**最近更新：2026-12-11 00:13（洞内渲染三批 + 首通魂晶 + 关卡节奏修正已上线，见 §0 / §5.1）**
+> 生成时间：2026-12-09（迁移会话）｜**最近更新：2026-12-11 22:51（+ 手机端七颗按钮点不动已修复：DOM 坐标桥，见 §3.3）**
 
 ---
 
@@ -9,8 +9,8 @@
 
 - **项目**：`/root/workspace/xsj` — Rust + macroquad 0.4.16 → wasm32 的 2D 俯视像素 ARPG《小雨世界》，从 3D 体素世界渲染而来。
 - **线上**：https://iqiv.cn/sj/ · 部署在 `ascv.cn` 的 `/www/wwwroot/ascv.cn/sj`。
-- **当前线上 build**：`1211-001315-bbab031`（wasm 3101077B，md5 d7acf8d7f8f9，**本地=线上=留痕，FRESH**）。
-- **测试**：`cargo test --release` → **332 passed**；真 warning **5**（基线）；native/wasm32 双 0 error；`verify-page.sh` 99/99；`stress.sh` **PASS**。
+- **当前线上 build**：`1212-212147-833ab8d`（wasm 3136976B，md5 71888e9a58e4，**本地=线上=留痕，FRESH**）。
+- **测试**：`cargo test --release` → **355 passed**；真 warning **5**（基线）；native/wasm32 双 0 error；`verify-page.sh` 99/99；`stress.sh` **PASS**。
 - **规模**：41 个 `.rs` 文件 / 约 5.5 万行；git **44 提交**（2026-12-07 首次建仓）。
 - **最近一批（12-11）**：①洞内装饰**逐格化**（钟乳石/水洼/碎石/苔藓画在暗腔上，`decor_mark` 纯函数 + `[holes] deco=N`）②**关卡节奏修正**（par 原本数学不可达：可持续击杀率 1.05~2.73/s vs 要求 3.0~4.83/s → 波次 6.0→2.2s 改 2.4→1.1s、波量 4~8 改 6~10、杀数表 ÷1.5）。
 - **更早（12-10）**：洞内渲染**两批已完结** —— ①坑内从「两块纯色矩形」变成 `pit_bands()` 产出的深度层次 ②洞腔足迹（5/7/9 见方）用 `chamber_tiles()/chamber_cell()` 投影成**半透明暗腔**（用户点头的视觉决策）。新增像素尺子 `scripts/pit-ab.sh`。
@@ -147,8 +147,15 @@ bash scripts/stress.sh                      # 长跑门禁，VERDICT 必须 PASS
 9. **奖励可视性 > 剧情**：首杀 BOSS 的横幅必须写奖励（`boss_award_matches_banner` 就钉这个），剧情走 log。
 10. **"编译绿 + 单测绿 + 看着像有变化" 也可以是假生效**：只在近黑（7/255）上乘系数，同机位像素 A/B 的 max delta 只有 **14/255**，肉眼等于没改。**把"看得见"写成阈值断言**（12-10：受光带 ≥40/255、台阶边 ≥20/255），否则整批白做。
 11. **整屏像素 A/B 在本项目永远不可用**：HUD/云影/精灵动画让"同代码连拍两次"整屏差 **163190 像素**。有效口径 = **同区域 + 与噪声掩膜求差**（12-10：噪声 678 px / 改动 842 px / 交集 0）。
-12. **"数值手感"里有能先算死的部分**：`par` 能不能达到，用"可持续击杀率 = 波均只数 ÷ 波间隔"就能证伪 —— 旧值一算 8 关全是 2.6~3.9 倍缺口（第 3 星是不可能成就）。**先证伪再调参**，别等真机手感反馈。
-13. **核心文件有门禁就可以改**（`render2d.rs` 有 5 条不变量 + `ground_tile_of` 唯一真源），没门禁的地方才要怕。
+12. **注释里的"量级"必须先算一遍再用**：本项目已三次"注释与代码真值差一个数量级"
+    （一关魂晶 39~101 vs 注释 100；par 可达性；一关金币 1700~4300 vs 注释 150~250）。
+13. **压测/巡检别测错对象**：`stress.sh` 曾全程停在**菜单**（世界时停）测 fps（26~38），
+    真关卡 llvmpipe 只有 7~13 → fps **只报数不判线**；真机走 `device-fps.sh` / `?diag=1`。
+14. **`curl` 的 `ttfb` 是从发起算起的绝对值**：判"服务端慢不慢"看 **ttfb 与 conn/tls 的差**（或 `dns=`）。
+15. **`re.sub(..., flags=re.S)` 清注释会吃掉整段代码**（吃了子代理 670 行测试）：
+    清注释用精确字符串 + 先 `git diff --stat` 看行数。
+16. **"数值手感"里有能先算死的部分**：`par` 能不能达到，用"可持续击杀率 = 波均只数 ÷ 波间隔"就能证伪 —— 旧值一算 8 关全是 2.6~3.9 倍缺口（第 3 星是不可能成就）。**先证伪再调参**，别等真机手感反馈。
+17. **核心文件有门禁就可以改**（`render2d.rs` 有 5 条不变量 + `ground_tile_of` 唯一真源），没门禁的地方才要怕。
 
 ---
 
@@ -161,6 +168,8 @@ src/game/run.rs         一局：段推进/结算写星级/开场+过关旁白
 src/game/skills.rs      12 技能表 + 解锁三条件 + 编解码
 src/game/levels.rs      8 关表 + 星级 + 解锁链
 src/game/quest.rs       8 步主线 + 奖励表
+src/game/board.rs       ★ 成绩榜（排序/裁剪/汇总/一行/编解码，纯逻辑 10 单测）；`Game.board` 会话内
+src/game/shop.rs        三类商店数据（强化/装备铺/补给 5 条）+ 定价公式（2026-12-12 实测重定价）
 src/game/shop.rs        魂晶强化 / 装备铺 / 局内补给（三处价格表）
 src/game/dialogue.rs    ★ 所有文案唯一源（旁白/结局/小传/NPC 台词/GUIDE_LINES）
 src/game/siege.rs       塔防
@@ -171,8 +180,11 @@ src/render2d.rs         ★ 渲染（ground_tile_of 唯一真源 / draw_holes / 
 src/gfx/mod.rs          ★ FS_COMPOSITE + bloom + u_glow
 src/ui/mod.rs           ★ HUD 总装（三处穷尽 match 的 UiCmd 侧 / 13+ 个面板挂载）
 src/ui/*.rs             各面板（bag/levels_panel/skill_panel/shop_panel/quest/village_panel/siege_*）
+src/ui/lobby.rs         ★ 主页面/大厅（开局默认开、世界时停、五键）+ 排行榜面板（board_layout/draw_board）
+src/input.rs            触控桥：9 个固定热区 + **DOM 坐标桥**（`tap_point`，帧内粘性）
 src/world/gen.rs        世界生成 + 洞穴（含洞内装饰数据层）
 web/index.html          ★ 加载流程 + __xsjSfx（音效/哔哔啵啵）+ 摇杆热区
+                        + `#tap-layer` DOM 坐标层（手机点 canvas 按钮靠它）+ `?diag=1` 含 `tap seq=`
 scripts/deploy.sh       ★ 部署（含单测门禁）
 scripts/pit-ab.sh        ★ 洞口渲染像素尺子（固定机位 + 噪声地板 + cmp 判据）
 scripts/check-deploy-freshness.sh / stress.sh / verify-page.sh
@@ -186,12 +198,17 @@ ROADMAP.md / CONTRACT.md 路线图 / 硬约定
 
 ---
 
-## 8. 新会话开工清单
+## 8. 新会话开工清单（2026-12-12 更新）
 
-1. `cd /root/workspace/xsj && export PATH=$HOME/.cargo/bin:$PATH && cargo test --release | tail -2` → 应 **322 passed**
+1. `cd /root/workspace/xsj && export PATH=$HOME/.cargo/bin:$PATH && cargo test --release | tail -2` → 应 **355 passed**
 2. `bash scripts/check-deploy-freshness.sh` → 应 **FRESH**
-3. 读 `TODO.md` 的「★ 只等用户的三件」与 `HANDOFF.md` 第 0 节
-4. 要动代码：**先 `git log --oneline | head`** 看最新提交，再决定派活还是自己写
-5. 要改数值：**先问用户那三个数**（没有它任何调参都是猜）
-6. 部署一律走 `bash scripts/deploy.sh`（它会跑单测门禁 + verify-page），**不要手搓 rsync**
-7. 动洞口渲染：**先用 `bash scripts/pit-ab.sh afloor` 量噪声地板**，改完 `bash scripts/pit-ab.sh cmp 改前.png 改后.png`（判据 `>0 且 ≥40/255`）。**别拿整屏 diff 当证据**（§6.11）
+3. 读 `TODO.md` 的「★ 2026-12-12 夜·内容批总结」（今晚九件交付 / 三处指标误判 / 一次事故）与「★ 待用户回答（攒批，每条带我的建议）」
+4. 要动代码：先 `git log --oneline | head`；**工作树可能有 20 项未提交**（等用户点头）—— 别 `git checkout` 别人的文件，要撤销只做**精确反向编辑**
+5. 部署一律 `bash scripts/deploy.sh`（内含单测门禁 + verify-page），**不要手搓 rsync**
+6. 巡检测延迟：`curl --resolve iqiv.cn:443:<deploy-host> …`（**绕开本机 DNS**）；DNS 单独用 `getent hosts iqiv.cn` 看（`dsh-app` 会把 `/etc/resolv.conf` 改回"路由器优先"，>1s 就重写成 223.5.5.5 那条）
+7. 测 HUD 按钮/任何"关卡内"画面：**必须带 `XSJ_NO_LOBBY=1`** —— 开局默认停在**大厅**，大厅会先把点击吃掉
+8. 手机点不动类问题：先看 `?diag=1` 里的 `tap seq=` 是否随点击 +1（不动 = DOM 侧；会动但没反应 = Rust 命中/遮挡）
+9. 部署后/巡检时跑 **`bash scripts/live-smoke.sh`**（7 条）：线上 HTML 里 `#glcanvas` / **`#tap-layer`** / `xsj_tap_seq` / `#touch` / miniquad 插件 / `tap seq=` 是否都在，外加线上 wasm 与本地 md5 一致。**它抓的是"门禁全绿但线上少了个关键前端标识"那类事故**（2026-12-12 手机按钮修复就是这么坏的）。
+10. 长跑压测 `bash scripts/stress.sh`：**fps 只报数不判线**（llvmpipe 无意义），真机 fps 走 `device-fps.sh` / `?diag=1`
+11. 改洞口渲染：先 `bash scripts/pit-ab.sh afloor` 量噪声地板，改完 `cmp 改前.png 改后.png`（判据 `>0 且 ≥40/255`）；**别拿整屏 diff 当证据**（§6.11）
+12. 改注释/文档里的数字：**整行精确匹配替换**，别用 `re.sub` 跨行（今晚两次被正则咬：吃掉 670 行测试、吃掉 HANDOFF 首行）
