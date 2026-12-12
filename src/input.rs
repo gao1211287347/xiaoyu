@@ -15,6 +15,12 @@ extern "C" {
     /// 坐标桥：`(x, y)` 是这一次 pointerdown 的 client 坐标；`seq` 每点一次 +1。
     /// 用 seq 而不是「按住位」判定，是为了让按住不重复触发（一次性语义）。
     fn xsj_tap_x() -> f32;
+    /// 全区榜：提交一次成绩（数值参数，JSON 在 JS 侧拼；不阻塞游戏）
+    fn xsj_board_submit(level: u32, stars: u32, run_t_x10: u32, kills: u32, combo: u32);
+    /// 全区榜：请求第 `level` 关的前 20 名（异步，结果由 `xsj_board_read` 取）
+    fn xsj_board_fetch(level: u32);
+    /// 全区榜：把已拿到的 JSON 复制进 wasm 内存，返回实际字节数（可能 > cap）
+    fn xsj_board_read(ptr: *mut u8, cap: usize) -> usize;
     fn xsj_tap_y() -> f32;
     fn xsj_tap_seq() -> u32;
     fn xsj_stick_x() -> f32;
@@ -172,6 +178,49 @@ pub struct TouchInput {
     pub is_touch: bool,
     /// 摇杆轴：x 右为正，y 下为正（与屏幕一致）
     pub axis: Vec2,
+}
+
+/// 提交一条成绩到全区榜（**失败静默**：网络/接口问题不许影响游戏）。
+pub fn board_submit(level: u8, stars: u8, run_t: f32, kills: u32, combo: u32) {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        let t10 = (run_t * 10.0).round().clamp(0.0, 3.6e6) as u32;
+        xsj_board_submit(level as u32, stars as u32, t10, kills, combo);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (level, stars, run_t, kills, combo);
+    }
+}
+
+/// 请求全区榜第 `level` 关前 20 名（异步；用 `board_read` 取结果）。
+pub fn board_fetch(level: u8) {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        xsj_board_fetch(level as u32);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = level;
+    }
+}
+
+/// 取全区榜 JSON（`[{"name":…,"stars":…,"run_t":…,"kills":…,"combo":…}]`）。
+/// 拿不到就给 `"[]"`（面板显示"暂无全区数据"，不许崩）。
+pub fn board_read() -> String {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        let mut buf = vec![0u8; 8192];
+        let n = xsj_board_read(buf.as_mut_ptr(), buf.len());
+        let n = n.min(buf.len());
+        buf.truncate(n);
+        String::from_utf8(buf).unwrap_or_else(|_| "[]".to_string())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // native 没有桥：给空榜（本地开发/单测不该依赖网络）
+        "[]".to_string()
+    }
 }
 
 /// 本帧是否有一次**新的点击**（坐标桥）。`None` = 这一帧没有新点击。

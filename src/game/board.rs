@@ -310,6 +310,24 @@ pub fn level_name(level: u8) -> &'static str {
 
 #[cfg(test)]
 mod board_tests {
+
+    /// 全区榜 TSV：好行要解析出来，坏行必须跳过而不是 panic
+    #[test]
+    fn parse_tsv_accepts_good_and_skips_bad() {
+        // 好行 2 条 + 坏行 3 条（缺字段 / 字段不是数字 / 用时是 NaN）
+        let s = "阿岚\t3\t61.5\t180\t44\n\n无名旅人\t1\t9.0\t120\nX\t9\t2\t3\t4\nY\tabc\t1\t2\t3\nZ\t2\tNaN\t1\t1\n";
+        let rows = super::parse_tsv(s);
+        assert_eq!(rows.len(), 2, "只有两条是好行：{rows:?}");
+        assert_eq!(rows[0].name, "阿岚");
+        assert_eq!(rows[0].stars, 3);
+        assert!((rows[0].run_t - 61.5).abs() < 1e-3);
+        assert_eq!(rows[1].name, "X");
+        // 空串 / 换行 → 空表，不 panic
+        assert!(super::parse_tsv("").is_empty());
+        assert!(super::parse_tsv("\n\n").is_empty());
+        // 星级越界要夹到 0..=3（上面 X 行 stars=9 → 3）
+        assert_eq!(rows[1].stars, 3, "星级 9 必须夹到 3");
+    }
     use super::*;
 
     /// 造一条成绩的简写（参数顺序 = 结构体字段顺序）
@@ -531,4 +549,56 @@ mod board_tests {
         assert_eq!(level_name(0), "未知关卡", "越界不许 panic");
         assert_eq!(level_name(99), "未知关卡");
     }
+}
+
+// ---------------------------------------------------------------- 全区榜（服务端 TSV）
+
+/// 全区榜一行（服务端 `board.php?fmt=tsv` 的格式：`名字\t星级\t用时\t击杀\t连杀`）
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteRow {
+    pub name: String,
+    pub stars: u8,
+    pub run_t: f32,
+    pub kills: u32,
+    pub combo: u32,
+}
+
+/// 解析全区榜 TSV（**纯函数**，单测可喂）。
+///
+/// 为什么是 TSV 不是 JSON：客户端没有 serde，为一张榜引 JSON 解析不值得；
+/// 服务端写入时已清掉名字里的控制字符（含 `\t`），所以按制表符切是安全的。
+///
+/// 容错：空行跳过；字段数不足 5 跳过；数字解析失败跳过；星级夹到 0..=3；
+/// 用时非有限值跳过。**任何坏行都不许 panic、也不许让整张榜消失。**
+pub fn parse_tsv(s: &str) -> Vec<RemoteRow> {
+    let mut out = Vec::new();
+    for line in s.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() < 5 {
+            continue;
+        }
+        let (Ok(stars), Ok(run_t), Ok(kills), Ok(combo)) = (
+            f[1].trim().parse::<i32>(),
+            f[2].trim().parse::<f32>(),
+            f[3].trim().parse::<u32>(),
+            f[4].trim().parse::<u32>(),
+        ) else {
+            continue;
+        };
+        if !run_t.is_finite() || run_t < 0.0 {
+            continue;
+        }
+        out.push(RemoteRow {
+            name: f[0].to_string(),
+            stars: stars.clamp(0, 3) as u8,
+            run_t,
+            kills,
+            combo,
+        });
+    }
+    out
 }

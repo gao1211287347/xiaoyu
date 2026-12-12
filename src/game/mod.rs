@@ -3479,6 +3479,8 @@ impl Game {
         // 会话内数据（不进存档），所以"榜"是本次开机以来的战绩。
         let entry = board::BoardEntry::new(level, self.stars[i], run_t, self.run.kills, self.combo_max);
         board::top_n(&mut self.board, entry, 12);
+        // 全区榜上报（wasm 侧才真发，native 是 no-op；失败静默，绝不影响游戏）
+        crate::input::board_submit(level, self.stars[i], run_t, self.run.kills, self.combo_max);
         cur
     }
 

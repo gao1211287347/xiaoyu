@@ -686,6 +686,45 @@ window.__xsjHzMaxMs = 0;   // 窗口内**最大**间隔（ms）—— 用于区�
              | (S.sk2 ? 16 : 0) | (S.sk3 ? 32 : 0) | (S.sk4 ? 64 : 0)
              | (S.stats ? 128 : 0) | (S.map ? 256 : 0);
       };
+      // ---- 全区排行榜（2026-12-12）：Rust 只传数值，JSON/fetch 全在 JS 侧 ----
+      // 结果放 window.__xsjBoard（JSON 字符串），Rust 用 xsj_board_read 复制出去。
+      io.env.xsj_board_submit = function (level, stars, run_t_x10, kills, combo) {
+        try {
+          window.__xsjBoardLast = null;
+          var tok = '';
+          try { tok = localStorage.getItem('xsj_token') || ''; } catch (e) {}
+          var body = JSON.stringify({
+            level: level | 0, stars: stars | 0,
+            run_t: (run_t_x10 | 0) / 10, kills: kills | 0, combo: combo | 0
+          });
+          fetch('/sj/api/board.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Token': tok },
+            body: body
+          }).then(function (r) { return r.json(); })
+            .then(function (j) { window.__xsjBoardLast = j; })
+            .catch(function () { window.__xsjBoardLast = { ok: false, err: 'NET' }; });
+        } catch (e) { window.__xsjBoardLast = { ok: false, err: 'JS' }; }
+      };
+      io.env.xsj_board_fetch = function (level) {
+        try {
+          window.__xsjBoard = '';
+          fetch('/sj/api/board.php?fmt=tsv&level=' + (level | 0) + '&n=20')
+            .then(function (r) { return r.text(); })
+            .then(function (t) { window.__xsjBoard = t || ''; })
+            .catch(function () { window.__xsjBoard = ''; });
+        } catch (e) { window.__xsjBoard = ''; }
+      };
+      io.env.xsj_board_read = function (ptr, cap) {
+        // 与 `xsj_choice_read` 同一套：写进 wasm 线性内存，返回**实际字节数**（可大于 cap）
+        try {
+          var v = window.__xsjBoard || '[]';
+          var enc = new TextEncoder().encode(v);
+          var n = Math.min(cap | 0, enc.length);
+          new Uint8Array(wasm_memory.buffer, ptr | 0, n).set(enc.subarray(0, n));
+          return enc.length;
+        } catch (e) { return 0; }
+      };
       io.env.xsj_tap_x = function () { var S = window.__xsj; return S ? (S.tapx || 0) : -1; };
       io.env.xsj_tap_y = function () { var S = window.__xsj; return S ? (S.tapy || 0) : -1; };
       io.env.xsj_tap_seq = function () { var S = window.__xsj; return S ? (S.tapseq >>> 0) : 0; };

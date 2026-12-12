@@ -378,6 +378,8 @@ mod lobby_tests {
 pub struct BoardLayout {
     pub panel: (f32, f32, f32, f32),
     pub close: (f32, f32, f32, f32),
+    /// 两个页签按钮：(本机, 全区)
+    pub tabs: [(f32, f32, f32, f32); 2],
     /// 行高（行数由数据决定）
     pub row_h: f32,
     /// 第一行的 y
@@ -389,16 +391,45 @@ pub fn board_layout(sw: f32, sh: f32, s: f32) -> BoardLayout {
     let h = (sh * 0.72).min(700.0 * s).min(sh - 16.0);
     let (x, y) = ((sw - w) * 0.5, (sh - h) * 0.5);
     let b = (34.0 * s).max(30.0);
+    let tw = (58.0 * s).max(52.0);
+    let th = (22.0 * s).max(20.0);
     BoardLayout {
         panel: (x, y, w, h),
         close: (x + w - b - 6.0 * s.max(0.9), y + 6.0 * s.max(0.9), b, b),
+        tabs: [(x + 12.0 * s, y + 8.0 * s, tw, th), (x + 12.0 * s + tw + 6.0 * s, y + 8.0 * s, tw, th)],
         row_h: (18.0 * s).max(16.0),
-        rows_top: y + 44.0 * s,
+        rows_top: y + 56.0 * s,
     }
 }
 
-/// 画排行榜。返回 true 表示"这一帧请求关闭"。
-pub(super) fn draw_board(ui: &mut Ui, g: &Game, lay: &BoardLayout) -> bool {
+/// 画排行榜。返回值：`None` = 继续开着；`Some(())` = 请求关闭；
+/// `Some(tab)` 用 `BoardHit` 表达（页签切换 vs 关闭）。
+pub(super) enum BoardHit {
+    None,
+    Close,
+    Tab(u8),
+}
+
+/// 点在哪：页签 or 关闭 or 面板内
+pub fn board_hit(lay: &BoardLayout, p: (f32, f32)) -> BoardHit {
+    for (i, t) in lay.tabs.iter().enumerate() {
+        if p.0 >= t.0 && p.0 <= t.0 + t.2 && p.1 >= t.1 && p.1 <= t.1 + t.3 {
+            return BoardHit::Tab(i as u8);
+        }
+    }
+    let (bx, by, bw, bh) = lay.close;
+    let (x, y, w, h) = lay.panel;
+    let in_close = p.0 >= bx && p.0 <= bx + bw && p.1 >= by && p.1 <= by + bh;
+    let in_panel = p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h;
+    if in_close || !in_panel {
+        BoardHit::Close
+    } else {
+        BoardHit::None
+    }
+}
+
+/// 画排行榜（`tab`: 0=本机 1=全区；`remote`: 已取到的全区榜 TSV 文本）。
+pub(super) fn draw_board(ui: &mut Ui, g: &Game, lay: &BoardLayout, tab: u8, remote: &str) -> BoardHit {
     let s = ui.s();
     let (sw, sh) = (screen_width(), screen_height());
     let (x, y, w, h) = lay.panel;
@@ -406,27 +437,76 @@ pub(super) fn draw_board(ui: &mut Ui, g: &Game, lay: &BoardLayout) -> bool {
     widgets::pixel_frame(x, y, w, h, theme::night(), theme::gold_dark(), 2.0 * s);
     widgets::corner_marks(x, y, w, h, theme::gold(), 16.0 * s);
 
-    let title = "排行榜 · 本机";
+    let title = if tab == 1 { "排行榜 · 全区" } else { "排行榜 · 本机" };
     let tw = ui.text_w(title, 16.0 * s);
-    ui.text(title, x + (w - tw) * 0.5, y + 28.0 * s, 16.0 * s, theme::gold());
+    ui.text(title, x + (w - tw) * 0.5, y + 24.0 * s, 16.0 * s, theme::gold());
 
-    let (tot, fastest, kills) = crate::game::board::summarize(&g.board);
-    let head = if g.board.is_empty() {
-        "还没有战绩 —— 去打一关".to_string()
-    } else {
-        format!("共 {} 条 · 总星 {tot} · 最快 {} · 总击杀 {kills}", g.board.len(), fmt_t(fastest))
-    };
-    ui.text(&head, x + 12.0 * s, lay.rows_top - 6.0 * s, 10.0 * s, theme::paper_dim());
+    // 两个页签（选中态金边）
+    for (i, label) in ["本机", "全区"].iter().enumerate() {
+        let (tx, ty, tw2, th2) = lay.tabs[i];
+        let on = i as u8 == tab;
+        widgets::pixel_frame(
+            tx,
+            ty,
+            tw2,
+            th2,
+            if on { theme::gold_dark() } else { theme::night() },
+            if on { theme::gold() } else { theme::ink() },
+            1.2 * s,
+        );
+        let fs = (10.0 * s).max(10.0);
+        let lw = ui.text_w(label, fs);
+        ui.text(label, tx + (tw2 - lw) * 0.5, ty + th2 * 0.7, fs, theme::paper());
+    }
 
-    let ranked = crate::game::board::rank(&g.board);
     let max_rows = (((y + h - 18.0 * s) - lay.rows_top) / lay.row_h) as usize;
-    for (i, e) in ranked.iter().take(max_rows).enumerate() {
-        let ry = lay.rows_top + lay.row_h * (i as f32 + 1.0);
-        let line = crate::game::board::format_line(i, e);
-        let col = if i == 0 { theme::gold() } else { theme::paper_dim() };
-        ui.text(&line, x + 14.0 * s, ry, 10.0 * s, col);
-        if i + 1 < max_rows {
-            draw_rectangle(x + 12.0 * s, ry + 4.0 * s, w - 24.0 * s, 1.0, Color::new(0.3, 0.28, 0.24, 0.5));
+    if tab == 1 {
+        // 全区：服务端 TSV → `board::parse_tsv`（纯函数，坏行自动跳过）
+        let rows = crate::game::board::parse_tsv(remote);
+        let head = if rows.is_empty() {
+            "暂无全区数据（没人上榜或网络不通）".to_string()
+        } else {
+            format!("全区 {} 条 · 第 {}/8 关", rows.len(), g.current_level().id)
+        };
+        ui.text(&head, x + 12.0 * s, lay.rows_top - 6.0 * s, 10.0 * s, theme::paper_dim());
+        for (i, r) in rows.iter().take(max_rows).enumerate() {
+            let ry = lay.rows_top + lay.row_h * (i as f32 + 1.0);
+            let line = crate::game::board::format_line(
+                i,
+                &crate::game::board::BoardEntry::new(
+                    g.current_level().id,
+                    r.stars,
+                    r.run_t,
+                    r.kills,
+                    r.combo,
+                ),
+            );
+            // 名字放在最前面（服务端给的是角色名）
+            let shown = format!("{}. {} {}", i + 1, r.name, &line[line.find(". ").map(|p| p + 2).unwrap_or(0)..]);
+            let col = if i == 0 { theme::gold() } else { theme::paper_dim() };
+            ui.text(&shown, x + 14.0 * s, ry, 10.0 * s, col);
+            if i + 1 < max_rows {
+                draw_rectangle(x + 12.0 * s, ry + 4.0 * s, w - 24.0 * s, 1.0, Color::new(0.3, 0.28, 0.24, 0.5));
+            }
+        }
+    } else {
+        let (tot, fastest, kills) = crate::game::board::summarize(&g.board);
+        let head = if g.board.is_empty() {
+            "还没有战绩 —— 去打一关".to_string()
+        } else {
+            format!("共 {} 条 · 总星 {tot} · 最快 {} · 总击杀 {kills}", g.board.len(), fmt_t(fastest))
+        };
+        ui.text(&head, x + 12.0 * s, lay.rows_top - 6.0 * s, 10.0 * s, theme::paper_dim());
+
+        let ranked = crate::game::board::rank(&g.board);
+        for (i, e) in ranked.iter().take(max_rows).enumerate() {
+            let ry = lay.rows_top + lay.row_h * (i as f32 + 1.0);
+            let line = crate::game::board::format_line(i, e);
+            let col = if i == 0 { theme::gold() } else { theme::paper_dim() };
+            ui.text(&line, x + 14.0 * s, ry, 10.0 * s, col);
+            if i + 1 < max_rows {
+                draw_rectangle(x + 12.0 * s, ry + 4.0 * s, w - 24.0 * s, 1.0, Color::new(0.3, 0.28, 0.24, 0.5));
+            }
         }
     }
 
@@ -439,11 +519,9 @@ pub(super) fn draw_board(ui: &mut Ui, g: &Game, lay: &BoardLayout) -> bool {
     draw_line(cx - xs * 0.5, cy + xs * 0.5, cx + xs * 0.5, cy - xs * 0.5, 2.0 * s, theme::paper());
 
     if let Some(p) = super::run::click_point() {
-        let in_close = p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh;
-        let in_panel = p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h;
-        return in_close || !in_panel;
+        return board_hit(lay, (p.x, p.y));
     }
-    false
+    BoardHit::None
 }
 
 /// `mm:ss`（0 或非有限 → `--:--`）
