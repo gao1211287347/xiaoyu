@@ -1729,3 +1729,14 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 4. **大厅小人待机动画**：加一对眼睛（网格 `E`），**呼吸**按整格跳动（`round()`，保持像素感、不亚像素缩放）+ **每 3.4s 眨一次眼 0.13s**；单测加"眼睛必须正好 2 只"。
 **`/tmp` 清理（用户批的）**：`adb.0.log` 353M 截断为 0、`rows.json` 329M、`dshgo.apk` 228M 删除 → `/tmp` **5.1G → 4.2G**，本机磁盘可用 **37G → 38G**。
 **下一批**：**服务器排行榜**（PHP+SQLite 表 + 上报/读取接口 + 客户端接线）—— 这是本次答复里唯一的大工程。
+22:55 lead（本机时钟）: 【⑥ 服务器排行榜做完了 build 1212-224817-a2617c2】wasm 3141734B md5 `8c1083873c14`（FRESH）/ **356 passed** / verify 99/99 / stress **PASS** / `live-smoke` **7/7**。
+**服务端**（`/sj/api/board.php`，照 `_lib.php` 的规矩写的）：
+- 表 `board(account_key,name,level,stars,run_t,kills,combo,at,ip)` + 唯一索引 `(account_key,level)` → **每人每关只留最好一条**（星级高→用时短→击杀多才覆盖）。
+- `POST` 提交（可选 token：带登录 token 就用角色名，否则 `无名旅人`；**匿名按 IP 区分** —— 第一版所有匿名共用一个 key，一测就发现互相覆盖，已修）；`GET ?level=N&n=20` 读榜 + **`&fmt=tsv`**（客户端没有 serde，为一张榜引 JSON 解析不值得）。
+- 校验全按游戏真值卡：`level 1..8 / stars 1..3 / run_t 5..3600 / kills,combo ≤1e5`，任何一项离谱整条拒；`xsj_rate('board')` 每 IP 10 次/分钟。
+- **实测**：空榜 ok → 提交 rank=1 → 更差的提交 `saved:false` → 榜只有更好那条 → stars=0 报 `BAD_STARS` → run_t=1 报 `BAD_TIME` → 连发 12 次第 11 次起 `RATE`。
+**客户端**：
+- `input::board_submit/board_fetch/board_read` 三个桥（Rust 只传数值，JSON/fetch 在 JS 侧）；通关时 `record_level_result` 自动上报（**native 是 no-op，失败静默**）。
+- `board::parse_tsv()` 纯函数 + 单测（好行解析、缺字段/非数字/NaN 跳过、星级夹到 0..=3）。
+- 排行榜面板加「本机 / 全区」两个页签；切到全区立刻拉一次、之后每 2 秒刷新。
+**真浏览器验证**：live 页面上同源 `fetch('/sj/api/board.php?fmt=tsv&level=3')` → `200` + `无名旅人\t2\t95.5\t237\t31`（我种的测试行，已清空 `board` 表）。
