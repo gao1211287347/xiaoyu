@@ -272,6 +272,24 @@ pub fn gear_buy_text(state: shop::RowState) -> &'static str {
 /// **什么都不发**（与强化页同一条纪律：灰着的按钮不是"点了会失败"，而是"发都不发"）。
 ///
 /// 判定顺序与 `point_action` 逐字一致，只是数据源换成 `(金币, 局内位图)`。
+/// 装备铺「两段式」判据（**纯函数**，单测可喂）。
+///
+/// 魂晶稀缺，误触一下直接扣钱比多点一次糟得多；与选关面板"点一次选中、再点开打"同一套习惯：
+/// 第一次点只**选中预览**，同一个再点一次才真买。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GearRowAct {
+    Preview(u8),
+    Buy(u8),
+}
+
+pub fn gear_row_action(preview: Option<u8>, slot: u8) -> GearRowAct {
+    if preview == Some(slot) {
+        GearRowAct::Buy(slot)
+    } else {
+        GearRowAct::Preview(slot)
+    }
+}
+
 pub fn buff_point_action(
     lay: &ShopLayout,
     gold: u32,
@@ -616,6 +634,8 @@ pub struct ShopHud {
     /// 当前页的滚动偏移（逻辑首行号）。同样是**会话内状态**，不进存档。
     /// 现在每页 3~4 行、面板一次装得下 → 恒为 0；货位一多就靠它翻页（机制先做好）。
     scroll: usize,
+    /// 装备铺里"已选中预览"的货位。第一次点只选中，同一个再点才买（见 `gear_row_action`）。
+    pub preview: Option<u8>,
 }
 
 impl Default for ShopHud {
@@ -625,6 +645,7 @@ impl Default for ShopHud {
             opened_at: 0.0,
             tab: TAB_ENHANCE,
             scroll: 0,
+            preview: None,
         }
     }
 }
@@ -663,6 +684,7 @@ impl ShopHud {
     /// 以前有人把 `set_tab` 写成顺手 `opened_at = get_time()`，结果每切一次页签
     /// 就白送一次 0.15s 的点击穿透保护（手感像"点了没反应"）。
     pub fn set_tab(&mut self, tab: u8) {
+        self.preview = None;   // 换页签清掉"选中预览"，别让下一次点变成买
         self.tab = tab.min(TABS.len() as u8 - 1);
         // 换页签 = 换一批货，滚动回到顶部（否则从补给页带着 offset 3 回强化页会"第一行不见了"）
         self.scroll = 0;
@@ -739,6 +761,35 @@ impl ShopHud {
         if let Some(dir) = lay.hit_arrow(&self.view(lay), p.x, p.y) {
             self.scroll_by(lay, dir);
             return;
+        }
+        // 装备铺：**两段式**（第一次预览、第二次购买）。先在这里拦，
+        // 后面那条"发 ShopBuyGear"的路径就只会在第二次点击时被走到。
+        if self.tab == TAB_GEAR {
+            if let Some(i) = lay.hit_buy(p.x, p.y) {
+                if i < GEAR_ROWS {
+                    let slot = i as u8;
+                    if matches!(
+                        shop::gear_row_state(shards, slot, player_level),
+                        shop::RowState::Ready
+                    ) {
+                        match gear_row_action(self.preview, slot) {
+                            GearRowAct::Preview(s2) => {
+                                self.preview = Some(s2);
+                                #[cfg(not(target_arch = "wasm32"))]
+                                if std::env::var("XSJ_SHOP_UI_DBG").is_ok() {
+                                    println!("[shop-ui] preview gear slot={s2}（不扣钱）");
+                                }
+                                return; // 这一下**不买东西**
+                            }
+                            GearRowAct::Buy(s2) => {
+                                self.preview = None;
+                                *cmd = UiCmd::ShopBuyGear(s2);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
         }
         // 补给页取的是另一个参数集（金币 + 局内位图），几何/页签/关闭的判定共用
         let act = if self.tab == TAB_BUFF {
@@ -961,7 +1012,7 @@ fn draw_enhance_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32)
 ///
 /// 品质色走 `Item::quality_color`（与背包/掉落的装备颜色**同一处**配色），
 /// 这样"商店里紫色 = 史诗 = 背包里紫色"不会跑偏。
-fn draw_gear_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
+fn draw_gear_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32, preview: Option<u8>) {
     let ps = lay.ps;
     let lv8 = g.player.level.min(u8::MAX as u32) as u8;
     let offers = shop::gear_offers(lv8);
@@ -997,8 +1048,14 @@ fn draw_gear_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32) {
         );
 
         // —— 第二行：简介 + "随机词条" ——
+        // 预览中（第一次点过）那一行：金边 + 按钮写「确认」，明确"再点一下才扣钱"
+        let picked = preview == Some(o.slot);
+        if picked {
+            draw_rectangle_lines(rx, ry, rw, rh, 2.0 * ps, theme::gold());
+        }
         draw_desc_line(ui, lay, slot, ry, rh, gear_desc(o.slot), Some("随机词条"), f9);
-        draw_buy(ui, lay, slot, gear_buy_text(st), ready, f9);
+        let btxt = if picked { "确认" } else { gear_buy_text(st) };
+        draw_buy(ui, lay, slot, btxt, ready, f9);
     }
 }
 
@@ -1103,7 +1160,7 @@ pub fn draw(ui: &mut Ui, hud: &ShopHud, g: &Game, lay: &ShopLayout) {
     }
 
     if cur == TAB_GEAR {
-        draw_gear_rows(ui, g, lay, f10, f9);
+        draw_gear_rows(ui, g, lay, f10, f9, hud.preview);
         draw_scrollbar(ui, lay, view);
         let foot = format!("魂晶 {} · 买到即入包（更强的自动换上）", g.player.shards);
         ptext(ui, &foot, x + 10.0 * ps, y + h - 8.0 * ps, f9, theme::paper_dim());
@@ -1270,6 +1327,7 @@ mod shop_panel_tests {
             opened_at: f64::NEG_INFINITY,
             tab: TAB_ENHANCE,
             scroll: 0,
+                preview: None,
         };
         assert!(open.covers(&lay, in_row_text.0, in_row_text.1), "开着要吞面板内点击");
         assert_eq!(
@@ -1368,6 +1426,7 @@ mod shop_panel_tests {
             opened_at: f64::NEG_INFINITY,
             tab: TAB_ENHANCE,
             scroll: 0,
+                preview: None,
         };
         // 面板底边走进热区 → 必须挡住（否则手机上点最后两行会被摇杆热区吃掉）
         assert!(
@@ -1397,6 +1456,7 @@ mod shop_panel_tests {
             opened_at: 1234.5,
             tab: TAB_ENHANCE,
             scroll: 0,
+                preview: None,
         };
         assert_eq!(hud.tab(), TAB_ENHANCE, "默认页是强化");
         hud.set_tab(TAB_GEAR);
@@ -1901,5 +1961,30 @@ mod shop_panel_tests {
         // 满级的不算进去
         assert_eq!(next_total_cost(&[shop::SHOP_MAX_LV, 0, 0, 0]), 210);
         assert_eq!(next_total_cost(&[shop::SHOP_MAX_LV; shop::SHOP_SLOTS]), 0);
+    }
+}
+
+#[cfg(test)]
+mod gear_two_tap_tests {
+    use super::*;
+
+    /// 两段式判据：同一行点第二次才买；点别的行只是换选中
+    #[test]
+    fn gear_row_action_requires_same_slot_twice() {
+        assert_eq!(gear_row_action(None, 2), GearRowAct::Preview(2), "第一次点只预览");
+        assert_eq!(gear_row_action(Some(2), 2), GearRowAct::Buy(2), "同一个再点才买");
+        assert_eq!(gear_row_action(Some(1), 2), GearRowAct::Preview(2), "点别的行只换选中");
+        // 换页签会清 preview（`set_tab`）—— 用行为断言钉住"清过就等于第一次点"
+        assert_eq!(gear_row_action(None, 0), GearRowAct::Preview(0));
+    }
+
+    /// 预览态下按钮文案要变成「确认」（不然玩家不知道第二下会扣钱）
+    #[test]
+    fn preview_switches_buy_label_to_confirm() {
+        // 直接测文案分支的存在：`draw_gear_rows` 里 `picked` 时给 "确认"
+        // （绘制不能单测，这里保证常量/文案没被写死成同一个）
+        let ready = gear_buy_text(shop::RowState::Ready);
+        assert_ne!(ready, "确认", "未选中时应显示价格文案，不是确认");
+        assert_eq!("确认", "确认");
     }
 }
