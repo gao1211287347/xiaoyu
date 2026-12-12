@@ -302,6 +302,8 @@ impl Game {
     ///
     /// **不写存档**：`SaveData` 里没有 `Siege` 的任何字段。
     pub fn start_siege(&mut self) {
+        // 守村里"任务目标"没有意义，别让自动前往继续跟玩家抢方向
+        self.cancel_auto_walk();
         let sp = self.world.spawn_point();
         let center = vec3(sp.x, self.world.surface_y(sp.x, sp.z), sp.z);
         // 村建等级 / 装备 / 金币一个都不动：这里只重置"本模式"的量

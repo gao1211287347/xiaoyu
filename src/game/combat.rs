@@ -185,6 +185,8 @@ pub fn monster_hit_player(g: &mut Game, dmg: f32, from: Vec3) {
     if g.player.hp <= 0.0 {
         g.player.hp = 0.0;
         g.player.dead = true;
+        // 死了就别再自动走（否则复活后继续闷头往目标冲，等于送人头）
+        g.cancel_auto_walk();
         g.player.respawn_t = 2.6;
         g.break_combo(); // 死了就断连
         g.log("你倒下了…… 2 秒后复活");
