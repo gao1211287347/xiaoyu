@@ -36,7 +36,9 @@ pub fn player_atk(lv: u32) -> f32 {
     13.0 + (lv.saturating_sub(1) as f32) * 3.6
 }
 pub fn xp_need(lv: u32) -> f32 {
-    20.0 * 1.27f32.powi(lv.saturating_sub(1) as i32)
+    // 2026-12-12 用户点头：1.27 → 1.42。原因：实测到 14 级只需约 1585 经验（一关就够），
+    // 技能解锁的"等级 3~14"门槛形同虚设。新曲线下 14 级约需 8000+（≈3~4 关）。
+    20.0 * 1.42f32.powi(lv.saturating_sub(1) as i32)
 }
 
 // ---- 职业（对应 web 角色创建页 localStorage.xsj_char 的 cls 字段）----

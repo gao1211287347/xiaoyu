@@ -514,6 +514,12 @@ pub(super) fn click_point() -> Option<Vec2> {
     if let Some(p) = probe_click() {
         return Some(p);
     }
+    // **手机优先走坐标桥**：`touches()` 在部分手机 WebView 里恒空、合成鼠标事件也不
+    // 一定进引擎 → 画在 canvas 里的按钮/面板行全都点不到（真机反馈 2026-12-11）。
+    // 桥是 DOM pointerdown 的原始坐标，最可靠；桌面/网页鼠标端它恒为 None，不干扰。
+    if let Some(p) = crate::input::tap_point() {
+        return Some(p);
+    }
     let ts = touches();
     if !ts.is_empty() {
         return ts
@@ -534,26 +540,27 @@ pub(super) fn click_point() -> Option<Vec2> {
 /// 所以它证明的是整条链路，不是"我在 main 里塞了一行"。
 #[cfg(not(target_arch = "wasm32"))]
 fn probe_click() -> Option<Vec2> {
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     static FIRED: AtomicBool = AtomicBool::new(false);
-    static FRAME: AtomicU32 = AtomicU32::new(0);
     let spec = std::env::var("XSJ_CLICK_AT").ok()?;
-    if FIRED.load(Ordering::Relaxed) {
-        return None;
-    }
-    let n = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
     let want: u32 = std::env::var("XSJ_CLICK_FRAME")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(30);
-    if n != want {
+    // **按真实帧号**比对（`input::frame_no()`），不是"按第几次调用" ——
+    // 2026-12-08/11 两次都被这个语义坑过：`click_point()` 每帧被调用十几次，
+    // "第 n 次调用"落到哪一帧、由哪个控件先问，完全不可控 → 注入看起来"点不到"。
+    if crate::input::frame_no() != want {
         return None;
     }
     let mut it = spec.split(',');
     let x: f32 = it.next()?.trim().parse().ok()?;
     let y: f32 = it.next()?.trim().parse().ok()?;
-    FIRED.store(true, Ordering::Relaxed);
-    println!("[run-chain] inject LMB click at ({:.1},{:.1}) frame={}", x, y, n);
+    // 帧内粘性：同一帧里所有消费者都能看到这次点击（与真实鼠标左键按下一致）。
+    // 只打印一次，免得一帧十几行。
+    if !FIRED.swap(true, Ordering::Relaxed) {
+        println!("[run-chain] inject LMB click at ({:.1},{:.1}) frame={}", x, y, want);
+    }
     Some(vec2(x, y))
 }
 

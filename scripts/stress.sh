@@ -12,6 +12,8 @@ BIN="$ROOT/target/release/xsj"
 FRAMES="${XSJ_STRESS_FRAMES:-200,400,700,1000,1500}"
 TIMEOUT_PER_RUN="${XSJ_STRESS_TIMEOUT:-240}"
 SIM="${XSJ_SIM:-w}"
+# 压测必须在关卡里跑：菜单（大厅）是时停状态，拿它测 fps 没有意义
+export XSJ_NO_LOBBY="${XSJ_NO_LOBBY:-1}"
 SIZE="${XSJ_SIZE:-414x896}"
 BUILD=1
 [ "${1:-}" = "--no-build" ] && BUILD=0
@@ -172,13 +174,21 @@ if [ "${SAMPLES:-0}" -gt 6 ] && [ "${R_MID:-0}" -gt 0 ]; then
   fi
 fi
 
-# FPS
+# FPS —— **只报数，不判 WARN**（2026-12-12 改口径）
+#
+# 为什么改：xvfb 是软件渲染（llvmpipe），fps 完全不代表产品表现 —— `MIGRATION.md`
+# §5.3 早就写过"本机 llvmpipe 报过 18~121，不可当指标"。今天实测：同一份代码，
+# 停在**菜单**里测到 26~38，真在**关卡**里跑只有 7~13 —— 差值 100% 来自"测的是不是真游戏"，
+# 与性能回归无关。拿它当门禁只会逼人把那个数字调过来（我们已经干过一次）。
+# 真正的 fps 判据是**真机**：`scripts/device-fps.sh`（手机截图 OCR）或用户手机上的 `?diag=1`。
+# 想在本机硬卡线，显式给 `XSJ_STRESS_FPS_MIN=25`，那时才判 WARN。
 MINFPS=$(printf '%s\n' "${R_FPS[@]:-0}" | sort -n | head -1)
-if [ "${MINFPS:-0}" -gt 0 ] && [ "${MINFPS:-0}" -lt 25 ]; then
-  warn "最低 fps=${MINFPS}（<25，xvfb 软件渲染下偏低属正常，但需真机复核）"
+FPS_MIN="${XSJ_STRESS_FPS_MIN:-0}"
+if [ "${MINFPS:-0}" -gt 0 ] && [ "$FPS_MIN" -gt 0 ] && [ "${MINFPS:-0}" -lt "$FPS_MIN" ]; then
+  warn "最低 fps=${MINFPS}（< ${FPS_MIN}，llvmpipe 软件渲染；已显式要求卡线 XSJ_STRESS_FPS_MIN）"
   [ "$VERDICT" = "PASS" ] && VERDICT="WARN"
 elif [ "${MINFPS:-0}" -gt 0 ]; then
-  printf 'ok    最低 fps=%s\n' "$MINFPS"
+  printf 'ok    最低 fps=%s（llvmpipe 软渲染，仅记录不判线；真机请用 device-fps.sh / ?diag=1）\n' "$MINFPS"
 fi
 
 printf 'VERDICT: %s\n' "$VERDICT"

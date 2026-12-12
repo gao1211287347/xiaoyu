@@ -291,6 +291,7 @@
   #btn-sk1, #btn-sk2, #btn-sk3, #btn-sk4 { display:none; }
   #btn-talk { left:50%; bottom:30%; width:36vmin; height:12vmin; transform:translateX(-50%);
     border-radius:8px; display:none; }
+  #tap-layer { left:0; top:0; width:100%; height:100%; }
   #stick-zone { left:0; bottom:0; width:46vw; height:46vh; }
   #btn-stats { left:0; top:0; width:34vw; height:9vh; max-width:200px; max-height:70px; }
   #btn-map { right:0; top:0; width:30vw; height:16vh; max-width:170px; max-height:150px; }
@@ -300,6 +301,10 @@
 <canvas id="glcanvas" tabindex="1"></canvas>
 
 <div id="touch">
+  <!-- 坐标层：画在 canvas 里的 HUD 按钮/面板行/背包格全靠它收到点击。
+       必须排在其他热区**之前**（DOM 顺序 = 绘制顺序 = 命中优先级），
+       否则会盖住摇杆/攻击/属性/大地图那几个专用热区。 -->
+  <div id="tap-layer"></div>
   <div id="btn-atk"></div>
   <div id="btn-sk1"></div>
   <div id="btn-sk2"></div>
@@ -426,7 +431,18 @@
 <script>
 /* ① 触控状态（全局位） */
 (function () {
-  var S = window.__xsj = { atk: 0, sk1: 0, sk2: 0, sk3: 0, sk4: 0, talk: 0, stats: 0, map: 0, sx: 0, sy: 0, touch: 0 };
+  var S = window.__xsj = { atk: 0, sk1: 0, sk2: 0, sk3: 0, sk4: 0, talk: 0, stats: 0, map: 0,
+    sx: 0, sy: 0, touch: 0, tapx: 0, tapy: 0, tapseq: 0 };
+  // 坐标层：把「这次点到了屏幕上哪个点」原样交给 Rust（Rust 侧按 canvas 里的矩形自己命中）。
+  // seq 每次 +1 → Rust 用「seq 变了」当一次性事件，不会因为按住而重复触发。
+  (function () {
+    var el = document.getElementById('tap-layer');
+    if (!el) return;
+    el.addEventListener('pointerdown', function (e) {
+      e.preventDefault();  // 吃掉合成鼠标事件，避免同一指点两次
+      S.tapx = e.clientX; S.tapy = e.clientY; S.tapseq = (S.tapseq + 1) >>> 0; S.touch = 1;
+    }, { passive: false });
+  })();
   function bindHold(id, key) {
     var el = document.getElementById(id);
     if (!el) return;
@@ -670,6 +686,9 @@ window.__xsjHzMaxMs = 0;   // 窗口内**最大**间隔（ms）—— 用于区�
              | (S.sk2 ? 16 : 0) | (S.sk3 ? 32 : 0) | (S.sk4 ? 64 : 0)
              | (S.stats ? 128 : 0) | (S.map ? 256 : 0);
       };
+      io.env.xsj_tap_x = function () { var S = window.__xsj; return S ? (S.tapx || 0) : -1; };
+      io.env.xsj_tap_y = function () { var S = window.__xsj; return S ? (S.tapy || 0) : -1; };
+      io.env.xsj_tap_seq = function () { var S = window.__xsj; return S ? (S.tapseq >>> 0) : 0; };
       io.env.xsj_stick_x = function () { var S = window.__xsj; return S ? (S.sx || 0) : 0; };
       io.env.xsj_stick_y = function () { var S = window.__xsj; return S ? (S.sy || 0) : 0; };
       io.env.xsj_set_rect = function (idx, x, y, w, h) {
@@ -1159,6 +1178,14 @@ window.__xsjTierFor = function (renderer, dpr, score, cap) {
         + '  hz_min_ms=' + (window.__xsjHzMinMs || 0)
         + '  hz_max_ms=' + (window.__xsjHzMaxMs || 0)
         + '  hz_src=' + (window.__xsjHzSrc || 'init'));
+      // tap= ：坐标桥的现场值（2026-12-11 手机"七颗按钮点不动"排查用）。
+      // 手机上点任何地方后 seq 必须 +1、x/y 变成那一点 —— 若 seq 不动，说明**点击没进这一层**
+      // （被别的层吃掉/浏览器不给 pointer 事件），那就不是 Rust 侧的问题。
+      {
+        var S = window.__xsj || {};
+        lines.push('tap seq=' + (S.tapseq >>> 0) + ' x=' + (Math.round(S.tapx) || 0)
+          + ' y=' + (Math.round(S.tapy) || 0) + ' touch=' + (S.touch ? 1 : 0));
+      }
       // 分辨率档/RT 池（Rust 每秒 xsj_push_dyn 推一次 → 3 行；列名固定可 grep）
       if (window.__xsjDyn) lines.push(window.__xsjDyn);
       // 分段计时（Rust 每秒 xsj_push_gpu 推一次 → 3 行；CPU 段永远有值，扩展不可用也有）

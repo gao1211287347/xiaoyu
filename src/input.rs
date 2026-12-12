@@ -12,6 +12,11 @@ use macroquad::prelude::*;
 #[link(wasm_import_module = "env")]
 extern "C" {
     fn xsj_btn_bits() -> u32;
+    /// 坐标桥：`(x, y)` 是这一次 pointerdown 的 client 坐标；`seq` 每点一次 +1。
+    /// 用 seq 而不是「按住位」判定，是为了让按住不重复触发（一次性语义）。
+    fn xsj_tap_x() -> f32;
+    fn xsj_tap_y() -> f32;
+    fn xsj_tap_seq() -> u32;
     fn xsj_stick_x() -> f32;
     fn xsj_stick_y() -> f32;
     fn xsj_talk_visible(v: i32);
@@ -169,6 +174,75 @@ pub struct TouchInput {
     pub axis: Vec2,
 }
 
+/// 本帧是否有一次**新的点击**（坐标桥）。`None` = 这一帧没有新点击。
+///
+/// 为什么需要它：`touches()` 在部分手机 WebView 里恒空、合成鼠标事件也不进引擎，
+/// 于是画在 canvas 里的 HUD 按钮（背包/村庄/守村/关卡/技能/商店/角色）在手机上
+/// 天生点不到（2026-12-11 用户真机反馈）。DOM 触控层里给每个按钮加热区是治不了根的
+/// —— 面板里的行、背包格、选关列表同样点不到。所以这里改成**坐标层**：
+/// JS 把 pointerdown 的坐标 + 序号推上来，Rust 拿坐标去命中自己画出来的矩形。
+///
+/// 一次性语义：同一次按下只会返回一次 `Some`（`seq` 不变就是没有新点击），
+/// 按住不动不会每帧重复触发。
+/// 帧内粘性判据（纯函数，单测可喂）：一次点击只在**它到达的那一帧**可见。
+///
+/// 为什么必须有这条：`click_point()` 每帧被十几个控件调用。如果"谁先问谁吃掉"，
+/// 就只有排在最前面的控件能响应点击（手机上表现为"按钮点不动"）；
+/// 真实鼠标左键在一帧内是对所有消费者都成立的，桥必须与之同语义。
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // wasm 侧才是唯一调用点
+fn tap_visible(tap_seq: u32, tap_frame: u32, frame: u32) -> bool {
+    tap_seq > 0 && tap_frame == frame
+}
+
+pub fn tap_point() -> Option<Vec2> {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        let seq = xsj_tap_seq();
+        let frame = frame_no();
+        TAP_STATE.with(|st| {
+            let mut st = st.borrow_mut();
+            if seq != st.0 {
+                // 新的一次按下：记坐标 + 记它到达的帧号
+                let (x, y) = (xsj_tap_x(), xsj_tap_y());
+                st.0 = seq;
+                st.1 = x;
+                st.2 = y;
+                st.3 = frame;
+            }
+            if tap_visible(st.0, st.3, frame) && st.1.is_finite() && st.2.is_finite() && st.1 >= 0.0 && st.2 >= 0.0
+            {
+                Some(Vec2::new(st.1, st.2))
+            } else {
+                None
+            }
+        })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+thread_local! {
+    /// 坐标桥的"上一次点击"状态：`(seq, x, y, 到达的帧号)`。
+    /// **帧内粘性**（见 `tap_point`）：同一帧里所有消费者都要能看到这次点击，
+    /// 否则"谁先问谁吃掉"，别的控件就永远不会响应（真实鼠标输入天生就是帧内粘性的）。
+    static TAP_STATE: std::cell::RefCell<(u32, f32, f32, u32)> =
+        const { std::cell::RefCell::new((0, -1.0, -1.0, u32::MAX)) };
+    /// 本帧序号：`begin_frame()` 每帧 +1（桌面/手机共用；原生注入探针也靠它）
+    static FRAME_NO: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// 每帧开头调用一次：帧号 +1。**必须由主循环调用**（`main_frame` 最外层）。
+pub fn begin_frame() {
+    FRAME_NO.with(|c| c.set(c.get().wrapping_add(1)));
+}
+
+/// 本帧帧号（0 起）。
+pub fn frame_no() -> u32 {
+    FRAME_NO.with(|c| c.get())
+}
+
 pub fn poll() -> TouchInput {
     #[cfg(target_arch = "wasm32")]
     unsafe {
@@ -219,5 +293,35 @@ pub fn set_talk_visible(v: bool) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = v;
+    }
+}
+
+#[cfg(test)]
+mod tap_bridge_tests {
+    /// 帧内粘性：同一次点击在它到达的**那一帧**对所有消费者都可见，下一帧立刻消失
+    /// （不能一直可见 → 会把按钮按一次触发很多次；也不能只给第一个消费者 →
+    /// 手机上只有排在最先的控件能响应，正是 2026-12-11 真机那个"按钮点不动"）。
+    #[test]
+    fn tap_is_visible_only_on_its_own_frame() {
+        assert!(super::tap_visible(7, 100, 100), "到达那一帧必须可见");
+        assert!(!super::tap_visible(7, 100, 101), "下一帧必须消失");
+        assert!(!super::tap_visible(0, 0, 0), "还没点过（seq=0）不许可见");
+    }
+
+    /// 帧号每次 begin_frame +1（注入探针按帧号比对，靠它才不会"按调用次数"乱落）
+    #[test]
+    fn frame_no_increments() {
+        let a = super::frame_no();
+        super::begin_frame();
+        super::begin_frame();
+        assert_eq!(super::frame_no(), a.wrapping_add(2));
+    }
+
+    /// native（桌面二进制）上坐标桥必须是 None —— 否则会把鼠标/探针输入吃掉，
+    /// 桌面端所有按钮会变成"点一次触发两次"或"完全不响应"。
+    #[test]
+    fn native_tap_point_never_fires() {
+        assert!(super::tap_point().is_none(), "native 上坐标桥必须恒为 None");
+        assert!(super::tap_point().is_none(), "连续两次也不许返回");
     }
 }

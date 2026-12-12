@@ -1270,6 +1270,9 @@ impl App {
         // 让"技能特效"可以用同一机位同一帧号拍 before/after。
         #[cfg(not(target_arch = "wasm32"))]
         self.game.fx_demo_tick();
+        // **时停接线（唯一入口）**：有面板开着就冻结世界。放在 update 之前，
+        // 保证同一帧内"开了面板"就立刻停，不会再多走一帧（否则怪会偷一下）。
+        self.game.ui_paused = self.ui.any_panel_open();
         self.game.update(dt_game);
         // 命中识别（**只读** game 状态：对比上一帧 hp 掉了多少）——
         // 不碰 src/game/**，也不依赖 combat-ai 的 HitFx 契约（那套符号还不存在）。
@@ -2324,6 +2327,12 @@ async fn main() {
             flash: 0.0,
         });
     }
+    // 长跑/压测要直接在关卡里，不能停在菜单（菜单是 UI 密集但**世界时停**的状态，
+    // 拿它测 fps 没有意义：`stress.sh` 全程停在 `lobby` 会把最低 fps 从 30+ 拉到 13）。
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("XSJ_NO_LOBBY").is_ok() {
+        app.ui.lobby = false;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_MAP").is_ok() {
         app.ui.map_open = true;
@@ -2483,6 +2492,8 @@ async fn main() {
 
     loop {
         fr = fr.wrapping_add(1);
+        // 输入层帧号：`click_point()` 的帧内粘性 + 原生注入探针的帧号比对都读它
+        input::begin_frame();
         let real_dt = get_frame_time();
         #[cfg(not(target_arch = "wasm32"))]
         {

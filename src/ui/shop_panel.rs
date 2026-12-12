@@ -69,11 +69,13 @@ pub const GEAR_DESC: [&str; shop::GEAR_SLOTS] = [
     "指头上一点巧劲，出手更快。",
 ];
 
-/// 补给 3 行的简介（顺序 = id 顺序 = `shop::BUFFS` 顺序）
+/// 补给每行的简介（顺序 = id 顺序 = `shop::BUFFS` 顺序；**长度必须 = `BUFF_SLOTS`**）
 pub const BUFF_DESC: [&str; shop::BUFF_SLOTS] = [
     "这一局先爽了再说。",
     "命硬这一局，倒下算我输。",
     "脚底抹油，冷却转得快。",
+    "魂晶跟着你走，这一局多捞一把。",
+    "符还在，就还有一次机会。",
 ];
 
 /// 强化第 `i` 行的简介（越界给空串，绝不 panic —— 绘制循环直接 `&str`）
@@ -1515,8 +1517,11 @@ mod shop_panel_tests {
             }
             assert_eq!(TABS[TAB_BUFF as usize], "补给", "第三页签名字");
 
-            // ② 三行买得起 → ShopBuyBuff(id)；本局已购 / 金币不够 → 一条都不发
-            for i in 0..BUFF_ROWS {
+            // ② 每一行买得起 → ShopBuyBuff(id)；本局已购 / 金币不够 → 一条都不发
+            //    ⚠️ 2026-12-12 补给 3→5 条之后，第 4/5 行**要滚动才可见** —— 只在
+            //    可见槽位里断言"买得起就发指令"，滚出去的行点不到是对的（不是 bug）。
+            let visible = lay.visible_rows();
+            for i in 0..BUFF_ROWS.min(visible) {
                 let (bx, by) = lay.buy_center(i);
                 assert_eq!(
                     buff_point_action(&lay, 99_999, &none, bx, by),
@@ -1551,11 +1556,13 @@ mod shop_panel_tests {
                 Outcome::None,
                 "{sw}x{sh} 补给页不许落进 ShopBuy（会花魂晶）"
             );
+            // 越界行号（现在补给有 5 条，`BUFF_ROWS` 这一格已经落到面板外）：
+            // 只要求"不许发出 ShopBuyBuff"，落成 None（面板内空处）或 Close（面板外）都算对。
             let (b3x, b3y) = lay.buy_center(BUFF_ROWS);
-            assert_eq!(
-                buff_point_action(&lay, 99_999, &none, b3x, b3y),
-                Outcome::None,
-                "{sw}x{sh} 补给的第四行（无槽位）不许发指令"
+            let out = buff_point_action(&lay, 99_999, &none, b3x, b3y);
+            assert!(
+                !matches!(out, Outcome::Cmd(UiCmd::ShopBuyBuff(_))),
+                "{sw}x{sh} 越界行号不许发出购买指令（实际 {out:?}）"
             );
             // ④ 面板外 → 关（触屏唯一退出口）
             assert_eq!(
@@ -1784,10 +1791,10 @@ mod shop_panel_tests {
             let lay = layout(sw, sh, s);
             let (px, py, pw, ph) = lay.rect;
             let ps = lay.ps;
-            // ① 现在：三页都装得下 → 滑块 None、箭头不可点
-            for total in [ROWS, GEAR_ROWS, BUFF_ROWS] {
+            // ① 强化页 / 装备铺仍装得下；**补给页 3→5 条后需要滚动**（2026-12-12）
+            for total in [ROWS, GEAR_ROWS] {
                 let view = lay.scroll_view(total);
-                assert!(!view.needs_scroll(), "{sw}x{sh} 现在每页都该装得下");
+                assert!(!view.needs_scroll(), "{sw}x{sh} 这一页该装得下");
                 assert_eq!(lay.thumb_rect(&view), None, "{sw}x{sh} 装得下时不许有滑块");
                 let (ax, ay, aw, ah) = lay.arrow_rect(0);
                 assert_eq!(

@@ -13,6 +13,7 @@ use crate::world::CHUNK;
 
 pub mod bag;
 pub mod levels_panel;
+pub mod lobby;
 /// 任务指引卡片（主线 8 步；几何/绘制都在 `ui/quest.rs`）
 pub mod quest;
 pub mod run;
@@ -707,6 +708,16 @@ mod toast_lifecycle_tests {
     }
 }
 
+/// 大地图的分帧采样状态（120×120 覆盖 240 格，每帧采 6 行 ≈3ms）
+struct BigMapBuild {
+    res: i32,
+    cells: i32,
+    img: Image,
+    next_row: i32,
+    cx: i32,
+    cz: i32,
+}
+
 pub struct Ui {
     scale: f32,
     font: Option<Font>,
@@ -729,7 +740,18 @@ pub struct Ui {
     skill_tex: Vec<Texture2D>,
     /// 大地图是否展开
     pub map_open: bool,
+    /// 大厅（主页面）是否开着：开局默认 true，点「开始游戏」或「在村里逛逛」后关
+    pub lobby: bool,
+    /// 排行榜面板是否开着（大厅「排行榜」键打开；数据来自 `Game.board`）
+    pub board_open: bool,
+    /// 上一帧的 `RunState.phase`（0=Idle 1..3=Seg 4=Boss 5=Cleared）：
+    /// 用来判断"这一帧刚打完一局" → 自动回大厅。**不新增存档字段**。
+    last_run_phase: u8,
+    /// 背包/商店是**从大厅打开**的吗？（是的话，关掉之后要回大厅，不能把玩家丢在草地上）
+    from_lobby: bool,
     bigmap: Option<Texture2D>,
+    /// 分帧采样中的大地图（每帧只采几行 → 不卡）
+    bigmap_build: Option<BigMapBuild>,
     bigmap_t: f32,
     /// 属性面板是否展开
     pub stats_open: bool,
@@ -785,7 +807,12 @@ impl Ui {
             combo_pop: 0.0,
             skill_tex: (0..5u8).map(|k| crate::art::skill_icon(k, 32).tex()).collect(),
             map_open: false,
+            lobby: true,
+            board_open: false,
+            last_run_phase: 0,
+            from_lobby: false,
             bigmap: None,
+            bigmap_build: None,
             bigmap_t: 9.0,
             stats_open: false,
             bag: bag::BagHud::default(),
@@ -958,6 +985,23 @@ impl Ui {
         }
     }
 
+    /// 是否有**任何一个全屏/可读面板**开着 —— 决定"时停"。
+    ///
+    /// 用户 2026-12-11：「一进局发现怪太多根本没时间看背包地图和 npc 对话」。
+    /// 只要这些面板开着，世界就暂停（怪不动、本局计时不走），玩家可以安心读。
+    pub fn any_panel_open(&self) -> bool {
+        self.bag.is_open()
+            || self.village.is_open()
+            || self.levels.is_open()
+            || self.skills_panel.is_open()
+            || self.shop_panel.is_open()
+            || self.map_open
+            || self.stats_open
+            || quest::is_expanded()
+            || self.lobby
+            || self.board_open
+    }
+
     // ------------------------------------------------------ 小地图
 
     fn refresh_minimap(&mut self, g: &Game) {
@@ -1025,6 +1069,28 @@ impl Ui {
         }
     }
 
+    /// 一局从"在打"回到 Idle/Cleared 时，自动回大厅（打完一关就该看到结算/大厅，
+    /// 而不是被丢在草地上）。用**上一帧的 phase**判断，不新增状态。
+    fn maybe_return_to_lobby(&mut self, g: &Game) {
+        let now = g.run_state().phase;
+        let was_active = (1..=4).contains(&self.last_run_phase);
+        let now_idle = now == 0 || now == 5;
+        if was_active && now_idle {
+            self.lobby = true;
+        }
+        // 从大厅开背包/商店 → 关掉就回大厅（否则玩家会莫名其妙被丢在草地上，
+        // 既没在打也没有大厅入口）。只在"不在局内"时回，别打断正在打的局。
+        if self.from_lobby && !self.any_panel_open() && now_idle && !self.lobby {
+            self.lobby = true;
+            self.from_lobby = false;
+        }
+        // 一旦真的进关了，这个标记就作废
+        if (1..=4).contains(&now) {
+            self.from_lobby = false;
+        }
+        self.last_run_phase = now;
+    }
+
     pub fn update_and_draw(&mut self, g: &Game) -> UiCmd {
         probe::frame_start();
         self.tick_toasts();
@@ -1033,10 +1099,54 @@ impl Ui {
         if is_key_pressed(KeyCode::F1) {
             self.show_debug = !self.show_debug;
         }
+        // Esc：任何时候回大厅（手机没有 Esc，但桌面/网页键盘有；手机上退回大厅靠"打完一局"）
+        if is_key_pressed(KeyCode::Escape) && !self.lobby {
+            self.lobby = true;
+        }
         self.update_stick();
+        self.maybe_return_to_lobby(g);
         self.refresh_minimap(g);
 
         let mut cmd = UiCmd::None;
+
+        // 排行榜：盖在大厅之上（从大厅打开，关掉回大厅）
+        if self.board_open {
+            let blay = lobby::board_layout(screen_width(), screen_height(), self.s());
+            if lobby::draw_board(self, g, &blay) {
+                self.board_open = false;
+            }
+            return cmd;
+        }
+
+        // 大厅（主页面）：**最优先**画与命中；开着时其它面板都不可达（世界也是时停的）
+        if self.lobby {
+            let lay = lobby::layout(screen_width(), screen_height(), self.s());
+            match lobby::draw(self, g, &lay) {
+                lobby::LobbyHit::StartRun => {
+                    self.lobby = false;
+                    cmd = UiCmd::StartRun;
+                }
+                lobby::LobbyHit::Bag => {
+                    self.lobby = false;
+                    self.from_lobby = true;
+                    cmd = UiCmd::ToggleInventory;
+                }
+                lobby::LobbyHit::Forge => {
+                    // 大厅的「武器强化」= 商店的**强化页**（tab 0），不是商店首页
+                    self.lobby = false;
+                    self.from_lobby = true;
+                    self.shop_panel.set_tab(0);
+                    cmd = UiCmd::ToggleShop;
+                }
+                lobby::LobbyHit::Roam => self.lobby = false,
+                lobby::LobbyHit::Board => {
+                    self.board_open = true;
+                    // 打开排行榜时大厅不关（关掉榜就回大厅），世界仍是时停的
+                }
+                lobby::LobbyHit::None => {}
+            }
+            return cmd;
+        }
 
         probe::sec("panel");
         self.draw_player_panel(g);
@@ -1122,6 +1232,15 @@ impl Ui {
 
     fn draw_player_panel(&mut self, g: &Game) {
         let s = self.s();
+        // 时停角标（玩家得知道"现在世界停着"，否则会以为是卡了）
+        if g.ui_paused {
+            let label = "⏸ 时停";
+            let w = self.text_w(label, 11.0 * s) + 14.0 * s;
+            let x = (screen_width() - w) * 0.5;
+            let y = 10.0 * s;
+            widgets::pixel_frame(x, y, w, 20.0 * s, theme::night(), theme::gold_dark(), 1.5 * s);
+            self.text(label, x + 7.0 * s, y + 14.0 * s, 11.0 * s, theme::gold());
+        }
         let (x, y) = (18.0 * s, 16.0 * s);
         let (w, h) = (286.0 * s, 96.0 * s);
         widgets::pixel_frame(x, y, w, h, theme::night(), theme::ink(), 2.0 * s);
@@ -1181,18 +1300,8 @@ impl Ui {
 
         // 点击判定：同一帧只取一次输入快照（`touches()` 每次返回一份新 Vec，
         // 原来在 5 次循环里各调一遍 = 每帧 5 次分配）。判定语义与逐格内联完全相同。
-        let click: Option<(f32, f32)> = {
-            let ts = touches();
-            if !ts.is_empty() {
-                ts.iter()
-                    .find(|t| t.phase == TouchPhase::Started)
-                    .map(|t| (t.position.x, t.position.y))
-            } else if is_mouse_button_pressed(MouseButton::Left) {
-                Some(mouse_position())
-            } else {
-                None
-            }
-        };
+        // 与 HUD 按钮同一份输入口径（手机走 DOM 坐标桥）
+        let click: Option<(f32, f32)> = run::click_point().map(|p| (p.x, p.y));
         if let Some((mx, my)) = click {
             for i in 0..n {
                 let x = x0 + i as f32 * (cell + gap);
@@ -1286,6 +1395,23 @@ impl Ui {
         // 玩家点（中心）
         let c = vec2(x + size * 0.5, y + size * 0.5);
         draw_rectangle(c.x - 2.0 * s, c.y - 2.0 * s, 4.0 * s, 4.0 * s, theme::gold());
+        // 任务目标：小地图上给一个金点（和大地图同一份 `target_pos`）
+        if let Some(step) = crate::game::quest::current(g) {
+            if let Some((tx, tz)) = crate::game::quest::target_pos(g, step.target) {
+                let yaw = g.camera_yaw();
+                let (sy_, cy_) = yaw.sin_cos();
+                let dx = (tx - g.player.pos.x) / MM_CELLS as f32;
+                let dz = (tz - g.player.pos.z) / MM_CELLS as f32;
+                let rx = dx * cy_ - dz * sy_;
+                let up = -(dx * -sy_ + dz * -cy_);
+                let px = c.x + rx * (size - 6.0 * s);
+                let py = c.y + up * (size - 6.0 * s);
+                if px > x + 3.0 * s && px < x + size - 3.0 * s && py > y + 3.0 * s && py < y + size - 3.0 * s {
+                    draw_circle_lines(px, py, 4.0 * s, 1.5 * s, theme::gold());
+                }
+            }
+        }
+
         // 怪物点（按相机朝向旋转，保证"地图上方 = 屏幕上方"）
         let yaw = g.camera_yaw();
         let (sy_, cy_) = yaw.sin_cos();
@@ -1647,19 +1773,10 @@ impl Ui {
         }
 
         // 命中：触屏 Start 或鼠标按下
+        // 命中：统一走 `click_point()`（手机=DOM 坐标桥，桌面=鼠标，原生=注入探针）
         let mut hits: Vec<Vec2> = Vec::new();
-        let ts = touches();
-        if ts.is_empty() {
-            if is_mouse_button_pressed(MouseButton::Left) {
-                let (mx, my) = mouse_position();
-                hits.push(vec2(mx, my));
-            }
-        } else {
-            for t in ts.iter() {
-                if t.phase == TouchPhase::Started {
-                    hits.push(t.position);
-                }
-            }
+        if let Some(p) = run::click_point() {
+            hits.push(p);
         }
         for p in hits {
             if (p - vec2(cx, cy)).length() <= r {
@@ -1751,42 +1868,95 @@ impl Ui {
     }
 
     /// 大地图：覆盖 160×160 格，标出村庄/怪物/宝箱/传送门/NPC
+    // ------------------------------------------------------ 大地图（几何 + 增量采样）
+
+    /// 大地图几何（**纯函数**）：居中正方形。单测喂 (414,896)/(896,414) 验证不出界。
+    fn bigmap_rect(sw: f32, sh: f32, s: f32) -> (f32, f32, f32, f32) {
+        let size = (sw.min(sh) * 0.86).min(600.0 * s);
+        ((sw - size) * 0.5, (sh - size) * 0.5, size, size)
+    }
+
+    /// 关闭按钮矩形（**纯函数**）：地图右上角内侧，边长 34×s 但**不小于 30px** ——
+    /// 手机上小按钮点不到（用户 2026-12-11 反馈"不知道怎么关掉"）。
+    fn bigmap_close_rect(map: (f32, f32, f32, f32), s: f32) -> (f32, f32, f32, f32) {
+        let (mx, my, size, _) = map;
+        let b = (34.0 * s).max(30.0);
+        (mx + size - b - 6.0 * s.max(0.9), my + 6.0 * s.max(0.9), b, b)
+    }
+
+    /// 世界格 → 地图屏幕坐标（**纯函数**，玩家恒在地图正中）
+    fn world_to_bigmap(
+        map: (f32, f32, f32, f32),
+        cells: f32,
+        player: (f32, f32),
+        wx: f32,
+        wz: f32,
+    ) -> Vec2 {
+        let (mx, my, size, _) = map;
+        let scale = size / cells;
+        vec2(
+            mx + size * 0.5 + (wx - player.0) * scale,
+            my + size * 0.5 + (wz - player.1) * scale,
+        )
+    }
+
     fn draw_bigmap(&mut self, g: &Game) {
         if !self.map_open {
             return;
         }
         let s = self.s();
         let (sw, sh) = (screen_width(), screen_height());
-        // 惰性重建（0.8s 一次）
-        self.bigmap_t += get_frame_time();
-        // 降采样到 80×80 + 2.0s 刷新：sample_block 约 3µs/次，128² 全量 ≈49ms 会明显卡顿
-        if self.bigmap_t > 2.0 || self.bigmap.is_none() {
-            self.bigmap_t = 0.0;
-            let res: i32 = 80;
-            let cells: i32 = 160;
-            let step = (cells / res).max(1);
-            let cx = g.player.pos.x as i32;
-            let cz = g.player.pos.z as i32;
-            let mut img = Image::gen_image_color(res as u16, res as u16, theme::night_solid());
-            for j in 0..res {
-                for i in 0..res {
-                    let wx = cx + (i - res / 2) * step;
-                    let wz = cz + (j - res / 2) * step;
-                    let lvl = g.world.minimap_sample(wx, wz);
-                    img.set_pixel(i as u32, j as u32, theme::terrain_color(lvl));
+        let map = Self::bigmap_rect(sw, sh, s);
+        let (mx, my, size, _) = map;
+
+        // ---- 采样：**分帧摊开**。旧版 80×80 一次性重建（约 49ms）→ 既卡又糊；
+        //      现在 120×120 覆盖 240 格（视野更大），每帧只采 6 行（≈3ms），十几帧完成。
+        const RES: i32 = 120;
+        const CELLS: i32 = 240;
+        let pcx = g.player.pos.x.floor() as i32;
+        let pcz = g.player.pos.z.floor() as i32;
+        let rebuild = match &self.bigmap_build {
+            None => true,
+            Some(b) => (pcx - b.cx).abs() > CELLS / 4 || (pcz - b.cz).abs() > CELLS / 4,
+        };
+        if rebuild {
+            self.bigmap_build = Some(BigMapBuild {
+                res: RES,
+                cells: CELLS,
+                img: Image::gen_image_color(RES as u16, RES as u16, theme::night_solid()),
+                next_row: 0,
+                cx: pcx,
+                cz: pcz,
+            });
+        }
+        if let Some(mut b) = self.bigmap_build.take() {
+            let step = (b.cells / b.res).max(1);
+            let mut rows = 0;
+            while b.next_row < b.res && rows < 6 {
+                let j = b.next_row;
+                for i in 0..b.res {
+                    let wx = b.cx + (i - b.res / 2) * step;
+                    let wz = b.cz + (j - b.res / 2) * step;
+                    b.img.set_pixel(
+                        i as u32,
+                        j as u32,
+                        theme::terrain_color(g.world.minimap_sample(wx, wz)),
+                    );
                 }
+                b.next_row += 1;
+                rows += 1;
             }
-            let tex = Texture2D::from_image(&img);
-            tex.set_filter(FilterMode::Nearest);
-            self.bigmap = Some(tex);
+            if b.next_row >= b.res {
+                let tex = Texture2D::from_image(&b.img);
+                tex.set_filter(FilterMode::Nearest);
+                self.bigmap = Some(tex);
+            } else {
+                self.bigmap_build = Some(b);
+            }
         }
 
-        // 遮罩
-        draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.82));
-        // 地图区域（正方形，居中）
-        let size = (sw.min(sh) * 0.82).min(560.0 * s);
-        let mx = (sw - size) * 0.5;
-        let my = (sh - size) * 0.5;
+        // ---- 遮罩 + 地图底
+        draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.02, 0.05, 0.86));
         widgets::pixel_frame(mx - 3.0, my - 3.0, size + 6.0, size + 6.0, theme::ink(), theme::gold_dark(), 2.0 * s);
         if let Some(tex) = &self.bigmap {
             draw_texture_ex(
@@ -1797,29 +1967,46 @@ impl Ui {
                 DrawTextureParams { dest_size: Some(vec2(size, size)), ..Default::default() },
             );
         }
-        let cells: f32 = 160.0;
-        let scale = size / cells;
-        let cxm = mx + size * 0.5;
-        let cym = my + size * 0.5;
-        let to_map = |wx: f32, wz: f32| -> Vec2 {
-            vec2(
-                cxm + (wx - g.player.pos.x) * scale,
-                cym + (wz - g.player.pos.z) * scale,
-            )
-        };
-        // 标记
+        // 网格：每 32 格一条暗线（给"距离感"，否则还是糊成一片）
+        let scale = size / CELLS as f32;
+        let gstep = 32.0 * scale;
+        let mut gx = mx + size * 0.5;
+        while gx <= mx + size {
+            draw_rectangle(gx, my, 1.0, size, Color::new(0.0, 0.0, 0.0, 0.18));
+            gx += gstep;
+        }
+        let mut gx = mx + size * 0.5 - gstep;
+        while gx >= mx {
+            draw_rectangle(gx, my, 1.0, size, Color::new(0.0, 0.0, 0.0, 0.18));
+            gx -= gstep;
+        }
+        let mut gy = my + size * 0.5;
+        while gy <= my + size {
+            draw_rectangle(mx, gy, size, 1.0, Color::new(0.0, 0.0, 0.0, 0.18));
+            gy += gstep;
+        }
+        let mut gy = my + size * 0.5 - gstep;
+        while gy >= my {
+            draw_rectangle(mx, gy, size, 1.0, Color::new(0.0, 0.0, 0.0, 0.18));
+            gy -= gstep;
+        }
+
+        let conv = |wx: f32, wz: f32| Self::world_to_bigmap(map, CELLS as f32, (g.player.pos.x, g.player.pos.z), wx, wz);
+        let inside = |p: Vec2| p.x > mx && p.x < mx + size && p.y > my && p.y < my + size;
+
+        // ---- 标记
         for m in g.monsters.iter() {
             if m.state == crate::game::AiState::Dead {
                 continue;
             }
-            let p = to_map(m.pos.x, m.pos.z);
-            if p.x < mx || p.x > mx + size || p.y < my || p.y > my + size {
+            let p = conv(m.pos.x, m.pos.z);
+            if !inside(p) {
                 continue;
             }
             let c = if m.kind == crate::game::MonsterKind::Boss {
                 Color::new(1.0, 0.25, 0.2, 1.0)
             } else {
-                Color::new(0.85, 0.5, 0.3, 0.85)
+                Color::new(0.95, 0.55, 0.3, 0.9)
             };
             draw_rectangle(p.x - 1.5, p.y - 1.5, 3.0, 3.0, c);
         }
@@ -1827,43 +2014,123 @@ impl Ui {
             if ch.opened {
                 continue;
             }
-            let p = to_map(ch.pos.x, ch.pos.z);
-            if p.x > mx && p.x < mx + size && p.y > my && p.y < my + size {
+            let p = conv(ch.pos.x, ch.pos.z);
+            if inside(p) {
                 draw_rectangle(p.x - 2.0, p.y - 2.0, 4.0, 4.0, theme::gold());
             }
         }
         for po in g.portals.iter() {
-            let p = to_map(po.pos.x, po.pos.z);
-            if p.x > mx && p.x < mx + size && p.y > my && p.y < my + size {
+            let p = conv(po.pos.x, po.pos.z);
+            if inside(p) {
                 draw_rectangle(p.x - 2.5, p.y - 2.5, 5.0, 5.0, Color::new(0.68, 0.42, 0.95, 1.0));
             }
         }
-        for n in g.npcs.iter() {
-            let p = to_map(n.pos.x, n.pos.z);
-            if p.x > mx && p.x < mx + size && p.y > my && p.y < my + size {
-                draw_rectangle(p.x - 2.0, p.y - 2.0, 4.0, 4.0, theme::mint());
+        // NPC：绿点 + 名字（离得最近的 4 个才标字，多了更看不清）
+        let mut npcs: Vec<(f32, usize)> = g
+            .npcs
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let d = (n.pos.x - g.player.pos.x).powi(2) + (n.pos.z - g.player.pos.z).powi(2);
+                (d, i)
+            })
+            .collect();
+        npcs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let labelled: Vec<usize> = npcs.iter().take(4).map(|(_, i)| *i).collect();
+        for (i, n) in g.npcs.iter().enumerate() {
+            let p = conv(n.pos.x, n.pos.z);
+            if !inside(p) {
+                continue;
+            }
+            draw_rectangle(p.x - 2.0, p.y - 2.0, 4.0, 4.0, theme::mint());
+            if labelled.contains(&i) {
+                self.text(n.name(), p.x + 4.0 * s, p.y + 3.0 * s, 8.0 * s, theme::mint());
             }
         }
-        // 村庄（世界原点）
-        let vp = to_map(0.0, 0.0);
-        if vp.x > mx && vp.x < mx + size && vp.y > my && vp.y < my + size {
+        // 村庄（世界原点）：金色方块 + 文字
+        let vp = conv(0.0, 0.0);
+        if inside(vp) {
             draw_rectangle(vp.x - 4.0, vp.y - 4.0, 8.0, 8.0, theme::gold());
             draw_rectangle(vp.x - 2.0, vp.y - 2.0, 4.0, 4.0, theme::night_solid());
+            self.text("村庄", vp.x + 6.0 * s, vp.y + 3.0 * s, 8.0 * s, theme::gold());
         }
-        // 玩家（中心）
-        draw_rectangle(cxm - 3.0, cym - 3.0, 6.0, 6.0, Color::new(0.95, 0.95, 0.85, 1.0));
-        draw_circle_lines(cxm, cym, 8.0, 1.5, Color::new(1.0, 1.0, 0.9, 0.7));
+        // 洞口（标记 + "洞"字）
+        let (acx, acz) = (pcx.div_euclid(CHUNK), pcz.div_euclid(CHUNK));
+        for c in g.world.caves_in_range(acx - 4, acz - 4, acx + 4, acz + 4).iter() {
+            let p = conv(c.mouth.0 as f32, c.mouth.1 as f32);
+            if inside(p) {
+                draw_rectangle(p.x - 3.0, p.y - 3.0, 6.0, 6.0, Color::new(0.09, 0.08, 0.08, 1.0));
+                draw_rectangle_lines(p.x - 3.0, p.y - 3.0, 6.0, 6.0, 1.0, theme::paper_dim());
+                self.text("洞", p.x + 5.0 * s, p.y + 3.0 * s, 8.0 * s, theme::paper_dim());
+            }
+        }
+        // 任务目标（当前主线那一步指向的地方）：金色圆环 + 名字，和别的标记区分开
+        if let Some(step) = crate::game::quest::current(g) {
+            if let Some((tx, tz)) = crate::game::quest::target_pos(g, step.target) {
+                let p = conv(tx, tz);
+                if inside(p) {
+                    draw_circle_lines(p.x, p.y, 9.0 * s, 2.0 * s, theme::gold());
+                    draw_circle_lines(p.x, p.y, 4.0 * s, 1.0 * s, theme::gold());
+                    self.text("目标", p.x + 10.0 * s, p.y + 3.0 * s, 8.0 * s, theme::gold());
+                }
+            }
+        }
 
-        // 标题 + 图例
+        // 玩家：中心 + 朝向箭头
+        let cxm = mx + size * 0.5;
+        let cym = my + size * 0.5;
+        draw_rectangle(cxm - 3.0, cym - 3.0, 6.0, 6.0, Color::new(0.98, 0.96, 0.86, 1.0));
+        draw_circle_lines(cxm, cym, 9.0, 1.5, Color::new(1.0, 1.0, 0.9, 0.65));
+        let yaw = g.camera_yaw();
+        draw_line(
+            cxm,
+            cym,
+            cxm + yaw.cos() * 14.0,
+            cym + yaw.sin() * 14.0,
+            2.0,
+            Color::new(1.0, 0.95, 0.7, 0.9),
+        );
+
+        // ---- 标题 / 指北 / 坐标
         let title = "大地图 · WORLD MAP";
         let tw = self.text_w(title, 13.0 * s);
-        self.text(title, (sw - tw) * 0.5, my - 12.0 * s, 13.0 * s, theme::gold());
-        let legend = "●玩家  ●村庄  ●怪  ●宝箱  ●传送门  ●NPC";
-        let lw = self.text_w(legend, 9.0 * s);
-        self.text(legend, (sw - lw) * 0.5, my + size + 18.0 * s, 9.0 * s, theme::paper_dim());
-        let tip = "点小地图 / 按 M 关闭";
-        let tw2 = self.text_w(tip, 9.0 * s);
-        self.text(tip, (sw - tw2) * 0.5, my + size + 34.0 * s, 9.0 * s, theme::paper_dim());
+        self.text(title, (sw - tw) * 0.5, my - 14.0 * s, 13.0 * s, theme::gold());
+        let north = "N";
+        self.text(north, cxm - 4.0 * s, my + 14.0 * s, 10.0 * s, Color::new(1.0, 0.95, 0.7, 0.9));
+        let coord = format!("({:.0}, {:.0})  {:.0}格视野", g.player.pos.x, g.player.pos.z, CELLS as f32);
+        let cw = self.text_w(&coord, 8.0 * s);
+        self.text(&coord, (sw - cw) * 0.5, my + size + 14.0 * s, 8.0 * s, theme::paper_dim());
+
+        // ---- 图例：颜色小方块 + 名字（**这才是"哪是哪"的关键**）
+        let legend: [(u8, &str); 6] = [(0, "水"), (1, "沙/路"), (2, "草地"), (3, "岩石"), (4, "林/建筑"), (5, "地标")];
+        let mut lx = mx;
+        let ly = my + size + 26.0 * s;
+        for (lvl, name) in legend.iter() {
+            draw_rectangle(lx, ly, 9.0 * s, 9.0 * s, theme::terrain_color(*lvl));
+            draw_rectangle_lines(lx, ly, 9.0 * s, 9.0 * s, 1.0, theme::ink());
+            let w = self.text_w(name, 8.0 * s);
+            self.text(name, lx + 12.0 * s, ly + 8.0 * s, 8.0 * s, theme::paper_dim());
+            lx += 12.0 * s + w + 10.0 * s;
+        }
+
+        // ---- 关闭按钮（明显的 ✕，手机也点得到）+ 点地图外关闭
+        let cb = Self::bigmap_close_rect(map, s);
+        widgets::pixel_frame(cb.0, cb.1, cb.2, cb.3, theme::night(), theme::blood(), 1.5 * s);
+        let xs = 14.0 * s;
+        let xc = vec2(cb.0 + cb.2 * 0.5, cb.1 + cb.3 * 0.5);
+        draw_line(xc.x - xs * 0.5, xc.y - xs * 0.5, xc.x + xs * 0.5, xc.y + xs * 0.5, 2.0 * s, theme::paper());
+        draw_line(xc.x - xs * 0.5, xc.y + xs * 0.5, xc.x + xs * 0.5, xc.y - xs * 0.5, 2.0 * s, theme::paper());
+        let tip = "点 ✕ 或地图外关闭";
+        let tw2 = self.text_w(tip, 8.0 * s);
+        self.text(tip, (sw - tw2) * 0.5, ly + 16.0 * s, 8.0 * s, theme::paper_dim());
+
+        if let Some(p) = run::click_point() {
+            let in_close = p.x >= cb.0 && p.x <= cb.0 + cb.2 && p.y >= cb.1 && p.y <= cb.1 + cb.3;
+            let in_map = p.x >= mx && p.x <= mx + size && p.y >= my && p.y <= my + size;
+            if in_close || !in_map {
+                self.map_open = false;
+            }
+        }
     }
 
     // ------------------------------------------------------ 背包面板
@@ -2361,7 +2628,7 @@ impl Ui {
         let sw2 = self.text_w(&sub, 14.0 * s);
         self.text(&sub, (w - sw2) * 0.5, h * 0.42 + 30.0 * s, 14.0 * s, theme::paper());
         // 点击立即复活
-        if is_mouse_button_pressed(MouseButton::Left) || !touches().is_empty() {
+        if run::click_point().is_some() {
             *cmd = UiCmd::Respawn;
         }
     }
@@ -2491,16 +2758,7 @@ impl Ui {
         self.text("点击此面板 / 按 F", x + 10.0 * s, y + h - 6.0 * s, 8.0 * s, theme::paper_dim());
 
         // 面板可点击（手机没有 F 键）
-        let ts = touches();
-        let tapped: Option<(f32, f32)> = if !ts.is_empty() {
-            ts.iter()
-                .find(|t| t.phase == TouchPhase::Started)
-                .map(|t| (t.position.x, t.position.y))
-        } else if is_mouse_button_pressed(MouseButton::Left) {
-            Some(mouse_position())
-        } else {
-            None
-        };
+        let tapped: Option<(f32, f32)> = run::click_point().map(|p| (p.x, p.y));
         if let Some((mx, my)) = tapped {
             if mx >= x && mx <= x + w && my >= y && my <= y + h {
                 return true;
@@ -2524,6 +2782,73 @@ impl Ui {
         for l in lines.iter() {
             self.text(l, 20.0 * s, y, 10.0 * s, theme::mint());
             y += 13.0 * s;
+        }
+    }
+}
+
+#[cfg(test)]
+mod bigmap_geometry_tests {
+    use super::*;
+
+    /// 地图矩形：居中、不出界、正方形（竖屏/横屏都成立）
+    #[test]
+    fn bigmap_rect_is_centered_and_inside_screen() {
+        for (sw, sh, s) in [(414.0f32, 896.0f32, 0.6f32), (896.0, 414.0, 0.6), (1440.0, 3200.0, 2.0)] {
+            let (mx, my, w, h) = Ui::bigmap_rect(sw, sh, s);
+            assert!((w - h).abs() < 1e-3, "必须是正方形");
+            assert!(mx >= 0.0 && my >= 0.0, "左上不能出界");
+            assert!(mx + w <= sw + 1e-3 && my + h <= sh + 1e-3, "右下不能出界");
+            assert!((mx - (sw - w) * 0.5).abs() < 1e-3, "必须水平居中");
+            assert!((my - (sh - h) * 0.5).abs() < 1e-3, "必须垂直居中");
+        }
+    }
+
+    /// 关闭按钮：在地图内、离边不远、**边长不小于 30px**（手机要能点到）
+    #[test]
+    fn bigmap_close_button_is_big_enough_and_inside() {
+        for (sw, sh, s) in [(414.0f32, 896.0f32, 0.6f32), (896.0, 414.0, 0.6)] {
+            let map = Ui::bigmap_rect(sw, sh, s);
+            let (bx, by, bw, bh) = Ui::bigmap_close_rect(map, s);
+            let (mx, my, mw, mh) = map;
+            assert!(bw >= 30.0 && bh >= 30.0, "按钮太小（{bw}×{bh}），手机上点不到");
+            assert!(bx >= mx && by >= my, "按钮越出地图左上");
+            assert!(bx + bw <= mx + mw && by + bh <= my + mh, "按钮越出地图右下");
+        }
+    }
+
+    /// 世界格 → 地图：玩家在正中；±cells/2 落在边缘（这是"离我多远"可读的前提）
+    #[test]
+    fn world_to_bigmap_keeps_player_centered() {
+        let map = (100.0f32, 50.0f32, 400.0f32, 400.0f32);
+        let cells = 240.0f32;
+        let player = (10.0f32, -20.0f32);
+        let c = Ui::world_to_bigmap(map, cells, player, player.0, player.1);
+        assert!((c.x - 300.0).abs() < 1e-3 && (c.y - 250.0).abs() < 1e-3, "玩家必须在地图正中");
+        let right = Ui::world_to_bigmap(map, cells, player, player.0 + cells * 0.5, player.1);
+        assert!((right.x - (100.0 + 400.0)).abs() < 1e-3, "+半视野应正好落到右边缘");
+        let up = Ui::world_to_bigmap(map, cells, player, player.0, player.1 - cells * 0.5);
+        assert!((up.y - 50.0).abs() < 1e-3, "-半视野应正好落到上边缘");
+    }
+
+    /// 地形配色：六档**两两不同**，且"石头/洞"和"草地"的色差足以用肉眼区分
+    /// （用户原话"一大团马赛克根本不知道哪是哪"，根因就是这两档几乎同色）
+    #[test]
+    fn terrain_palette_is_distinguishable() {
+        let cols: Vec<[f32; 4]> = (0..6u8)
+            .map(|l| {
+                let c = theme::terrain_color(l);
+                [c.r, c.g, c.b, c.a]
+            })
+            .collect();
+        for i in 0..cols.len() {
+            for j in (i + 1)..cols.len() {
+                let d: f32 = (0..3).map(|k| (cols[i][k] - cols[j][k]).abs()).sum();
+                assert!(d > 0.06, "第 {i} 档与第 {j} 档色差只有 {d:.3}，地图上分不开");
+            }
+        }
+        // 每一档都有名字（图例直接读它）
+        for l in 0..6u8 {
+            assert!(!theme::terrain_name(l).is_empty());
         }
     }
 }

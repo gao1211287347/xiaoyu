@@ -311,13 +311,15 @@ pub fn seg_need(seg: u8) -> u32 {
 
 /// 段需求按画质档（`monster_target` = 同屏基础怪数）微调：低档同屏怪少 → 击杀慢，
 /// 需求降 3，避免低配机上一局被拖过 12 分钟；高档不抬（打得已经够快，抬需求只会拖长）。
-pub fn seg_need_for(seg: u8, monster_target: usize) -> u32 {
-    let base = seg_need(seg);
-    if monster_target <= 14 {
-        (base - 3).max(6)
-    } else {
-        base
-    }
+/// 段需求（**已不再按画质档打折**）。
+///
+/// 2026-12-12：原来低画质档（`monster_target ≤ 14`）每波 −3，理由是"低档同屏怪少 → 击杀慢"。
+/// **实测推翻**：波 6~10 只、间隔 2.4→1.1s 时，`cap=23`（低档）与 `cap=34`（标准档）在玩家
+/// 1.5/2.5/3.5 杀/秒三档下 90 秒击杀数**完全相同（132/220/305）** —— cap 远大于单波，
+/// **刷怪闸门在玩家杀不过来之前根本不会触发**，所以"怪少 → 慢"这个前提不成立。
+/// user 2026-12-12 点头删掉这 −3：两档同需求。（`monster_target` 参数保留，调用点不用改。）
+pub fn seg_need_for(seg: u8, _monster_target: usize) -> u32 {
+    seg_need(seg)
 }
 
 /// 第 `level` 关第 `seg` 段的三波击杀需求 —— **从 [`levels::LEVELS`] 表读**，run 里不再写死。
@@ -341,12 +343,8 @@ impl Game {
     /// 档位修正沿用 [`seg_need_for`] 的老规矩（`monster_target <= 14` 降 3，下限 6）：
     /// 低配机同屏怪少 → 击杀慢，需求不降就会把一局拖过 12 分钟。
     pub(crate) fn seg_need_now(&self, seg: u8) -> u32 {
-        let base = seg_need_at(self.level, seg);
-        if self.monster_target <= 14 {
-            (base - 3).max(6)
-        } else {
-            base
-        }
+        // 不再按画质档打折（理由见 `seg_need_for` 的注释：实测证明闸门不会先触发）
+        seg_need_at(self.level, seg)
     }
 
     /// 本关关底血量倍率（`levels::LevelDef::boss_hp_mul`；越界关兜底 1.0 = 原血量）

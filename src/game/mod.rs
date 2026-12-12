@@ -29,6 +29,8 @@ pub mod npc;
 pub mod dialogue;
 /// 主线任务链（8 步，纯逻辑、只读 `&Game`、**不进存档**；HUD 卡在 `ui::quest`）
 pub mod quest;
+/// 成绩榜（纯逻辑：排序/裁剪/编解码，10 条单测在文件内；2026-12-12 接线）
+pub mod board;
 mod player;
 mod render;
 pub mod run;
@@ -1432,6 +1434,11 @@ pub struct Game {
     /// 世界加载半径（自适应画质会调小）
     pub view_radius: i32,
     /// 同屏怪物目标数（自适应画质会调小）
+    /// **时停**：有面板开着时由 `main` 每帧写入（世界冻结，UI 照常）
+    pub ui_paused: bool,
+    /// **本机成绩榜**（会话内，不进存档）：每次通关往 `board::top_n` 里塞一条。
+    /// 只读来源全在 `record_level_result` 那一处，UI 只负责画。
+    pub board: Vec<board::BoardEntry>,
     pub monster_target: usize,
     /// 外部（触屏按钮/UI）请求攻击 / 技能槽位，由 player::update 消费
     pub(crate) atk_req: bool,
@@ -1586,6 +1593,8 @@ impl Game {
             was_night: false,
             last_landmark: None,
             view_radius: 3,
+            ui_paused: false,
+            board: Vec::new(),
             monster_target: 22,
             atk_req: false,
             skill_req: None,
@@ -1666,8 +1675,20 @@ impl Game {
             return;
         }
         self.time += dt;
-        self.playtime += dt;
         self.day = (self.day + dt / DAY_LEN) % 1.0;
+        // **时停**（用户 2026-12-11：「一进局怪太多根本没时间看背包/地图/NPC 对话」）：
+        // 有任何面板开着就冻结世界推进 —— 本局计时不走、怪不动、不刷怪、掉落不落。
+        // 与顿帧（`tick_hit_feel`）分开：顿帧是几十毫秒的打击感，时停是玩家主动阅读。
+        // 注意 `playtime`（总游玩时长）在时停里也不涨，否则"玩了多久"会被看面板灌水。
+        if self.ui_paused {
+            // 光效/飘字/UI 计时照常（否则画面会像卡死）
+            self.tick_frenzy(dt * 0.0); // 连杀窗口冻结（不能靠墙偷连杀）
+            // 探针在时停里也要照常出数（否则"时停真的停了"这件事没法取证）
+            #[cfg(not(target_arch = "wasm32"))]
+            self.native_run_probe(dt);
+            return;
+        }
+        self.playtime += dt;
         // 一局的壳推进（本局时钟 / 段内兜底 / 关底 BOSS 存活检查）。
         // 注意：`run_t` 由 `run_tick` 维护（Idle 时不计时），这里别再自己 +dt。
         self.run_tick(dt);
@@ -3453,7 +3474,12 @@ impl Game {
                 self.log(format!("首通奖励：第 {level} 关 +{bonus} 魂晶"));
             }
         }
-        self.set_level_stars(level, s)
+        let cur = self.set_level_stars(level, s);
+        // 入榜：用**这一局**的实际成绩（关卡/星级/用时/击杀/连杀），去重后只留前 12。
+        // 会话内数据（不进存档），所以"榜"是本次开机以来的战绩。
+        let entry = board::BoardEntry::new(level, self.stars[i], run_t, self.run.kills, self.combo_max);
+        board::top_n(&mut self.board, entry, 12);
+        cur
     }
 
     /// `[level]` 探针行（**纯函数**，native 探针与单测共用同一条格式）。
@@ -5933,14 +5959,14 @@ mod run_buff_tests {
         for id in 0..shop::BUFF_SLOTS as u8 {
             assert_eq!(g.buy_buff(id), Ok(()), "钱够时第 {id} 条必须买得到");
         }
-        assert_eq!(g.run_buffs, [true, true, true], "前置：三条都买到了");
-        assert_eq!(g.player.run_buffs, [true, true, true], "镜像必须同步");
+        assert_eq!(g.run_buffs, [true; shop::BUFF_SLOTS], "前置：每一条都买到了");
+        assert_eq!(g.player.run_buffs, [true; shop::BUFF_SLOTS], "镜像必须同步");
         g.start_run();
         assert_eq!(
-            g.run_buffs, [false, false, false],
+            g.run_buffs, [false; shop::BUFF_SLOTS],
             "start_run() 必须清空本局补给（新的一局要重新买）"
         );
-        assert_eq!(g.player.run_buffs, [false, false, false], "Player 镜像也必须清空");
+        assert_eq!(g.player.run_buffs, [false; shop::BUFF_SLOTS], "Player 镜像也必须清空");
         // 清完之后倍率回到 1.0
         assert_eq!(shop::atk_mul(&g.player.run_buffs), 1.0);
         assert_eq!(shop::cd_mul(&g.player.run_buffs), 1.0);
@@ -5954,7 +5980,7 @@ mod run_buff_tests {
         assert_eq!(g.buy_buff(shop::BUFF_HP), Ok(()));
         assert!(g.run_buffs[shop::BUFF_HP as usize], "前置：坚韧买到了");
         g.end_run();
-        assert_eq!(g.run_buffs, [false, false, false], "end_run() 必须清空补给");
+        assert_eq!(g.run_buffs, [false; shop::BUFF_SLOTS], "end_run() 必须清空补给");
         // 拿掉「坚韧」后血量夹回不含补给的上限：不许留在旧上限之上
         assert!(
             g.player.hp <= g.player.hp_max_eff() + 1e-3,
@@ -5970,7 +5996,7 @@ mod run_buff_tests {
         let mut g = fresh();
         let atk0 = g.player.atk_power();
         assert!(atk0 > 0.0, "前置：1 级战士攻击力必须为正");
-        g.player.gold = 500;
+        g.player.gold = 3_000; // 2026-12-12 补给重定价后：战意 600 / 坚韧 520 / 急行 720
         assert_eq!(g.buy_buff(shop::BUFF_ATK), Ok(()));
         let atk1 = g.player.atk_power();
         assert!(
@@ -5986,7 +6012,7 @@ mod run_buff_tests {
         let mut g = fresh();
         let hp0 = g.player.hp_max_eff();
         g.player.hp = hp0 * 0.4; // 掉血状态
-        g.player.gold = 500;
+        g.player.gold = 3_000; // 2026-12-12 补给重定价后：战意 600 / 坚韧 520 / 急行 720
         assert_eq!(g.buy_buff(shop::BUFF_HP), Ok(()));
         let hp1 = g.player.hp_max_eff();
         assert!((hp1 / hp0 - 1.30).abs() < 1e-4, "坚韧必须 ×1.30（{hp0} → {hp1}）");
@@ -6004,7 +6030,7 @@ mod run_buff_tests {
         let mut g = fresh();
         let slot_cd0 = g.player.skill_cd_len(1);
         let id_cd0 = g.skill_cd_len_for_id(1);
-        g.player.gold = 500;
+        g.player.gold = 3_000; // 2026-12-12 补给重定价后：战意 600 / 坚韧 520 / 急行 720
         assert_eq!(g.buy_buff(shop::BUFF_CD), Ok(()));
         let slot_cd1 = g.player.skill_cd_len(1);
         let id_cd1 = g.skill_cd_len_for_id(1);
@@ -6025,4 +6051,22 @@ mod run_buff_tests {
         assert_eq!(g.player.atk_power(), atk0, "失败不许改攻击");
         assert_eq!(g.player.hp_max_eff(), hp0, "失败不许改上限");
     }
+}
+
+#[cfg(test)]
+mod ui_pause_tests {
+    use super::*;
+
+    /// 时停标志默认必须是 false —— 否则一进游戏世界就冻住（曾经把这类"默认值写反"
+    /// 当成小事，结果整局不动）。
+    #[test]
+    fn ui_paused_defaults_off() {
+        let g = Game::new(0x5EED_2026);
+        assert!(!g.ui_paused, "新游戏不许默认时停");
+    }
+
+    // 注：`Game::update()` 内部会碰 macroquad（`tick_*` 系列要帧上下文），
+    // 单测里调它会撞 `THREAD_ID.is_some()` 断言 —— 所以"时停真的冻住了世界"
+    // 这条用端到端探针取证（`XSJ_MAP=1 XSJ_RUN_PROBE=1` → `[run] t=` 不涨），
+    // 不用单测硬凑。本项目一贯纪律：纯函数才单测，帧上下文的东西走探针。
 }

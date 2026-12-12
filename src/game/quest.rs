@@ -79,6 +79,53 @@ pub fn siege_wins() -> u32 {
 
 // ─────────────────────────── 步 ───────────────────────────
 
+/// 任务指引的**目标类型**（纯数据）。真正的坐标由 [`target_pos`] 解析 ——
+/// 这样"任务文案"和"世界坐标"解耦：文案表不用知道地图怎么生成。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuestTarget {
+    /// 找某个 NPC（按 `npc_name` 找最近的一个）
+    Npc(&'static str),
+    /// 回村口（世界原点）
+    Village,
+    /// 最近的洞穴入口
+    Cave,
+    /// 去打第 N 关（关卡在村口面板里选 → 指引也指向村口）
+    Level(u8),
+    /// 这一步没有具体地点（"随便打几只怪"这种）
+    Anywhere,
+}
+
+/// 目标的世界坐标（**纯函数**：只读 `Game` 的现成字段，不改任何状态）。
+///
+/// 用户 2026-12-11：「任务最好是点一下然后引导跟着走，或者直接自己移动到目标」。
+/// 这一版先做**指引**（箭头 + 距离），不做自动移动 —— 自动移动要先解决"走过去被怪围住"
+/// 这类问题，不是一行能定的。
+pub fn target_pos(g: &Game, t: QuestTarget) -> Option<(f32, f32)> {
+    match t {
+        QuestTarget::Anywhere => None,
+        QuestTarget::Village => Some((0.0, 0.0)),
+        // 关卡要从村口的面板里选 → 指引指向村口（不伪造成"地图上有个关卡门"）
+        QuestTarget::Level(_) => Some((0.0, 0.0)),
+        QuestTarget::Npc(name) => {
+            let mut best: Option<((f32, f32), f32)> = None;
+            for n in g.npcs.iter() {
+                if n.name() != name {
+                    continue;
+                }
+                let d = (n.pos.x - g.player.pos.x).powi(2) + (n.pos.z - g.player.pos.z).powi(2);
+                if best.map_or(true, |b| d < b.1) {
+                    best = Some(((n.pos.x, n.pos.z), d));
+                }
+            }
+            best.map(|b| b.0)
+        }
+        QuestTarget::Cave => g
+            .world
+            .cave_near(g.player.pos.x, g.player.pos.z)
+            .map(|c| (c.mouth.0 as f32, c.mouth.1 as f32)),
+    }
+}
+
 /// 主线的一步。`Copy` 是为了让 [`current`] 能直接返回（`fn` 指针本来就 `Copy`）。
 #[derive(Clone, Copy, Debug)]
 pub struct QuestStep {
@@ -90,6 +137,8 @@ pub struct QuestStep {
     pub desc: &'static str,
     /// **只读**判定：`true` = 这步过了
     pub check: fn(&Game) -> bool,
+    /// 指引目标（UI 画箭头/距离用；`Anywhere` = 不指方向）
+    pub target: QuestTarget,
 }
 
 impl QuestStep {
@@ -162,48 +211,56 @@ static CHAIN: [QuestStep; CHAIN_LEN] = [
         title: "唤灯",
         desc: "去找村长阿婆说话 —— 她知道灯芯还剩多少。",
         check: check_talked,
+        target: QuestTarget::Village,
     },
     QuestStep {
         id: 2,
         title: "第一步",
         desc: "打通青草原野，让村子看见你还站着。",
         check: check_level1,
+        target: QuestTarget::Npc("老闫"),
     },
     QuestStep {
         id: 3,
         title: "第一块铁",
         desc: "攒够魂晶，在魂晶商店买一次强化。",
         check: check_shop,
+        target: QuestTarget::Npc("老闫"),
     },
     QuestStep {
         id: 4,
         title: "新的一手",
         desc: "学会一个新技能 —— 只会四招的人走不到王座。",
         check: check_skill,
+        target: QuestTarget::Level(1),
     },
     QuestStep {
         id: 5,
         title: "幽暗洞穴",
         desc: "打通第 3 关。第一个倒下的人在那里等你。",
         check: check_level3,
+        target: QuestTarget::Cave,
     },
     QuestStep {
         id: 6,
         title: "局内补给",
         desc: "在局内补给台买一次补给，把这一局撑长。",
         check: check_buff,
+        target: QuestTarget::Village,
     },
     QuestStep {
         id: 7,
         title: "守住灯",
         desc: "打赢一次守村，别让怪潮摸到村口。",
         check: check_siege,
+        target: QuestTarget::Village,
     },
     QuestStep {
         id: 8,
         title: "亡者王座",
         desc: "打通第 8 关，把灯重新点上。",
         check: check_level8,
+        target: QuestTarget::Level(8),
     },
 ];
 
@@ -717,5 +774,57 @@ mod quest_reward_tests {
             )
         );
         assert!(line.starts_with("[quest] cur=0 done=8/8 claimed=0b11111111 "), "探针行: {line}");
+    }
+}
+
+#[cfg(test)]
+mod quest_target_tests {
+    use super::*;
+
+    /// 8 步都必须写明指引目标（`Anywhere` 只允许用在真的没地点的那一步 ——
+    /// 现在一步都没有，所以这里断言"每步都有具体地点"）
+    #[test]
+    fn every_step_declares_a_concrete_target() {
+        for st in all().iter() {
+            assert!(
+                !matches!(st.target, QuestTarget::Anywhere),
+                "第 {} 步「{}」没写指引目标",
+                st.id,
+                st.title
+            );
+        }
+        assert_eq!(all().len(), CHAIN_LEN);
+    }
+
+    /// 村口/关卡这两类必须解析到世界原点（关卡在村口面板里选）
+    #[test]
+    fn village_and_level_targets_resolve_to_origin() {
+        let g = Game::new(0x5EED_2026);
+        assert_eq!(target_pos(&g, QuestTarget::Village), Some((0.0, 0.0)));
+        assert_eq!(target_pos(&g, QuestTarget::Level(8)), Some((0.0, 0.0)));
+        assert_eq!(target_pos(&g, QuestTarget::Anywhere), None);
+    }
+
+    /// 找 NPC：解析结果必须**正好等于**那个 NPC 的坐标；名字不存在 → None
+    #[test]
+    fn npc_target_resolves_to_that_npc() {
+        let g = Game::new(0x5EED_2026);
+        if g.npcs.is_empty() {
+            return; // 没有 NPC 的世界里这条无从验，不伪造
+        }
+        let first = &g.npcs[0];
+        let name = first.name();
+        let got = target_pos(&g, QuestTarget::Npc(name));
+        assert!(got.is_some(), "存在的 NPC「{}」必须解析出坐标", name);
+        let (x, z) = got.unwrap();
+        // 允许同名多个：解析的是"最近的一个"，所以只要求它确实是某个同名 NPC 的坐标
+        assert!(
+            g.npcs
+                .iter()
+                .any(|n| n.name() == name && (n.pos.x - x).abs() < 1e-3 && (n.pos.z - z).abs() < 1e-3),
+            "解析出的坐标不属于任何一个「{}」",
+            name
+        );
+        assert_eq!(target_pos(&g, QuestTarget::Npc("不存在的人")), None);
     }
 }

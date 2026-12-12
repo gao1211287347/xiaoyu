@@ -548,7 +548,42 @@ pub fn draw(ui: &mut Ui, g: &Game, lay: &QuestLayout) {
         8.0 * ps,
         theme::paper_dim(),
     );
+
+    // ---- ③ 指引箭头（任务卡点开后出现）：指向当前步骤的目标 + 距离（格）----
+    // 用户 2026-12-11：「任务最好是点一下然后引导跟着走」。这一版只给方向与距离，
+    // 不做自动移动（走过去被怪围住是另一件事，得单独设计）。
+    if !complete && is_expanded() {
+        if let Some(step) = quest::current(g) {
+            if let Some((tx, tz)) = quest::target_pos(g, step.target) {
+                let dx = tx - g.player.pos.x;
+                let dz = tz - g.player.pos.z;
+                let dist = (dx * dx + dz * dz).sqrt();
+                if dist > 2.0 {
+                    // 屏幕方向：玩家的"上方"= 相机朝向（与小地图同一套旋转）
+                    let yaw = g.camera_yaw();
+                    let (sy_, cy_) = yaw.sin_cos();
+                    let rx = dx * cy_ - dz * sy_;
+                    let up = -(dx * -sy_ + dz * -cy_);
+                    let l = (rx * rx + up * up).sqrt().max(1e-3);
+                    let (ux, uy) = (rx / l, -up / l); // 屏幕 y 向下，所以取反
+                    let (cx0, cy0, cw0, ch0) = lay.card;
+                    let ox = cx0 + cw0 * 0.5;
+                    let oy = cy0 + ch0 + 26.0 * ps;
+                    // 箭头：一条线 + 两条羽
+                    let tip = (ox + ux * 14.0 * ps, oy + uy * 14.0 * ps);
+                    draw_line(ox, oy, tip.0, tip.1, 2.0 * ps, theme::gold());
+                    let (px2, py2) = (-uy, ux);
+                    draw_line(tip.0, tip.1, tip.0 - ux * 6.0 * ps + px2 * 5.0 * ps, tip.1 - uy * 6.0 * ps + py2 * 5.0 * ps, 2.0 * ps, theme::gold());
+                    draw_line(tip.0, tip.1, tip.0 - ux * 6.0 * ps - px2 * 5.0 * ps, tip.1 - uy * 6.0 * ps - py2 * 5.0 * ps, 2.0 * ps, theme::gold());
+                    let label = format!("{}  {:.0} 格", step.hint(), dist);
+                    let lw = ui.text_w(&label, 9.0 * ps);
+                    ui.text(&label, ox - lw * 0.5, oy + 20.0 * ps, 9.0 * ps, theme::gold());
+                }
+            }
+        }
+    }
 }
+
 
 // ─────────────────────────── 单测（纯几何 / 纯字符串）───────────────────────────
 

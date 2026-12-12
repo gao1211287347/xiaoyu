@@ -173,6 +173,29 @@ pub fn layout(sw: f32, sh: f32, s: f32, n_items: usize) -> BagLayout {
 
 // ─────────────────────── 文案（全部写在本文件里） ───────────────────────
 
+/// 与**当前同部位装备**的强度对比（**纯函数**，单测可喂）。
+///
+/// 用户 2026-12-11：「装备穿戴什么的都设计上」—— 光看"强度 42"没法决定要不要换，
+/// 得给"换了差多少"。三种结果：
+/// * 身上没有同部位 → `"（当前空着）"`
+/// * 差不多（|差| < 1，取整后看不出来）→ `"持平"`
+/// * 更高/更低 → `"↑ +8"` / `"↓ -5"`
+fn compare_text(cur: Option<&Item>, cand: &Item) -> String {
+    match cur {
+        None => "（这一格当前空着，换了直接提升）".to_string(),
+        Some(c) => {
+            let d = cand.power - c.power;
+            if d.abs() < 1.0 {
+                "持平".to_string()
+            } else if d > 0.0 {
+                format!("↑ +{d:.0}")
+            } else {
+                format!("↓ {d:.0}")
+            }
+        }
+    }
+}
+
 /// 词条摘要，**最多两条**：`攻击 +12 · 暴击 +3%`
 fn affix_pair(it: &Item) -> String {
     let mut out = String::new();
@@ -744,6 +767,21 @@ pub fn draw(ui: &mut Ui, hud: &BagHud, g: &Game, lay: &BagLayout) {
             ptext(ui, &fit_text(ui, &sub, 9.0 * ps, dw), dx, top + line * 2.0, 9.0 * ps, theme::paper_dim());
             ptext(ui, &fit_text(ui, &affix_pair(it), 9.0 * ps, dw), dx, top + line * 3.0, 9.0 * ps, theme::paper());
             ptext(ui, &fit_text(ui, flavor(it.quality), 9.0 * ps, dw), dx, top + line * 4.0, 9.0 * ps, theme::gold_dark());
+            // 第 5 行：与身上同部位装备的对比（决定"要不要换"就靠这一行）
+            let cur = match it.kind {
+                crate::game::ItemKind::Weapon => g.player.eq_weapon.as_ref(),
+                crate::game::ItemKind::Armor => g.player.eq_armor.as_ref(),
+                crate::game::ItemKind::Trinket => g.player.eq_trinket.as_ref(),
+            };
+            let cmp = compare_text(cur, it);
+            let cmp_col = if cmp.starts_with('↑') || cmp.starts_with('（') {
+                theme::mint()
+            } else if cmp.starts_with('↓') {
+                theme::blood()
+            } else {
+                theme::paper_dim()
+            };
+            ptext(ui, &fit_text(ui, &cmp, 9.0 * ps, dw), dx, top + line * 5.0, 9.0 * ps, cmp_col);
         }
         None => {
             let msg = empty_hint(n_items == 0);
@@ -1068,5 +1106,31 @@ mod tests {
         hud.tap_cell(8, &mut cmd2);
         assert_eq!(hud.sel, Some(8));
         assert!(matches!(cmd2, UiCmd::None), "换一格又只是选中");
+    }
+}
+
+#[cfg(test)]
+mod bag_compare_tests {
+    use super::*;
+    use crate::game::ItemKind;
+
+    fn item(power: f32) -> Item {
+        Item {
+            kind: ItemKind::Weapon,
+            quality: 1,
+            power,
+            name: "测试件".to_string(),
+            affixes: [None; crate::game::MAX_AFFIX],
+        }
+    }
+
+    /// 对比文案的三条分支（空部位 / 更高 / 更低 / 持平）
+    #[test]
+    fn compare_text_covers_all_branches() {
+        let cand = item(50.0);
+        assert!(compare_text(None, &cand).contains("空着"), "没有同部位装备时要说明白");
+        assert_eq!(compare_text(Some(&item(42.0)), &cand), "↑ +8");
+        assert_eq!(compare_text(Some(&item(57.0)), &cand), "↓ -7");
+        assert_eq!(compare_text(Some(&item(50.4)), &cand), "持平", "差不到 1 就不该报涨跌");
     }
 }
