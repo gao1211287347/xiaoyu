@@ -25,6 +25,10 @@ extern "C" {
     /// 手机点击换算必须按这个空间走 —— `canvas.width`（设备像素）与 `screen_width()`
     /// 在部分 WebView 上并不相等，硬套 dpr 会算错（2026-12-13 真机"点背包打开地图"）。
     fn xsj_screen(w: i32, h: i32);
+    /// 把小地图矩形（引擎坐标）告诉 JS：`#btn-map` 那个 DOM 热区要**精确盖在小地图上**。
+    /// 早先它是 `right:0 top:0 30vw×16vh` —— 在 414 宽屏上覆盖 y0..143，
+    /// 正好把 HUD 的「背包」按钮（y≈120）盖住，于是"点背包却打开了地图"（2026-12-13 真机）。
+    fn xsj_map_zone(x: i32, y: i32, w: i32, h: i32);
     fn xsj_tap_y() -> f32;
     fn xsj_tap_seq() -> u32;
     fn xsj_stick_x() -> f32;
@@ -201,6 +205,29 @@ pub fn push_screen(w: f32, h: f32) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = (w, h);
+    }
+}
+
+/// 把小地图矩形同步给 JS（变了才发）。native 是 no-op。
+pub fn push_map_zone(x: f32, y: f32, w: f32, h: f32) {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static LAST: AtomicI64 = AtomicI64::new(i64::MIN);
+        let pack = |a: f32, b: f32| -> i64 { ((a.round() as i64) << 16) ^ (b.round() as i64 & 0xFFFF) };
+        let v = pack(x, y) ^ pack(w, h).rotate_left(7);
+        if LAST.swap(v, Ordering::Relaxed) != v {
+            xsj_map_zone(
+                x.round() as i32,
+                y.round() as i32,
+                w.round() as i32,
+                h.round() as i32,
+            );
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (x, y, w, h);
     }
 }
 

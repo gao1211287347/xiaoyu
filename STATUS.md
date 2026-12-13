@@ -1834,3 +1834,7 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 **为什么加**：今天我把 `io.env.xsj_screen` 写进 `io` 还不存在的作用域 → 整个 IIFE 抛 ReferenceError → **触摸桥静默失效**（坐标换算 + pointerdown 绑定全没执行），而 `cargo test` / `verify-page` / `stress` **全绿**，`node --check` 也绿（那是运行期错，不是语法错）。
 **新脚本 `scripts/js-check.sh`（4 类检查）**：①`web/index.html` 6 段内联脚本逐段 `node --check`；②关键桥标识在（`xsj_tap_seq` / `xsj_tap_x` / `__xsjToCanvas` / `xsj_screen`）；③**运行期顺序**（`scripts/js-order-check.py`）：所有 `io.env.*` 必须出现在 `miniquad_add_plugin(` **之后**；④坏样本/好样本都验过（坏样本 exit=1、好样本 exit=0）。
 **已接进 `deploy.sh`**：`cargo test` → `verify-page` → **`js-check`** → 上传，任一红就拒绝部署。`MIGRATION §8` 加第 11 条。
+23:15 lead（本机时钟）: 【"点背包却打开地图"的第二层原因修掉 build 1214-011232-99997cf】wasm 3146591B（FRESH）/ **366 passed** / verify 99/99 / js-check PASS / stress **PASS** / live-smoke **9/9**。
+**真因（坐标修好也照样错）**：DOM 的 `#btn-map` 热区是 `right:0 top:0 30vw×16vh`（上限 170×150），在 414×896 屏上覆盖 **x290..414 / y0..143** —— **正好把 HUD 的「背包」按钮（364,120）盖住**。而 `#tap-layer` 排在最前（最低层），pointerdown 被更靠后的 `#btn-map` 吃掉 → 点背包 = 点地图。
+**修法**：把“小地图矩形”抽成**唯一真源** `ui::minimap_rect(s)`，绘制与热区都用它；`input::push_map_zone()` 每帧把该矩形（引擎坐标）推给 JS，JS 换算成 CSS 后**精确摆放** `#btn-map`（`left/top/width/height`，并清掉 `right/max-*`）。CSS 默认值也先收小到 `26vw×11vh`（兜底）。
+**验证**：`js-check` 34 处 `io.env.*` 顺序正常；`live-smoke` 9/9；本地 414×896 下小地图约在 y16..148 的右上角，而 HUD 按钮列从 y≈108 开始 —— 现在热区只盖小地图本身，不再压按钮。

@@ -294,7 +294,8 @@
   #tap-layer { left:0; top:0; width:100%; height:100%; }
   #stick-zone { left:0; bottom:0; width:46vw; height:46vh; }
   #btn-stats { left:0; top:0; width:34vw; height:9vh; max-width:200px; max-height:70px; }
-  #btn-map { right:0; top:0; width:30vw; height:16vh; max-width:170px; max-height:150px; }
+  /* 默认只占右上角一小块（兜底）；引擎会每帧把真实小地图矩形推过来（`xsj_map_zone`） */
+  #btn-map { right:0; top:0; width:26vw; height:11vh; max-width:150px; max-height:120px; }
 </style>
 </head>
 <body>
@@ -773,6 +774,26 @@ window.__xsjHzMaxMs = 0;   // 窗口内**最大**间隔（ms）—— 用于区�
           new Uint8Array(wasm_memory.buffer, ptr | 0, n).set(enc.subarray(0, n));
           return enc.length;
         } catch (e) { return 0; }
+      };
+      // 引擎每帧推小地图矩形（引擎坐标）→ 换算成 CSS 后精确摆放 `#btn-map`。
+      // 这样"点小地图开大地图"的热区永远贴着画出来的小地图，不会盖住 HUD 按钮列。
+      io.env.xsj_map_zone = function (x, y, w, h) {
+        var el = document.getElementById('btn-map');
+        if (!el) return;
+        var c = document.getElementById('glcanvas');
+        var r = c ? c.getBoundingClientRect() : { left: 0, top: 0, width: 1, height: 1 };
+        var S0 = window.__xsj || {};
+        var ew = (S0.screen && S0.screen.w > 0) ? S0.screen.w : (c ? c.width : r.width);
+        var eh = (S0.screen && S0.screen.h > 0) ? S0.screen.h : (c ? c.height : r.height);
+        var kx = r.width > 0 ? (r.width / ew) : 1;
+        var ky = r.height > 0 ? (r.height / eh) : 1;
+        el.style.width = (w * kx) + 'px';
+        el.style.height = (h * ky) + 'px';
+        el.style.left = (r.left + x * kx) + 'px';
+        el.style.top = (r.top + y * ky) + 'px';
+        el.style.right = 'auto';
+        el.style.maxWidth = 'none';
+        el.style.maxHeight = 'none';
       };
       // 引擎每帧推自己的屏幕尺寸（`input::push_screen`）；触摸换算按它走，不靠 dpr 猜
       io.env.xsj_screen = function (w, h) {

@@ -792,6 +792,13 @@ pub struct Ui {
 const MM_RES: u32 = 56; // 小地图采样分辨率（格）
 const MM_CELLS: i32 = 34; // 覆盖 34×34 世界格
 
+/// 小地图矩形（**唯一真源**）：`(x, y, size, _)`。绘制与 DOM 热区都用它，
+/// 这样"点小地图开大地图"的热区永远和画出来的小地图一致（不再有固定 `30vw×16vh` 盖住按钮）。
+pub fn minimap_rect(s: f32) -> (f32, f32, f32, f32) {
+    let size = 132.0 * s;
+    (screen_width() - size - 18.0 * s, 16.0 * s, size, size)
+}
+
 impl Ui {
     pub async fn new() -> Self {
         // 中文像素字体（zpix 子集，含 ASCII）：优先；退化到内置字体也不阻塞启动
@@ -1438,9 +1445,9 @@ impl Ui {
 
     fn draw_minimap(&mut self, g: &Game) {
         let s = self.s();
-        let size = 132.0 * s;
-        let x = screen_width() - size - 18.0 * s;
-        let y = 16.0 * s;
+        let (x, y, size, _) = minimap_rect(s);
+        // 把这块矩形告诉 JS：DOM 的 `#btn-map` 要精确盖在它上面（别盖住 HUD 按钮列）
+        crate::input::push_map_zone(x, y, size, size);
         widgets::pixel_frame(x, y, size, size, theme::night(), theme::ink(), 2.0 * s);
         if let Some(tex) = &self.minimap {
             draw_texture_ex(
