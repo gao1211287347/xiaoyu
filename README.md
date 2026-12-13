@@ -65,7 +65,7 @@
 | 📜 **任务链** | 8 步主线，每步带目标类型（NPC / 村庄 / 洞窟 / 关卡）→ 方向箭 + 距离 + 地图目标环，可一键**「自动前往」** |
 | 🏆 **排行榜** | 本机榜（会话内 + 排序规则）+ **全区榜**（服务端 PHP + SQLite，按关卡分页查看） |
 | 🕸️ **地图** | 小地图（随相机朝向旋转）+ 全屏大地图（分帧采样、地形图例、村庄/洞窟/NPC 标注、任务目标环） |
-| ⏸️ **时停** | 打开任何面板时世界完全冻结（怪不动、本局计时不走），HUD 显示「⏸ 时停」 |
+| **时停** | 打开任何面板时世界完全冻结（怪不动、本局计时不走），HUD 显示「⏸ 时停」 |
 
 ---
 
@@ -73,82 +73,82 @@
 
 <table>
 <tr>
-<td width="50%">
+<td width="50%" align="center">
 
 **大厅（主页面）**
 <br>
 中间是角色、左边属性、右边装备、底部五键与进度摘要
 <br>
-<img src="./docs/shots/lobby.png" width="100%">
+<img src="./docs/shots/lobby.png" width="330" align="center">
 
 </td>
-<td width="50%">
+<td width="50%" align="center">
 
 **全屏大地图**
 <br>
 地形六档配色、240 格视野、图例、任务目标金环
 <br>
-<img src="./docs/shots/bigmap.png" width="100%">
+<img src="./docs/shots/bigmap.png" width="330" align="center">
 
 </td>
 </tr>
 <tr>
-<td width="50%">
+<td width="50%" align="center">
 
 **商店 · 装备铺（两段式购买）**
 <br>
 第一次点只选中预览（金边 + 「确认」），第二次才扣魂晶
 <br>
-<img src="./docs/shots/shop-preview.png" width="100%">
+<img src="./docs/shots/shop-preview.png" width="330" align="center">
 
 </td>
-<td width="50%">
+<td width="50%" align="center">
 
 **全区排行榜**
 <br>
 本机 / 全区双页签、8 个关卡切换、服务端 TSV
 <br>
-<img src="./docs/shots/leaderboard.png" width="100%">
+<img src="./docs/shots/leaderboard.png" width="330" align="center">
 
 </td>
 </tr>
 <tr>
-<td width="50%">
+<td width="50%" align="center">
 
 **任务卡展开 + 方向指引**
 <br>
 展开面板 + 左侧罗盘箭头（目标方向与距离）
 <br>
-<img src="./docs/shots/quest.png" width="100%">
+<img src="./docs/shots/quest.png" width="330" align="center">
 
 </td>
-<td width="50%">
+<td width="50%" align="center">
 
 **背包（含装备对比行）**
 <br>
 15 格网格、选中详情、第 5 行是「与身上同部位」的强度差
 <br>
-<img src="./docs/shots/bag.png" width="100%">
+<img src="./docs/shots/bag.png" width="330" align="center">
 
 </td>
 </tr>
 <tr>
-<td width="50%">
+<td width="50%" align="center">
 
 **洞窟：分层剖面渲染**
 <br>
 按深度切片 + 腔室足迹（不是贴图，是逐格算出来的）
 <br>
-<img src="./docs/shots/cave.png" width="100%">
+<img src="./docs/shots/cave.png" width="330" align="center">
 
 </td>
-<td width="50%">
+<td width="50%" align="center">
 
 **HUD：关卡 · 段 · 击杀进度**
 <br>
 「第 1 关 · 第 1 段  0/47  0:06」
 <br>
-<img src="./docs/shots/hud.png" width="100%">
+<img src="./docs/shots/hud.png" width="330" align="center">
 
 </td>
 </tr>
