@@ -423,11 +423,13 @@ pub fn draw(ui: &mut Ui, hud: &LevelsHud, g: &Game, lay: &LevelsLayout) {
                 fg,
             );
         } else {
-            ptext(ui, &stars_txt, rx + rw - 62.0 * ps, ry + rh * 0.72, 10.0 * ps, fg);
+            // 星级在右块**左边**画（见本段末尾）：先留注释占位
             // 右侧：可打显示三波杀数，未解锁显示"需上一关 *"
+            // 「杀 47/60/73」= 拿 1★ / 2★ / 3★ 各需要杀多少只。
+            // 原先只写裸数字，玩家根本不知道那三个数是什么（2026-12-13 截图看出来的）。
             let tail = match st {
                 RowState::Locked => "需上一关 *".to_string(),
-                _ => format!("{}/{}/{}", def.kills[0], def.kills[1], def.kills[2]),
+                _ => format!("杀 {}/{}/{}", def.kills[0], def.kills[1], def.kills[2]),
             };
             let tw = pwid(ui, &tail, 9.0 * ps);
             ptext(
@@ -437,6 +439,15 @@ pub fn draw(ui: &mut Ui, hud: &LevelsHud, g: &Game, lay: &LevelsLayout) {
                 ry + rh * 0.72,
                 9.0 * ps,
                 theme::paper_dim(),
+            );
+            let sw2 = pwid(ui, &stars_txt, 10.0 * ps);
+            ptext(
+                ui,
+                &stars_txt,
+                (rx + rw - tw - 10.0 * ps - sw2).max(rx + 6.0 * ps),
+                ry + rh * 0.72,
+                10.0 * ps,
+                fg,
             );
         }
     }
