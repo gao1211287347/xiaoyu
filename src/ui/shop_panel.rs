@@ -768,24 +768,26 @@ impl ShopHud {
             if let Some(i) = lay.hit_buy(p.x, p.y) {
                 if i < GEAR_ROWS {
                     let slot = i as u8;
-                    if matches!(
-                        shop::gear_row_state(shards, slot, player_level),
-                        shop::RowState::Ready
-                    ) {
-                        match gear_row_action(self.preview, slot) {
-                            GearRowAct::Preview(s2) => {
-                                self.preview = Some(s2);
-                                #[cfg(not(target_arch = "wasm32"))]
-                                if std::env::var("XSJ_SHOP_UI_DBG").is_ok() {
-                                    println!("[shop-ui] preview gear slot={s2}（不扣钱）");
-                                }
-                                return; // 这一下**不买东西**
+                    match gear_row_action(self.preview, slot) {
+                        // **预览不要求钱够**：买不起也该能先看看是什么货（"点一次看、点第二次才买"）
+                        GearRowAct::Preview(s2) => {
+                            self.preview = Some(s2);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if std::env::var("XSJ_SHOP_UI_DBG").is_ok() {
+                                println!("[shop-ui] preview gear slot={s2}（不扣钱）");
                             }
-                            GearRowAct::Buy(s2) => {
-                                self.preview = None;
+                            return; // 这一下**不买东西**
+                        }
+                        // 第二下才真买：这时才查钱够不够（不够就什么都不发，和原来一致）
+                        GearRowAct::Buy(s2) => {
+                            self.preview = None;
+                            if matches!(
+                                shop::gear_row_state(shards, s2, player_level),
+                                shop::RowState::Ready
+                            ) {
                                 *cmd = UiCmd::ShopBuyGear(s2);
-                                return;
                             }
+                            return;
                         }
                     }
                 }
