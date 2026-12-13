@@ -20,6 +20,9 @@ use crate::game::{BagDrop, Game, RunEnd, DROP_SRC_LOAD};
 #[derive(Clone, Default)]
 pub struct RunView {
     pub phase: u8,
+    /// 当前第几关（1..=8）。**`seg` 是"段"不是"关"** —— 一关 3 段，
+    /// 早先 HUD 把 `seg` 当关号显示，开局第 1 关就写成"第 2 关"（2026-12-13 截图抓到）。
+    pub level: u8,
     pub seg: u8,
     pub seg_kill: u32,
     pub seg_need: u32,
@@ -49,6 +52,7 @@ impl RunView {
         let sum = g.run_summary();
         Self {
             phase: s.phase,
+            level: g.current_level().id,
             seg: s.seg,
             seg_kill: s.seg_kill,
             seg_need: s.seg_need,
@@ -652,7 +656,7 @@ fn draw_bar(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
     widgets::pixel_frame(x, y, w, h, theme::night(), theme::ink(), 1.5 * s);
     draw_rectangle(x + 2.0 * ps, y + 2.0 * ps, 3.0 * ps, h - 4.0 * ps, theme::gold());
 
-    let head = format!("第 {} 关", v.seg.max(1));
+    let head = format!("第 {} 关 · 第 {} 段", v.level.max(1), v.seg.max(1));
     ptext(ui, &head, x + 10.0 * ps, y + 12.0 * ps, 11.0 * ps, theme::gold());
     let prog = format!("{}/{}", v.seg_kill, v.seg_need.max(v.seg_kill));
     let pw = pwid(ui, &prog, 11.0 * ps);
@@ -1076,6 +1080,7 @@ mod tests {
     fn view(phase: u8, seg_times: [f32; 3], run_t: f32) -> RunView {
         RunView {
             phase,
+            level: 1,
             seg: 2,
             seg_kill: 3,
             seg_need: 12,
