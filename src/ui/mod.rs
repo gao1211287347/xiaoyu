@@ -1000,6 +1000,12 @@ impl Ui {
         }
     }
 
+    /// 探针专用：把排行榜切到指定的页签（0=本机 1=全区）。**只在 native 验收里用**。
+    pub fn set_board_tab_for_probe(&mut self, tab: u8) {
+        self.board_tab = tab;
+        self.board_fetch_t = -9.0;
+    }
+
     /// 取走一次"自动前往"请求（`main` 每帧调一次，取走即清）。
     pub fn take_auto_go(&mut self) -> Option<(f32, f32)> {
         self.auto_go_req.take()

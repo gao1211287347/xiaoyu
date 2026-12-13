@@ -382,7 +382,9 @@ pub struct BoardLayout {
     pub tabs: [(f32, f32, f32, f32); 2],
     /// 全区页签里的 8 个关卡切换按钮（第 i 个 = 第 i+1 关）
     pub levels: [(f32, f32, f32, f32); 8],
-    /// 列表起点（关卡按钮那一行下面）
+    /// 表头（"第 N 关 · 全区 X 条"）的 y —— **单独一行**，不许与关卡按钮重叠
+    pub header_top: f32,
+    /// 列表起点（表头下面）
     pub list_top: f32,
     /// 行高（行数由数据决定）
     pub row_h: f32,
@@ -416,7 +418,9 @@ pub fn board_layout(sw: f32, sh: f32, s: f32) -> BoardLayout {
     for (i, sl) in levels.iter_mut().enumerate() {
         *sl = (x + 12.0 * s + (lw + gap) * i as f32, ly, lw, lh);
     }
-    let list_top = ly + lh + 8.0 * s;
+    // 表头单独一行（原先是 `rows_top - 6s`，被关卡按钮那一行盖住 —— 截图抓到的）
+    let header_top = ly + lh + 6.0 * s;
+    let list_top = header_top + (18.0 * s).max(16.0);
 
     BoardLayout {
         panel: (x, y, w, h),
@@ -425,6 +429,7 @@ pub fn board_layout(sw: f32, sh: f32, s: f32) -> BoardLayout {
         levels,
         row_h: (18.0 * s).max(16.0),
         rows_top: list_top,
+        header_top,
         list_top,
     }
 }
@@ -479,9 +484,24 @@ pub(super) fn draw_board(
     widgets::pixel_frame(x, y, w, h, theme::night(), theme::gold_dark(), 2.0 * s);
     widgets::corner_marks(x, y, w, h, theme::gold(), 16.0 * s);
 
+    // 标题居中在**页签右侧剩余空间**里（整面板居中会压到页签上 —— 截图抓到的）
     let title = if tab == 1 { "排行榜 · 全区" } else { "排行榜 · 本机" };
-    let tw = ui.text_w(title, 16.0 * s);
-    ui.text(title, x + (w - tw) * 0.5, y + 24.0 * s, 16.0 * s, theme::gold());
+    let (t0x, t0y, _t0w, t0h) = lay.tabs[1];
+    let span_l = t0x + _t0w + 8.0 * s;
+    let span_r = lay.close.0 - 6.0 * s;
+    let tfs = (14.0 * s).max(12.0);
+    let mut tw = ui.text_w(title, tfs);
+    if span_r - span_l < tw && tw > 0.0 {
+        // 太窄就缩字，别压页签也别压关闭按钮
+        let k = ((span_r - span_l) / tw).clamp(0.6, 1.0);
+        let f2 = (tfs * k).max(9.0);
+        let tw2 = ui.text_w(title, f2);
+        ui.text(title, span_l + ((span_r - span_l) - tw2).max(0.0) * 0.5, t0y + t0h * 0.72, f2, theme::gold());
+        tw = tw2;
+        let _ = tw;
+    } else {
+        ui.text(title, span_l + ((span_r - span_l) - tw).max(0.0) * 0.5, t0y + t0h * 0.72, tfs, theme::gold());
+    }
 
     // 两个页签（选中态金边）
     for (i, label) in ["本机", "全区"].iter().enumerate() {
@@ -531,7 +551,7 @@ pub(super) fn draw_board(
         } else {
             format!("第 {level} 关 · 全区 {} 条", rows.len())
         };
-        ui.text(&head, x + 12.0 * s, lay.rows_top - 6.0 * s, 10.0 * s, theme::paper_dim());
+        ui.text(&head, x + 12.0 * s, lay.header_top + 12.0 * s, 10.0 * s, theme::paper_dim());
         for (i, r) in rows.iter().take(max_rows).enumerate() {
             let ry = lay.rows_top + lay.row_h * (i as f32 + 1.0);
             let line = crate::game::board::format_line(
@@ -559,7 +579,7 @@ pub(super) fn draw_board(
         } else {
             format!("共 {} 条 · 总星 {tot} · 最快 {} · 总击杀 {kills}", g.board.len(), fmt_t(fastest))
         };
-        ui.text(&head, x + 12.0 * s, lay.rows_top - 6.0 * s, 10.0 * s, theme::paper_dim());
+        ui.text(&head, x + 12.0 * s, lay.header_top + 12.0 * s, 10.0 * s, theme::paper_dim());
 
         let ranked = crate::game::board::rank(&g.board);
         for (i, e) in ranked.iter().take(max_rows).enumerate() {

@@ -2348,6 +2348,16 @@ async fn main() {
             }
         }
     }
+    // native 验收：`XSJ_BOARD=1` 直接开局打开排行榜（不必靠点注入，几何改动可以肉眼验）
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("XSJ_BOARD").is_ok() {
+        app.ui.board_open = true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("XSJ_BOARD_REMOTE").is_ok() {
+        app.ui.board_open = true;
+        app.ui.set_board_tab_for_probe(1);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_NO_LOBBY").is_ok() {
         app.ui.lobby = false;
