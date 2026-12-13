@@ -14,12 +14,12 @@ set -uo pipefail
 ROOT="/root/workspace/xsj"
 SRC="$ROOT/scripts/gpu-probe.html"
 DOCS="$ROOT/docs"
-SERVER_HOST="<deploy-host>"; SERVER_PORT="51453"; SERVER_USER="root"
+SERVER_HOST="${XSJ_DEPLOY_HOST:?需要环境变量 XSJ_DEPLOY_HOST（部署服务器地址）}"; SERVER_PORT="51453"; SERVER_USER="root"
 REMOTE_DIR="/www/wwwroot/ascv.cn/sj"
 REMOTE_NAME="_gpuprobe.html"
 PUBLIC="https://iqiv.cn/sj/$REMOTE_NAME"
 SSH_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=10)
-export SSHPASS='<REDACTED>'
+export SSHPASS="${XSJ_DEPLOY_PASS:?需要环境变量 XSJ_DEPLOY_PASS（服务器密码）；本仓库不保存任何凭据}"
 
 say() { printf '[gpu-probe] %s\n' "$*"; }
 die() { printf '[gpu-probe][FAIL] %s\n' "$*" >&2; exit 2; }

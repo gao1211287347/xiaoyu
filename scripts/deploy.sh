@@ -15,7 +15,7 @@ set -euo pipefail
 
 ROOT="/root/workspace/xsj"
 WEB="$ROOT/web"
-SERVER_HOST="<deploy-host>"
+SERVER_HOST="${XSJ_DEPLOY_HOST:?需要环境变量 XSJ_DEPLOY_HOST（部署服务器地址）}"
 SERVER_PORT="51453"
 SERVER_USER="root"
 REMOTE_DIR="/www/wwwroot/ascv.cn/sj"
@@ -45,7 +45,7 @@ warn() { printf '[deploy][WARN] %s\n' "$*" >&2; }
 netw() { printf '[deploy][NETWORK_FLAKY] %s\n' "$*" >&2; }
 cmiss(){ printf '[deploy][CONTENT_MISMATCH] %s\n' "$*" >&2; }
 
-export SSHPASS='<REDACTED>'
+export SSHPASS="${XSJ_DEPLOY_PASS:?需要环境变量 XSJ_DEPLOY_PASS（服务器密码）；本仓库不保存任何凭据}"
 command -v sshpass >/dev/null || die "缺少 sshpass"
 command -v curl    >/dev/null || die "缺少 curl"
 

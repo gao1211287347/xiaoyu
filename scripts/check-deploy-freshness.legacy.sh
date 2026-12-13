@@ -27,12 +27,12 @@ LASTDEPLOY="$ROOT/docs/last-deploy.json"
 HISTLOG="$ROOT/docs/deploy-freshness.log"
 LOG_MAX=$((64*1024))                      # 历史日志单文件 64KB 上限
 DL_MAX=$((12*1024*1024))                  # 单个下载最多 12MB（wasm 约 2.7MB，足够）
-SERVER_HOST="<deploy-host>"
+SERVER_HOST="${XSJ_DEPLOY_HOST:?需要环境变量 XSJ_DEPLOY_HOST（部署服务器地址）}"
 SERVER_PORT="51453"
 SERVER_USER="root"
 REMOTE_DIR="/www/wwwroot/ascv.cn/sj"
 SSH_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=15 -o ServerAliveInterval=10)
-export SSHPASS="${SSHPASS:-<REDACTED>}"
+export SSHPASS="${XSJ_DEPLOY_PASS:?需要环境变量 XSJ_DEPLOY_PASS（服务器密码）}"
 
 QUIET=0; JSONOUT=0; RECORD=0; USE_SSH=0
 for a in "$@"; do

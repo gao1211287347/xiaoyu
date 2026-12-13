@@ -36,7 +36,7 @@ bash scripts/stress.sh                      # 长跑门禁，VERDICT 必须 PASS
 - **native 截图/探针**：`XSJ_SIZE=414x896 XSJ_QUALITY=2 XSJ_AUTOSHOT=60 XSJ_SHOT=/root/preview/x.png timeout 150 xvfb-run -a target/release/xsj`
 - **按钮点击注入**：`XSJ_CLICK_AT="x,y" XSJ_CLICK_FRAME=30`（**注意**：探针按"第 n 次调用"计数，不是第 n 帧；同一坐标换帧号会落到不同控件 → 不可靠，见 §6）
 - **指令探针**：`XSJ_CMD_LOG=1` 把每条真正到达 main 的 `UiCmd` 打一行（**排查"按钮点了没反应"的第一步**）
-- **部署凭据**：在 `scripts/deploy.sh` 里（`SSHPASS=...`，root@<deploy-host>:51453）。**不在服务器上编译**。
+- **部署凭据**：一律走环境变量 `XSJ_DEPLOY_PASS` / `XSJ_DEPLOY_HOST`（**仓库内不保存任何凭据、不写死 IP**）。**不在服务器上编译**。
 - **本机时钟与调度器时钟不同步**（容器 `date -u` 12:00 时调度器报 11:44Z）→ 改 rrule 后**先看返回的 `scheduledAt` 是不是几分钟后**。
 
 ---
@@ -205,7 +205,7 @@ ROADMAP.md / CONTRACT.md 路线图 / 硬约定
 3. 读 `TODO.md` 的「★ 2026-12-12 夜·内容批总结」（今晚九件交付 / 三处指标误判 / 一次事故）与「★ 待用户回答（攒批，每条带我的建议）」
 4. 要动代码：先 `git log --oneline | head`；**工作树可能有 20 项未提交**（等用户点头）—— 别 `git checkout` 别人的文件，要撤销只做**精确反向编辑**
 5. 部署一律 `bash scripts/deploy.sh`（内含单测门禁 + verify-page），**不要手搓 rsync**
-6. 巡检测延迟：`curl --resolve iqiv.cn:443:<deploy-host> …`（**绕开本机 DNS**）；DNS 单独用 `getent hosts iqiv.cn` 看（`dsh-app` 会把 `/etc/resolv.conf` 改回"路由器优先"，>1s 就重写成 223.5.5.5 那条）
+6. 巡检测延迟：`curl --resolve iqiv.cn:443:<SERVER_HOST> …`（**绕开本机 DNS**）；DNS 单独用 `getent hosts iqiv.cn` 看（`dsh-app` 会把 `/etc/resolv.conf` 改回"路由器优先"，>1s 就重写成 223.5.5.5 那条）
 7. 测 HUD 按钮/任何"关卡内"画面：**必须带 `XSJ_NO_LOBBY=1`** —— 开局默认停在**大厅**，大厅会先把点击吃掉
 8. 手机点不动类问题：先看 `?diag=1` 里的 `tap seq=` 是否随点击 +1（不动 = DOM 侧；会动但没反应 = Rust 命中/遮挡）
 9. 部署后/巡检时跑 **`bash scripts/live-smoke.sh`**（7 条）：线上 HTML 里 `#glcanvas` / **`#tap-layer`** / `xsj_tap_seq` / `#touch` / miniquad 插件 / `tap seq=` 是否都在，外加线上 wasm 与本地 md5 一致。**它抓的是"门禁全绿但线上少了个关键前端标识"那类事故**（2026-12-12 手机按钮修复就是这么坏的）。

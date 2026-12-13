@@ -29,6 +29,9 @@ extern "C" {
     /// 早先它是 `right:0 top:0 30vw×16vh` —— 在 414 宽屏上覆盖 y0..143，
     /// 正好把 HUD 的「背包」按钮（y≈120）盖住，于是"点背包却打开了地图"（2026-12-13 真机）。
     fn xsj_map_zone(x: i32, y: i32, w: i32, h: i32);
+    /// 告诉 JS「现在有面板/大厅挡着」→ 长按类热区（摇杆/攻击/技能/小地图/属性）**让位**。
+    /// 否则 `#stick-zone`（左下 46vw×46vh）会盖住大厅的「开始/背包」和面板底部，真机上点它们等于推摇杆。
+    fn xsj_ui_blocking(v: u32);
     fn xsj_tap_y() -> f32;
     fn xsj_tap_seq() -> u32;
     fn xsj_stick_x() -> f32;
@@ -205,6 +208,23 @@ pub fn push_screen(w: f32, h: f32) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = (w, h);
+    }
+}
+
+/// 面板/大厅打开时，让 DOM 长按热区让位给坐标层（变了才发）。native 是 no-op。
+pub fn push_ui_blocking(blocking: bool) {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        static LAST: AtomicU8 = AtomicU8::new(2);
+        let v = if blocking { 1 } else { 0 };
+        if LAST.swap(v, Ordering::Relaxed) != v {
+            xsj_ui_blocking(v as u32);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = blocking;
     }
 }
 

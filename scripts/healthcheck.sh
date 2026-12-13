@@ -15,13 +15,13 @@ set -uo pipefail
 ROOT="/root/workspace/xsj"
 LOCAL_WASM="$ROOT/target/wasm32-unknown-unknown/release/xsj.wasm"
 LOCAL_JS="$ROOT/web/mq_js_bundle.js"
-SERVER_HOST="<deploy-host>"
+SERVER_HOST="${XSJ_DEPLOY_HOST:?需要环境变量 XSJ_DEPLOY_HOST（部署服务器地址）}"
 SERVER_PORT="51453"
 SERVER_USER="root"
 REMOTE_DIR="/www/wwwroot/ascv.cn/sj"
 PUBLIC_URL="https://iqiv.cn/sj/"
 SSH_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=15 -o ServerAliveInterval=10)
-export SSHPASS='<REDACTED>'
+export SSHPASS="${XSJ_DEPLOY_PASS:?需要环境变量 XSJ_DEPLOY_PASS（服务器密码）；本仓库不保存任何凭据}"
 
 BAD=0
 FAIL=()

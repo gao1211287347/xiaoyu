@@ -8,10 +8,10 @@ ROOT="/root/workspace/xsj"
 LOCAL_WASM="$ROOT/target/wasm32-unknown-unknown/release/xsj.wasm"
 LOCAL_HTML="$ROOT/web/index.html"
 PUBLIC_URL="https://iqiv.cn/sj/"
-SERVER_HOST="<deploy-host>"; SERVER_PORT="51453"; SERVER_USER="root"
+SERVER_HOST="${XSJ_DEPLOY_HOST:?需要环境变量 XSJ_DEPLOY_HOST（部署服务器地址）}"; SERVER_PORT="51453"; SERVER_USER="root"
 REMOTE_DIR="/www/wwwroot/ascv.cn/sj"
 SSH_OPTS=(-o StrictHostKeyChecking=no -o ConnectTimeout=12 -o ServerAliveInterval=10)
-export SSHPASS='<REDACTED>'
+export SSHPASS="${XSJ_DEPLOY_PASS:?需要环境变量 XSJ_DEPLOY_PASS（服务器密码）；本仓库不保存任何凭据}"
 NO_SSH=0; [ "${1:-}" = "--no-ssh" ] && NO_SSH=1
 
 hr() { printf '%s\n' "------------------------------------------------------------"; }

@@ -22,7 +22,7 @@
 |---|---|
 | 项目名 | 小雨世界 / xsj（Rust + macroquad 0.4 → wasm32，2D 俯视像素 ARPG） |
 | 本地目录 | `/root/workspace/xsj` |
-| 线上 | https://iqiv.cn/sj/ （服务器 `<deploy-host>:51453`，远端目录 `/www/wwwroot/ascv.cn/sj`，密码已内置在 `scripts/deploy.sh`，用 sshpass） |
+| 线上 | https://iqiv.cn/sj/ （服务器 `<deploy-host>:<port>`，远端目录 `/www/wwwroot/ascv.cn/sj`，密码走环境变量 `XSJ_DEPLOY_PASS`，用 sshpass） |
 | 关键文件 | `src/main.rs`（装配/相机/探针）、`src/render2d.rs`（绘制）、`src/gfx/mod.rs`（三趟 GPU 渲染）、`src/art.rs`（全部程序化像素素材）、`src/world/`（地形/洞穴/群系）、`src/game/`（玩法/AI/战斗/存档）、`src/ui/mod.rs`（HUD/面板）、`web/index.html`（加载页/触控层/诊断面板） |
 | 记录文件 | `STATUS.md`（逐条时间线，最权威）、`TODO.md`（待办）、`ROADMAP.md`（阶段）、`CONTRACT.md`、`docs/last-deploy.json`（线上留痕）、`docs/perf-guard.json`（性能基线） |
 | 定时任务 | `schedule-39ef6149-1717-41ae-a88f-15dd4f208bcf`，每 10 分钟，目标 = 当前接管会话；prompt 里写明"活派团队、Lead 只集成/部署/验收" |

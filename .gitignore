@@ -1,7 +1,3 @@
 /target
-/samples
-/tmp
-*.log
-*.png
-!/web/*.png
-!/docs/*.png
+**/*.rs.bk
+.DS_Store

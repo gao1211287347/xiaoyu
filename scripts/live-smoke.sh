@@ -9,7 +9,7 @@
 # 判据: 每条 ok 才 PASS；任一 fail → exit 1
 set -uo pipefail
 ROOT="/root/workspace/xsj"
-IP="${XSJ_LIVE_IP:-<deploy-host>}"
+IP="${XSJ_LIVE_IP:?需要 XSJ_LIVE_IP（线上服务器 IP，用于 --resolve 绕开本机 DNS）}"
 URL="https://iqiv.cn/sj/"
 say()  { printf '[live-smoke] %s\n' "$*"; }
 ok=0; bad=0
