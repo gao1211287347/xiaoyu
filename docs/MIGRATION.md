@@ -211,4 +211,5 @@ ROADMAP.md / CONTRACT.md 路线图 / 硬约定
 9. 部署后/巡检时跑 **`bash scripts/live-smoke.sh`**（7 条）：线上 HTML 里 `#glcanvas` / **`#tap-layer`** / `xsj_tap_seq` / `#touch` / miniquad 插件 / `tap seq=` 是否都在，外加线上 wasm 与本地 md5 一致。**它抓的是"门禁全绿但线上少了个关键前端标识"那类事故**（2026-12-12 手机按钮修复就是这么坏的）。
 10. 长跑压测 `bash scripts/stress.sh`：**fps 只报数不判线**（llvmpipe 无意义），真机 fps 走 `device-fps.sh` / `?diag=1`
 11. 改洞口渲染：先 `bash scripts/pit-ab.sh afloor` 量噪声地板，改完 `cmp 改前.png 改后.png`（判据 `>0 且 ≥40/255`）；**别拿整屏 diff 当证据**（§6.11）
-12. 改注释/文档里的数字：**整行精确匹配替换**，别用 `re.sub` 跨行（今晚两次被正则咬：吃掉 670 行测试、吃掉 HANDOFF 首行）
+12. **改了 `web/index.html` 必跑 `bash scripts/js-check.sh`**（`deploy.sh` 已内置）：内联脚本语法 + 4 个桥标识 + **`io.env.*` 必须在 `miniquad_add_plugin` 之后**。2026-12-13 我把 `io.env.xsj_screen` 写进 `io` 还不存在的作用域 → 整个 IIFE 抛异常、**触摸桥静默失效**，而 cargo test / verify-page / stress / node --check 全绿。
+13. 改注释/文档里的数字：**整行精确匹配替换**，别用 `re.sub` 跨行（今晚两次被正则咬：吃掉 670 行测试、吃掉 HANDOFF 首行）
