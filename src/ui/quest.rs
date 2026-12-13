@@ -615,6 +615,24 @@ pub fn draw(ui: &mut Ui, g: &Game, lay: &QuestLayout) {
 mod quest_hud_tests {
     use super::*;
 
+    /// 「自动前往」按钮：必须在**小卡内部**、且**不压展开面板 / 箭头区**
+    #[test]
+    fn auto_go_button_does_not_cover_card_content() {
+        for (sw, sh, s) in [(414.0f32, 896.0f32, 0.6f32), (896.0, 414.0, 0.6), (360.0, 640.0, 0.6)] {
+            let lay = layout(sw, sh, s);
+            let ps = lay.ps;
+            let (cx, cy, cw, ch) = (lay.card.0, lay.card.1, lay.card.2, lay.card.3);
+            let bw = (76.0f32 * ps).max(64.0);
+            let bh = (20.0f32 * ps).max(18.0);
+            let bx = cx + cw * 0.5 - bw * 0.5;
+            let by = cy + ch - bh - 6.0 * ps;
+            assert!(bx >= cx - 1e-3 && bx + bw <= cx + cw + 1e-3, "{sw}x{sh} 按钮越出小卡（横向）");
+            assert!(by >= cy && by + bh <= cy + ch + 1e-3, "{sw}x{sh} 按钮越出小卡（纵向）");
+            // 展开面板在小卡下方：按钮底边不许伸进去
+            assert!(by + bh <= lay.panel.1 + 1e-3, "{sw}x{sh} 「自动前往」压住了展开面板");
+        }
+    }
+
     /// 屏幕尺寸 + 缩放：覆盖横屏/竖屏/最小缩放/720p~1080p（后两条是本次新增的横屏口径）
     const CASES: &[(f32, f32, f32)] = &[
         (896.0, 414.0, 0.6),   // 横屏手机（真实 ui_scale：min/max → 0.6）
