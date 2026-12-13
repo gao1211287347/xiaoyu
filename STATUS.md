@@ -1838,3 +1838,10 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 **真因（坐标修好也照样错）**：DOM 的 `#btn-map` 热区是 `right:0 top:0 30vw×16vh`（上限 170×150），在 414×896 屏上覆盖 **x290..414 / y0..143** —— **正好把 HUD 的「背包」按钮（364,120）盖住**。而 `#tap-layer` 排在最前（最低层），pointerdown 被更靠后的 `#btn-map` 吃掉 → 点背包 = 点地图。
 **修法**：把“小地图矩形”抽成**唯一真源** `ui::minimap_rect(s)`，绘制与热区都用它；`input::push_map_zone()` 每帧把该矩形（引擎坐标）推给 JS，JS 换算成 CSS 后**精确摆放** `#btn-map`（`left/top/width/height`，并清掉 `right/max-*`）。CSS 默认值也先收小到 `26vw×11vh`（兜底）。
 **验证**：`js-check` 34 处 `io.env.*` 顺序正常；`live-smoke` 9/9；本地 414×896 下小地图约在 y16..148 的右上角，而 HUD 按钮列从 y≈108 开始 —— 现在热区只盖小地图本身，不再压按钮。
+01:40 lead（本机时钟）: 【用户要求上 GitHub → 已发布】https://github.com/gao1211287347/xiaoyu （**公开**，master 分支，HEAD `fbcfed9`，69 提交，130 个跟踪文件 / 7.7M）。
+**`小雨` 这个名字被 GitHub 拒了**（仓库名不接受非 ASCII，API 422）→ 用拼音 **`xiaoyu`**，描述里写"小雨世界 · 用 Rust + macroquad 写的 2D 俯视角像素 ARPG"。
+**发布前脱敏（关键）**：扫到 **5 个脚本硬编码 SSH 密码**、多个脚本/文档写死服务器 IP →
+①脚本改成 `XSJ_DEPLOY_PASS` / `XSJ_DEPLOY_HOST` 环境变量；②文档 IP → `<deploy-host>`；③**发现历史里 2 个提交含密码、5 个含 IP**（已推上去过）→ `git bundle` 备份 `/root/xsj-pre-scrub-backup.bundle` 后 `filter-branch --tree-filter` 重写全部 69 个提交 + **强推**；复查 `git log -S` 密码/IP 均 **0**，线上 `raw` 抽查也干净。
+**新增 README.md（165 行，技术向）**：项目定位/线上地址、功能一览、技术栈（macroquad 0.4 + 3 个依赖）、**代码结构树**、本地构建、**门禁五层**（单测/页面/JS/压测/线上冒烟）、**手机触控桥原理图**、服务端接口表、5 条来自真实事故的工程规则、许可（保留所有权利）。
+**仓库元信息**：description + homepage(线上地址) + topics（rust/wasm/game/macroquad/pixel-art/arpg/webgl/wasm-game）。
+**同步暂停了定时任务**（`status: paused`）—— 用户说"先暂停"。
