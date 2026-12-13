@@ -2349,6 +2349,11 @@ async fn main() {
         }
     }
     // native 验收：`XSJ_BOARD=1` 直接开局打开排行榜（不必靠点注入，几何改动可以肉眼验）
+    // native 验收：`XSJ_QUEST_OPEN=1` 开局把任务卡展开（验「自动前往」按钮/箭头排版）
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("XSJ_QUEST_OPEN").is_ok() {
+        crate::ui::quest::set_expanded(true);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_BOARD").is_ok() {
         app.ui.board_open = true;

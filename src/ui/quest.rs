@@ -590,18 +590,28 @@ pub fn draw(ui: &mut Ui, g: &Game, lay: &QuestLayout) {
                     let up = -(dx * -sy_ + dz * -cy_);
                     let l = (rx * rx + up * up).sqrt().max(1e-3);
                     let (ux, uy) = (rx / l, -up / l); // 屏幕 y 向下，所以取反
-                    let (cx0, cy0, cw0, ch0) = lay.card;
-                    let ox = cx0 + cw0 * 0.5;
-                    let oy = cy0 + ch0 + 26.0 * ps;
+                    // 箭头位置：**屏幕左侧的罗盘位**。
+                    // 原来画在"卡片下方 26px" —— 卡片一展开，那正是展开面板第一行，
+                    // 截图直接看到两段文字叠在一起（2026-12-13 抓到）。右侧与上方全是 UI，
+                    // 左中这块是空的，放这里既不会压面板也不会压 HUD。
+                    let (sh_w, sh_h) = (screen_width(), screen_height());
+                    let ox = (28.0 * ps).min(sh_w * 0.18);
+                    let oy = sh_h * 0.42;
                     // 箭头：一条线 + 两条羽
                     let tip = (ox + ux * 14.0 * ps, oy + uy * 14.0 * ps);
                     draw_line(ox, oy, tip.0, tip.1, 2.0 * ps, theme::gold());
                     let (px2, py2) = (-uy, ux);
                     draw_line(tip.0, tip.1, tip.0 - ux * 6.0 * ps + px2 * 5.0 * ps, tip.1 - uy * 6.0 * ps + py2 * 5.0 * ps, 2.0 * ps, theme::gold());
                     draw_line(tip.0, tip.1, tip.0 - ux * 6.0 * ps - px2 * 5.0 * ps, tip.1 - uy * 6.0 * ps - py2 * 5.0 * ps, 2.0 * ps, theme::gold());
-                    let label = format!("{}  {:.0} 格", step.hint(), dist);
-                    let lw = ui.text_w(&label, 9.0 * ps);
-                    ui.text(&label, ox - lw * 0.5, oy + 20.0 * ps, 9.0 * ps, theme::gold());
+                    // 标签只写「目标 N 格」：整句 hint 已经在展开面板第一行里了，
+                    // 早先直接拼进标签，长度一张就横扫到面板上（截图抓到）。
+                    let label = format!("目标 {:.0} 格", dist);
+                    let lfs = (9.0 * ps).max(9.0);
+                    let lw = ui.text_w(&label, lfs);
+                    // 只许待在"展开面板左侧"这块空地里（面板在右边，别压上去）
+                    let right_limit = (lay.panel.0 - 8.0 * ps - lw).max(4.0);
+                    let lx = (ox - lw * 0.5).clamp(4.0, right_limit);
+                    ui.text(&label, lx, oy + 20.0 * ps, lfs, theme::gold());
                 }
             }
         }
