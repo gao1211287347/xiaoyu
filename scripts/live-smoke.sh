@@ -34,6 +34,11 @@ check "xsj_tap_seq 桥存在"            grep -q 'xsj_tap_seq'    "$TMP"
 check "#touch 层存在"                 grep -q 'id="touch"'     "$TMP"
 check "miniquad 插件注册"             grep -q 'miniquad_add_plugin' "$TMP"
 check "diag 面板有 tap seq= 行"        grep -q 'tap seq='       "$TMP"
+# **触摸桥的接线必须在**：`xsj_screen`（引擎尺寸同步）与 `__xsjToCanvas`（坐标换算）。
+# 2026-12-13 我把 `io.env.xsj_screen` 写进了"io 还不存在"的作用域 → 整个 IIFE 抛异常，
+# 触摸桥静默失效，而当时所有门禁都是绿的。这两条就是防它。
+check "xsj_screen 桥存在（坐标换算依赖它）" grep -q 'xsj_screen'    "$TMP"
+check "__xsjToCanvas 存在（坐标换算函数）"   grep -q '__xsjToCanvas' "$TMP"
 rm -f "$TMP"
 
 # wasm 与留痕一致（deploy.sh 已验，这里再独立确认一次）

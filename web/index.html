@@ -442,12 +442,19 @@
     // `e.clientX/Y` 是 CSS 像素，而引擎（`screen_width/height`）用的是 canvas 的绘制缓冲尺寸
     // （= CSS × devicePixelRatio）。手机 dpr 常是 2~3，直接传 clientX 会被引擎当成"点在左上角一小块"
     // —— 2026-12-13 用户真机反馈"点背包却打开了地图"，就是这么来的（背包在右中、地图热区在右上）。
+    // 引擎每帧把自己的屏幕尺寸推进来（桥在下面的 plugin 块里注册）。点击换算**优先按它**：
+    // `canvas.width`（设备像素）与引擎的 `screen_width()` 在部分 WebView 上不相等，
+    // 硬套 dpr 会算错（真机"点背包却打开地图"）。拿不到时才回退到 canvas 尺寸。
+    // ⚠️ 这里**不能**出现 `io.env.*`：本 IIFE 在 plugin 注册之前执行，`io` 还不存在，
+    // 一写就抛异常、整个触摸桥（含下面的 pointerdown 绑定）全部不执行 —— 2026-12-13 踩过。
     function toCanvas(clientX, clientY) {
       var c = document.getElementById('glcanvas');
       if (!c) return [clientX, clientY];
       var r = c.getBoundingClientRect();
-      var kx = r.width > 0 ? (c.width / r.width) : 1;
-      var ky = r.height > 0 ? (c.height / r.height) : 1;
+      var sw = (S.screen && S.screen.w > 0) ? S.screen.w : c.width;
+      var sh = (S.screen && S.screen.h > 0) ? S.screen.h : c.height;
+      var kx = r.width > 0 ? (sw / r.width) : 1;
+      var ky = r.height > 0 ? (sh / r.height) : 1;
       return [(clientX - r.left) * kx, (clientY - r.top) * ky];
     }
     window.__xsjToCanvas = toCanvas;   // 诊断面板/自检也要用
@@ -766,6 +773,11 @@ window.__xsjHzMaxMs = 0;   // 窗口内**最大**间隔（ms）—— 用于区�
           new Uint8Array(wasm_memory.buffer, ptr | 0, n).set(enc.subarray(0, n));
           return enc.length;
         } catch (e) { return 0; }
+      };
+      // 引擎每帧推自己的屏幕尺寸（`input::push_screen`）；触摸换算按它走，不靠 dpr 猜
+      io.env.xsj_screen = function (w, h) {
+        var S = window.__xsj || (window.__xsj = {});
+        S.screen = { w: w | 0, h: h | 0 };
       };
       io.env.xsj_tap_x = function () { var S = window.__xsj; return S ? (S.tapx || 0) : -1; };
       io.env.xsj_tap_y = function () { var S = window.__xsj; return S ? (S.tapy || 0) : -1; };
@@ -1270,7 +1282,8 @@ window.__xsjTierFor = function (renderer, dpr, score, cap) {
         if (S.view) {
           var v = S.view;
           lines.push('view canvas=' + v.cw + 'x' + v.ch + ' css=' + v.rw + 'x' + v.rh
-            + ' dpr=' + (v.dpr || 1) + ' ' + (v.orient || '?'));
+            + ' dpr=' + (v.dpr || 1) + ' ' + (v.orient || '?')
+            + ' engine=' + ((S.screen && S.screen.w) || '?') + 'x' + ((S.screen && S.screen.h) || '?'));
         }
         if (S.tapcx !== undefined) {
           lines.push('raw client=(' + Math.round(S.tapcx) + ',' + Math.round(S.tapcy) + ')'

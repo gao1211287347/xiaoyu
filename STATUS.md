@@ -1826,3 +1826,7 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 **方向检测**：新增 `orientationchange/resize` 钩子（记录横竖屏、触发一次 resize 让引擎重算），并在 `?diag=1` 打印 `canvas/css/dpr/orient`。
 **工具假阴性修正（重要）**：注入探针原来用 `FIRED` 守卫**只让本帧第一个消费者拿到点击**，真实点击是帧内全员可见的 —— 于是我"注入验按钮"测出假阴性（连查三次才定位）。已改成只去重打印、不再挡调用者。
 **全量按钮审计（修完后实测）**：HUD 六颗（背包/村庄/守村/关卡/技能/商店）**全部打开且时停**；大厅五颗（开始→进关、背包、武器强化→商店、排行榜→榜单、在逛逛→关大厅）**全部正常**；四个面板（背包/商店/技能/村庄/关卡）**点外面都能关**。
+21:15 lead（本机时钟）: 【坐标换算改成"按引擎自报尺寸" + 修一次自己造成的桥失效 build 1213-210947】wasm 3146453B（FRESH）/ **366 passed** / verify 99/99 / stress **PASS** / live-smoke **9/9**。
+**① 换算不靠猜 dpr**：新增 `io.env.xsj_screen` 桥，`input::push_screen()` 每帧把**引擎自己的 `screen_width/height`** 推给 JS（变了才发）；`toCanvas()` 优先按它换算，拿不到才回退 `canvas.width`。**真浏览器验证**：CSS(400,300) + 引擎 2560×1626 → tap=**(800,600)**（正好 2×，`seq` +1）。
+**② ⚠️ 我自己把触摸桥搞坏过一次（严重）**：第一次把 `io.env.xsj_screen = …` 写在了**"`io` 还不存在"的那个 IIFE** 里（plugin 注册在后面），结果整个 IIFE 抛异常 → `toCanvas` 与 pointerdown 绑定**全都没执行**，触摸桥静默失效（`__xsjToCanvas=undefined`、`tapseq` 恒 0）。**靠真浏览器 eval 才查出来**，当时 `cargo test`/`verify-page`/`stress` 全绿。
+**③ 门禁补洞**：`live-smoke.sh` 从 7 条加到 **9 条**，新增「`xsj_screen` 桥存在」「`__xsjToCanvas` 存在」—— 这类"前端桥静默坏掉"以后会被门禁抓住。

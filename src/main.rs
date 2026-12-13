@@ -1764,6 +1764,8 @@ impl App {
         if let Some((tx, tz)) = self.ui.take_auto_go() {
             self.game.auto_walk_to(tx, tz);
         }
+        // 让 JS 知道引擎的屏幕空间（手机点击换算按它走，不靠 dpr 猜）
+        crate::input::push_screen(screen_width(), screen_height());
         let cmd = self.ui.update_and_draw(&self.game);
         #[cfg(not(target_arch = "wasm32"))]
         if std::env::var("XSJ_LOBBY_DBG").is_ok() && crate::input::frame_no() % 60 == 0 {

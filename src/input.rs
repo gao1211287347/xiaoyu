@@ -21,6 +21,10 @@ extern "C" {
     fn xsj_board_fetch(level: u32);
     /// 全区榜：把已拿到的 JSON 复制进 wasm 内存，返回实际字节数（可能 > cap）
     fn xsj_board_read(ptr: *mut u8, cap: usize) -> usize;
+    /// 把**引擎自己认为的屏幕尺寸**告诉 JS（每帧一次；变了才真发）。
+    /// 手机点击换算必须按这个空间走 —— `canvas.width`（设备像素）与 `screen_width()`
+    /// 在部分 WebView 上并不相等，硬套 dpr 会算错（2026-12-13 真机"点背包打开地图"）。
+    fn xsj_screen(w: i32, h: i32);
     fn xsj_tap_y() -> f32;
     fn xsj_tap_seq() -> u32;
     fn xsj_stick_x() -> f32;
@@ -178,6 +182,26 @@ pub struct TouchInput {
     pub is_touch: bool,
     /// 摇杆轴：x 右为正，y 下为正（与屏幕一致）
     pub axis: Vec2,
+}
+
+/// 把引擎的屏幕尺寸同步给 JS（**变了才发**，每帧调用也不产生垃圾）。
+/// 只在 wasm 有效；native 是 no-op。
+pub fn push_screen(w: f32, h: f32) {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        use std::sync::atomic::{AtomicI32, Ordering};
+        static LAST: AtomicI32 = AtomicI32::new(-1);
+        let wi = w.round() as i32;
+        let hi = h.round() as i32;
+        let packed = (wi << 16) ^ (hi & 0xFFFF);
+        if LAST.swap(packed, Ordering::Relaxed) != packed {
+            xsj_screen(wi, hi);
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (w, h);
+    }
 }
 
 /// 提交一条成绩到全区榜（**失败静默**：网络/接口问题不许影响游戏）。
