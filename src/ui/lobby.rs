@@ -273,6 +273,26 @@ pub(super) fn draw(ui: &mut Ui, g: &Game, lay: &LobbyLayout) -> LobbyHit {
         ui.text(hint, x + (w - hw_).max(0.0) * 0.5, lay.buttons[0].1 - 6.0 * s, fs, theme::paper_dim());
     }
 
+    // 诊断（native only）：`XSJ_LOBBY_DBG=1` 打一次按钮矩形 —— 注入点击/核对布局都用它
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static ONCE: AtomicBool = AtomicBool::new(false);
+        if std::env::var("XSJ_LOBBY_DBG").is_ok() && !ONCE.swap(true, Ordering::Relaxed) {
+            for (i, b) in lay.buttons.iter().enumerate() {
+                println!(
+                    "[lobby-btn] {i} center=({:.1},{:.1}) rect=({:.1},{:.1},{:.1},{:.1})",
+                    b.0 + b.2 * 0.5,
+                    b.1 + b.3 * 0.5,
+                    b.0,
+                    b.1,
+                    b.2,
+                    b.3
+                );
+            }
+        }
+    }
+
     // 底部按钮
     let start_label = format!("开始 · 第{}关", g.current_level().id);
     let labels = [start_label.as_str(), "背包", "武器强化", "排行榜", "在村里逛逛"];
@@ -292,12 +312,11 @@ pub(super) fn draw(ui: &mut Ui, g: &Game, lay: &LobbyLayout) -> LobbyHit {
     }
     // 命中：优先级 = 点到的第一个（未命中时返回 None）
     if let Some(p) = super::run::click_point() {
+        // 命中：把结果**原样**交回调用方。
+        // 这里曾经有一句占位：`if hitv == Board { ui.toast("数据层在建"); hitv = None }` ——
+        // 排行榜面板接线时忘了删，于是"排行榜"按钮永远只弹一句话、面板永远不开
+        // （2026-12-13 真机 + 注入双重确认）。**加功能时务必回头搜一遍旧占位。**
         hitv = hit(lay, (p.x, p.y));
-        // "排行榜"还没接线：给个 toast，别让按钮看着是坏的
-        if hitv == LobbyHit::Board {
-            ui.toast("排行榜数据层在建（下一批接线）");
-            hitv = LobbyHit::None;
-        }
     }
     hitv
 }

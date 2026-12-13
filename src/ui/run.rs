@@ -545,27 +545,41 @@ pub(super) fn click_point() -> Option<Vec2> {
 #[cfg(not(target_arch = "wasm32"))]
 fn probe_click() -> Option<Vec2> {
     use std::sync::atomic::{AtomicBool, Ordering};
-    static FIRED: AtomicBool = AtomicBool::new(false);
+    static FIRED: [AtomicBool; 8] = [
+        AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false),
+        AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false),
+    ];
     let spec = std::env::var("XSJ_CLICK_AT").ok()?;
-    let want: u32 = std::env::var("XSJ_CLICK_FRAME")
+    let default_frame: u32 = std::env::var("XSJ_CLICK_FRAME")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(30);
-    // **按真实帧号**比对（`input::frame_no()`），不是"按第几次调用" ——
-    // 2026-12-08/11 两次都被这个语义坑过：`click_point()` 每帧被调用十几次，
-    // "第 n 次调用"落到哪一帧、由哪个控件先问，完全不可控 → 注入看起来"点不到"。
-    if crate::input::frame_no() != want {
-        return None;
+    // 支持**多点**：`"x,y@60;x2,y2@120"`（不写 `@帧` 就用 `XSJ_CLICK_FRAME`）。
+    // 为什么需要：验"开面板 → 点面板外关掉"这类两步链路，单点探针没有第二下。
+    let now = crate::input::frame_no();
+    for (i, part) in spec.split(';').take(8).enumerate() {
+        let mut seg = part.split('@');
+        let xy = seg.next()?.trim();
+        let frame = seg
+            .next()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(default_frame);
+        if now != frame {
+            continue;
+        }
+        let mut it = xy.split(',');
+        let x: f32 = it.next()?.trim().parse().ok()?;
+        let y: f32 = it.next()?.trim().parse().ok()?;
+        // `FIRED` 只用来**去重打印**，绝不能用来挡住后续调用者：
+        // 真实点击（`touches()` / `tap_point()`）在**同一帧对每个消费者都可见**，
+        // 早先这里用 `FIRED` 直接 `continue` → 只有本帧第一个问的控件能拿到点击，
+        // 于是"注入点按钮没反应"是**探针的假阴性**（2026-12-13 连查三次才定位）。
+        if !FIRED[i].swap(true, Ordering::Relaxed) {
+            println!("[run-chain] inject LMB click #{i} at ({x:.1},{y:.1}) frame={frame}");
+        }
+        return Some(vec2(x, y));
     }
-    let mut it = spec.split(',');
-    let x: f32 = it.next()?.trim().parse().ok()?;
-    let y: f32 = it.next()?.trim().parse().ok()?;
-    // 帧内粘性：同一帧里所有消费者都能看到这次点击（与真实鼠标左键按下一致）。
-    // 只打印一次，免得一帧十几行。
-    if !FIRED.swap(true, Ordering::Relaxed) {
-        println!("[run-chain] inject LMB click at ({:.1},{:.1}) frame={}", x, y, want);
-    }
-    Some(vec2(x, y))
+    None
 }
 
 /// 两个颜色线性混（`Color` 没有自带 lerp，别为此改 theme）

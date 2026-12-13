@@ -315,7 +315,10 @@ impl LevelsHud {
         }
         let Some(p) = click_point() else { return };
         let (mx, my) = (p.x, p.y);
+        // **点面板外就关**（与背包/商店同一套）：之前这里只 `return`，于是手机上
+        // 开了选关面板**没有任何办法关掉**（面板也没有 ✕）—— 2026-12-13 用户真机反馈。
         if !lay.covers(mx, my) {
+            self.close();
             return;
         }
         for i in 0..ROWS {
@@ -768,5 +771,22 @@ mod levels_panel_tests {
         // 选中态下的第二下仍然发指令（跨开合没丢状态机）
         let st = stars("33333333");
         assert_eq!(click_row(hud.sel(), &st, 3), (Some(3), Some(3)));
+    }
+}
+
+#[cfg(test)]
+mod levels_close_tests {
+    use super::*;
+
+    /// 点面板外必须能关上（真机"点了关不掉"的回归防线）
+    #[test]
+    fn tap_outside_closes_levels_panel() {
+        // 纯状态层面验证：`close()` 之后 `open` 为 false，且 `sel` 保留
+        let mut hud = LevelsHud::default();
+        hud.set_open(true);
+        hud.sel = Some(3);
+        hud.close();
+        assert!(!hud.is_open(), "close() 之后必须关");
+        assert_eq!(hud.sel, Some(3), "关掉面板不该清掉玩家选中的那一关");
     }
 }

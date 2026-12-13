@@ -438,9 +438,34 @@
   (function () {
     var el = document.getElementById('tap-layer');
     if (!el) return;
+    // ⚠️ 必须把 **CSS 像素** 换算成 **canvas 设备像素**：
+    // `e.clientX/Y` 是 CSS 像素，而引擎（`screen_width/height`）用的是 canvas 的绘制缓冲尺寸
+    // （= CSS × devicePixelRatio）。手机 dpr 常是 2~3，直接传 clientX 会被引擎当成"点在左上角一小块"
+    // —— 2026-12-13 用户真机反馈"点背包却打开了地图"，就是这么来的（背包在右中、地图热区在右上）。
+    function toCanvas(clientX, clientY) {
+      var c = document.getElementById('glcanvas');
+      if (!c) return [clientX, clientY];
+      var r = c.getBoundingClientRect();
+      var kx = r.width > 0 ? (c.width / r.width) : 1;
+      var ky = r.height > 0 ? (c.height / r.height) : 1;
+      return [(clientX - r.left) * kx, (clientY - r.top) * ky];
+    }
+    window.__xsjToCanvas = toCanvas;   // 诊断面板/自检也要用
     el.addEventListener('pointerdown', function (e) {
       e.preventDefault();  // 吃掉合成鼠标事件，避免同一指点两次
-      S.tapx = e.clientX; S.tapy = e.clientY; S.tapseq = (S.tapseq + 1) >>> 0; S.touch = 1;
+      var p = toCanvas(e.clientX, e.clientY);
+      S.tapx = p[0]; S.tapy = p[1];
+      // 诊断用：把换算前后的量都留一份，`?diag=1` 里能直接看出比例对不对
+      S.tapcx = e.clientX; S.tapcy = e.clientY;
+      (function () {
+        var c = document.getElementById('glcanvas');
+        if (!c) return;
+        var r = c.getBoundingClientRect();
+        S.view = { cw: c.width, ch: c.height, rw: Math.round(r.width), rh: Math.round(r.height),
+                   dpr: window.devicePixelRatio || 1,
+                   orient: (window.innerHeight >= window.innerWidth) ? 'portrait' : 'landscape' };
+      })();
+      S.tapseq = (S.tapseq + 1) >>> 0; S.touch = 1;
     }, { passive: false });
   })();
   function bindHold(id, key) {
@@ -454,6 +479,23 @@
     el.addEventListener('pointercancel', up, { passive: true });
     el.addEventListener('pointerleave', up, { passive: true });
   }
+  // 方向变化（横竖屏切换）：只做两件事 —— 记录 + 触发一次 resize 让引擎重算布局。
+  (function () {
+    var last = { w: window.innerWidth, h: window.innerHeight };
+    function onViewport() {
+      var w = window.innerWidth, h = window.innerHeight;
+      if (w === last.w && h === last.h) return;
+      last = { w: w, h: h };
+      var S2 = window.__xsj || {};
+      S2.view = S2.view || {};
+      S2.view.orient = (h >= w) ? 'portrait' : 'landscape';
+      S2.view.rw = w; S2.view.rh = h;
+      // 引擎每帧自己读 canvas 尺寸，这里只要让浏览器把 canvas 的 CSS 尺寸同步过来
+      window.dispatchEvent(new Event('resize'));
+    }
+    window.addEventListener('orientationchange', onViewport);
+    window.addEventListener('resize', onViewport);
+  })();
   bindHold('btn-atk', 'atk');
   bindHold('btn-sk1', 'sk1');
   bindHold('btn-sk2', 'sk2');
@@ -1224,6 +1266,16 @@ window.__xsjTierFor = function (renderer, dpr, score, cap) {
         var S = window.__xsj || {};
         lines.push('tap seq=' + (S.tapseq >>> 0) + ' x=' + (Math.round(S.tapx) || 0)
           + ' y=' + (Math.round(S.tapy) || 0) + ' touch=' + (S.touch ? 1 : 0));
+        // 换算前/后的坐标 + canvas 缓冲与 CSS 尺寸 + dpr + 横竖屏 —— "点错位置"时一眼看出比例对不对
+        if (S.view) {
+          var v = S.view;
+          lines.push('view canvas=' + v.cw + 'x' + v.ch + ' css=' + v.rw + 'x' + v.rh
+            + ' dpr=' + (v.dpr || 1) + ' ' + (v.orient || '?'));
+        }
+        if (S.tapcx !== undefined) {
+          lines.push('raw client=(' + Math.round(S.tapcx) + ',' + Math.round(S.tapcy) + ')'
+            + ' → canvas=(' + Math.round(S.tapx) + ',' + Math.round(S.tapy) + ')');
+        }
       }
       // 分辨率档/RT 池（Rust 每秒 xsj_push_dyn 推一次 → 3 行；列名固定可 grep）
       if (window.__xsjDyn) lines.push(window.__xsjDyn);

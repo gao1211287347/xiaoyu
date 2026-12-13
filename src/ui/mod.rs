@@ -1101,7 +1101,9 @@ impl Ui {
         let now = g.run_state().phase;
         let was_active = (1..=4).contains(&self.last_run_phase);
         let now_idle = now == 0 || now == 5;
-        if was_active && now_idle {
+        // **守村模式不算"打完一局"**：开守村会先把跑着的那局收掉（phase → Idle），
+        // 早先这里就把玩家弹回大厅、把守村画面盖住了（2026-12-13 注入扫按钮发现）。
+        if was_active && now_idle && !g.siege.active() {
             self.lobby = true;
         }
         // 从大厅开背包/商店 → 关掉就回大厅（否则玩家会莫名其妙被丢在草地上，
@@ -1174,7 +1176,14 @@ impl Ui {
         // 大厅（主页面）：**最优先**画与命中；开着时其它面板都不可达（世界也是时停的）
         if self.lobby {
             let lay = lobby::layout(screen_width(), screen_height(), self.s());
-            match lobby::draw(self, g, &lay) {
+            let lh = lobby::draw(self, g, &lay);
+            #[cfg(not(target_arch = "wasm32"))]
+            if std::env::var("XSJ_LOBBY_DBG").is_ok() {
+                if let Some(p) = run::click_point() {
+                    println!("[lobby-hit] click=({:.1},{:.1}) -> {:?}", p.x, p.y, lh);
+                }
+            }
+            match lh {
                 lobby::LobbyHit::StartRun => {
                     self.lobby = false;
                     cmd = UiCmd::StartRun;

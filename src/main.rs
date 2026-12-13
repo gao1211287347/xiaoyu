@@ -1765,6 +1765,19 @@ impl App {
             self.game.auto_walk_to(tx, tz);
         }
         let cmd = self.ui.update_and_draw(&self.game);
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var("XSJ_LOBBY_DBG").is_ok() && crate::input::frame_no() % 60 == 0 {
+            println!("[state] frame={} lobby={} board={} bag={} shop={} levels={} skills={} village={} paused={}",
+                crate::input::frame_no(),
+                self.ui.lobby,
+                self.ui.board_open,
+                self.ui.bag.is_open(),
+                self.ui.shop_panel.is_open(),
+                self.ui.levels.is_open(),
+                self.ui.skills_panel.is_open(),
+                self.ui.village.is_open(),
+                self.game.ui_paused);
+        }
         // 穷尽分发（`ui_cmd_action` 里没有 `_`）：新增 `UiCmd` 变体 → 编译失败，
         // 不可能再出现"按钮点了没反应"却编译通过、测试全绿的情况。
         self.apply_cmd(cmd);
