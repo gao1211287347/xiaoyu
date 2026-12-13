@@ -9,8 +9,8 @@
 
 - **项目**：`/root/workspace/xsj` — Rust + macroquad 0.4.16 → wasm32 的 2D 俯视像素 ARPG《小雨世界》，从 3D 体素世界渲染而来。
 - **线上**：https://iqiv.cn/sj/ · 部署在 `ascv.cn` 的 `/www/wwwroot/ascv.cn/sj`。
-- **当前线上 build**：`1213-030742-84814f8`（wasm 3145576B，md5 214eddbef1bc，**本地=线上=留痕，FRESH**）。
-- **测试**：`cargo test --release` → **363 passed**；真 warning **5**（基线）；native/wasm32 双 0 error；`verify-page.sh` 99/99；`stress.sh` **PASS**。
+- **当前线上 build**：`1213-081042-3229217`（wasm 3145626B，md5 17c747311351，**本地=线上=留痕，FRESH**）。
+- **测试**：`cargo test --release` → **364 passed**；真 warning **5**（基线）；native/wasm32 双 0 error；`verify-page.sh` 99/99；`stress.sh` **PASS**。
 - **规模**：41 个 `.rs` 文件 / 约 5.5 万行；git **44 提交**（2026-12-07 首次建仓）。
 - **最近一批（12-11）**：①洞内装饰**逐格化**（钟乳石/水洼/碎石/苔藓画在暗腔上，`decor_mark` 纯函数 + `[holes] deco=N`）②**关卡节奏修正**（par 原本数学不可达：可持续击杀率 1.05~2.73/s vs 要求 3.0~4.83/s → 波次 6.0→2.2s 改 2.4→1.1s、波量 4~8 改 6~10、杀数表 ÷1.5）。
 - **更早（12-10）**：洞内渲染**两批已完结** —— ①坑内从「两块纯色矩形」变成 `pit_bands()` 产出的深度层次 ②洞腔足迹（5/7/9 见方）用 `chamber_tiles()/chamber_cell()` 投影成**半透明暗腔**（用户点头的视觉决策）。新增像素尺子 `scripts/pit-ab.sh`。
@@ -200,7 +200,7 @@ ROADMAP.md / CONTRACT.md 路线图 / 硬约定
 
 ## 8. 新会话开工清单（2026-12-12 更新）
 
-1. `cd /root/workspace/xsj && export PATH=$HOME/.cargo/bin:$PATH && cargo test --release | tail -2` → 应 **363 passed**
+1. `cd /root/workspace/xsj && export PATH=$HOME/.cargo/bin:$PATH && cargo test --release | tail -2` → 应 **364 passed**
 2. `bash scripts/check-deploy-freshness.sh` → 应 **FRESH**
 3. 读 `TODO.md` 的「★ 2026-12-12 夜·内容批总结」（今晚九件交付 / 三处指标误判 / 一次事故）与「★ 待用户回答（攒批，每条带我的建议）」
 4. 要动代码：先 `git log --oneline | head`；**工作树可能有 20 项未提交**（等用户点头）—— 别 `git checkout` 别人的文件，要撤销只做**精确反向编辑**

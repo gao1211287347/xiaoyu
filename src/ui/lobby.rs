@@ -398,22 +398,30 @@ pub fn board_layout(sw: f32, sh: f32, s: f32) -> BoardLayout {
     let tw = (58.0 * s).max(52.0);
     let th = (22.0 * s).max(20.0);
 
-    // 8 个关卡按钮：一行平铺。**高度带下限 18px**（手机要能点）→ 列表起点必须
-    // 从"按钮真实底部"往下推，不能用 `40*s` 这种写着好看的常数（第一版就压住了，
-    // 被 `board_level_chips_are_usable` 抓到）。
-    let lw = ((w - 24.0 * s) / 8.0 - 4.0 * s).max(22.0);
+    let close = (x + w - b - 6.0 * s.max(0.9), y + 6.0 * s.max(0.9), b, b);
+    let tabs = [
+        (x + 12.0 * s, y + 8.0 * s, tw, th),
+        (x + 12.0 * s + tw + 6.0 * s, y + 8.0 * s, tw, th),
+    ];
+
+    // **一条纪律（今晚被咬两次）**：带 `max()` 下限的尺寸，位置必须从它的**真实底部/边缘**
+    // 推，不能另写按比例估的常数。这里关卡按钮要同时躲开「页签下沿」和「关闭按钮下沿」，
+    // 横向还要停在关闭按钮左边 —— 全部由尺寸算出来。
+    let ly = (tabs[0].1 + tabs[0].3).max(close.1 + close.3) + 6.0 * s;
     let lh = (20.0 * s).max(18.0);
-    let ly = y + 40.0 * s;
+    let gap = 4.0 * s;
+    let avail = (close.0 - 6.0 * s) - (x + 12.0 * s);   // 横向可用的宽度（到关闭按钮左侧）
+    let lw = ((avail - gap * 7.0) / 8.0).max(22.0);
     let mut levels = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 8];
     for (i, sl) in levels.iter_mut().enumerate() {
-        *sl = (x + 12.0 * s + (lw + 4.0 * s) * i as f32, ly, lw, lh);
+        *sl = (x + 12.0 * s + (lw + gap) * i as f32, ly, lw, lh);
     }
     let list_top = ly + lh + 8.0 * s;
 
     BoardLayout {
         panel: (x, y, w, h),
-        close: (x + w - b - 6.0 * s.max(0.9), y + 6.0 * s.max(0.9), b, b),
-        tabs: [(x + 12.0 * s, y + 8.0 * s, tw, th), (x + 12.0 * s + tw + 6.0 * s, y + 8.0 * s, tw, th)],
+        close,
+        tabs,
         levels,
         row_h: (18.0 * s).max(16.0),
         rows_top: list_top,
@@ -690,6 +698,32 @@ mod hero_grid_tests {
 #[cfg(test)]
 mod board_level_chips_tests {
     use super::*;
+
+    /// 装饰性/功能性控件之间不许压：关闭按钮 vs 页签 vs 关卡按钮 vs 列表
+    #[test]
+    fn board_widgets_do_not_overlap_each_other() {
+        for (sw, sh, s) in [(414.0f32, 896.0f32, 0.6f32), (896.0, 414.0, 0.6), (360.0, 640.0, 0.6)] {
+            let l = board_layout(sw, sh, s);
+            let close = l.close;
+            let hit = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| {
+                a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+            };
+            for (i, t) in l.tabs.iter().enumerate() {
+                assert!(!hit(*t, close), "{sw}x{sh} 页签 {i} 压住了关闭按钮");
+            }
+            for (i, b) in l.levels.iter().enumerate() {
+                assert!(!hit(*b, close), "{sw}x{sh} 关卡按钮 {i} 压住了关闭按钮");
+                for (j, t) in l.tabs.iter().enumerate() {
+                    assert!(!hit(*b, *t), "{sw}x{sh} 关卡按钮 {i} 压住了页签 {j}");
+                }
+            }
+            // 列表第一行不能压关卡按钮（这条是之前抓到的真 bug 的回归防线）
+            let first_row = (l.panel.0 + 12.0 * s, l.rows_top, l.panel.2 - 24.0 * s, l.row_h);
+            for (i, b) in l.levels.iter().enumerate() {
+                assert!(!hit(first_row, *b), "{sw}x{sh} 列表第一行压住了关卡按钮 {i}");
+            }
+        }
+    }
 
     /// 8 个关卡按钮：都在面板内、互不重叠、够大好点，且命中返回正确关卡号
     #[test]
