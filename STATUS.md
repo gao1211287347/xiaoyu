@@ -1830,3 +1830,7 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 **① 换算不靠猜 dpr**：新增 `io.env.xsj_screen` 桥，`input::push_screen()` 每帧把**引擎自己的 `screen_width/height`** 推给 JS（变了才发）；`toCanvas()` 优先按它换算，拿不到才回退 `canvas.width`。**真浏览器验证**：CSS(400,300) + 引擎 2560×1626 → tap=**(800,600)**（正好 2×，`seq` +1）。
 **② ⚠️ 我自己把触摸桥搞坏过一次（严重）**：第一次把 `io.env.xsj_screen = …` 写在了**"`io` 还不存在"的那个 IIFE** 里（plugin 注册在后面），结果整个 IIFE 抛异常 → `toCanvas` 与 pointerdown 绑定**全都没执行**，触摸桥静默失效（`__xsjToCanvas=undefined`、`tapseq` 恒 0）。**靠真浏览器 eval 才查出来**，当时 `cargo test`/`verify-page`/`stress` 全绿。
 **③ 门禁补洞**：`live-smoke.sh` 从 7 条加到 **9 条**，新增「`xsj_screen` 桥存在」「`__xsjToCanvas` 存在」—— 这类"前端桥静默坏掉"以后会被门禁抓住。
+22:10 lead（本机时钟）: 【新增 JS 门禁 build 1213-220404-9bcefb5】wasm 不变（FRESH）/ **366 passed** / verify 99/99 / js-check **PASS**。
+**为什么加**：今天我把 `io.env.xsj_screen` 写进 `io` 还不存在的作用域 → 整个 IIFE 抛 ReferenceError → **触摸桥静默失效**（坐标换算 + pointerdown 绑定全没执行），而 `cargo test` / `verify-page` / `stress` **全绿**，`node --check` 也绿（那是运行期错，不是语法错）。
+**新脚本 `scripts/js-check.sh`（4 类检查）**：①`web/index.html` 6 段内联脚本逐段 `node --check`；②关键桥标识在（`xsj_tap_seq` / `xsj_tap_x` / `__xsjToCanvas` / `xsj_screen`）；③**运行期顺序**（`scripts/js-order-check.py`）：所有 `io.env.*` 必须出现在 `miniquad_add_plugin(` **之后**；④坏样本/好样本都验过（坏样本 exit=1、好样本 exit=0）。
+**已接进 `deploy.sh`**：`cargo test` → `verify-page` → **`js-check`** → 上传，任一红就拒绝部署。`MIGRATION §8` 加第 11 条。

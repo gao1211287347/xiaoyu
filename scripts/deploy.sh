@@ -135,6 +135,14 @@ if [ -f "$ROOT/scripts/verify-page.sh" ]; then
   fi
 fi
 
+# JS 门禁：内联脚本语法 + 关键桥标识 + 运行期顺序（`io.env.*` 必须在插件注册之后）。
+# 2026-12-13 我写坏过一次触摸桥，而 cargo test / verify-page / stress 全绿 —— 这条就是补那个洞。
+if [ -f "$ROOT/scripts/js-check.sh" ]; then
+  if ! bash "$ROOT/scripts/js-check.sh"; then
+    die "JS 自检失败：index.html 内联脚本有语法错误/桥标识缺失/顺序不对，拒绝部署"
+  fi
+fi
+
 # ---------- 1.5 bundle 补丁（幂等）----------
 if [ -f "$ROOT/scripts/patch-bundle.mjs" ]; then
   node "$ROOT/scripts/patch-bundle.mjs" || log "bundle 补丁跳过"
