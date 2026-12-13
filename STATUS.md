@@ -1845,3 +1845,15 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 **新增 README.md（165 行，技术向）**：项目定位/线上地址、功能一览、技术栈（macroquad 0.4 + 3 个依赖）、**代码结构树**、本地构建、**门禁五层**（单测/页面/JS/压测/线上冒烟）、**手机触控桥原理图**、服务端接口表、5 条来自真实事故的工程规则、许可（保留所有权利）。
 **仓库元信息**：description + homepage(线上地址) + topics（rust/wasm/game/macroquad/pixel-art/arpg/webgl/wasm-game）。
 **同步暂停了定时任务**（`status: paused`）—— 用户说"先暂停"。
+04:00 lead（本机时钟）: 【真浏览器端到端测试上线 build 1214-035155】wasm 3147999B（FRESH）/ **366 passed** / verify 99/99 / js-check PASS / stress PASS / live-smoke **9/9**。
+**新增 `scripts/e2e-touch.mjs`**（Playwright + 软件 WebGL `--use-gl=swiftshader`，414×896 dpr2 手机视口，真 touch 事件）：
+断言「开局在大厅 → 点背包开面板（并时停）→ 点面板外关掉回大厅 → 点排行榜开榜单」，**PASS**。
+为了让测试能断言，新增 `xsj_state` 桥：引擎每帧把 `lobby/bag/shop/levels/skills/village/board/paused/taps/seqseen/s/lb=按钮中心` 推给 JS（不依赖像素，headless 截不到 WebGL 画面）。
+**它抓出 2 个真 bug**：
+1. `from_lobby` 每帧都被"在局内"清掉 → 从大厅开背包、关掉后回不到大厅（掉进战斗画面）。改成只在 `idle→active` 跳变时清。
+2. 同一条规则的 `now_idle` 前置条件也错：后台跑着一局时永远回不了大厅。已去掉。
+**过程中还修了 3 个自查发现的问题**：
+- `push_state` 的去重键用"长度+首尾字符"→ `bag=0→1` 被判成没变，JS 一直读旧值（害我一度以为点击没进引擎）。改整串 FNV-1a 哈希。
+- `Ui::s()` 私有 → 测试无法换算控件位置，改 pub。
+- 本地部署脱敏后缺凭据：新增 `scripts/deploy.env`（**已 gitignore，不入库**），`deploy.sh`/`live-smoke.sh` 自动加载，公开仓库仍不含任何凭据。
+**实测校正**：引擎 `screen_width()` 报的是 **CSS 像素（414×896）**，而 canvas 缓冲是 828×1792 —— 之前"坐标要乘 dpr"的判断是错的；真正原因是 `#btn-map` 热区盖住了背包按钮（已修）。

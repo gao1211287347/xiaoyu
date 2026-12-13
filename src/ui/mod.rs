@@ -879,7 +879,8 @@ impl Ui {
         }
     }
 
-    fn s(&self) -> f32 {
+    /// 缩放系数（）。自动化测试需要按它换算控件位置，所以是 pub。
+    pub fn s(&self) -> f32 {
         self.scale
     }
 
@@ -1114,13 +1115,18 @@ impl Ui {
             self.lobby = true;
         }
         // 从大厅开背包/商店 → 关掉就回大厅（否则玩家会莫名其妙被丢在草地上，
-        // 既没在打也没有大厅入口）。只在"不在局内"时回，别打断正在打的局。
-        if self.from_lobby && !self.any_panel_open() && now_idle && !self.lobby {
+        // 既没在打也没有大厅入口）。
+        // **不看 run 阶段**：从大厅进来的玩家按了"背包"看装备，关掉就该回大厅；
+        // 早先要求 `now_idle`，于是后台还跑着一局时关掉面板会掉进战斗里（2026-12-14 e2e 抓到）。
+        if self.from_lobby && !self.any_panel_open() && !self.lobby {
             self.lobby = true;
             self.from_lobby = false;
         }
-        // 一旦真的进关了，这个标记就作废
-        if (1..=4).contains(&now) {
+        // 真的**新开一局**时才作废这个标记（`idle → active` 的跳变）。
+        // 不能写成"只要在局内就清" —— 从大厅开背包时后台往往已经有一局在跑，
+        // 那样标记每一帧都会被清掉，关掉面板就回不到大厅（2026-12-14 e2e 抓到）。
+        let was_idle = !(1..=4).contains(&self.last_run_phase);
+        if was_idle && (1..=4).contains(&now) {
             self.from_lobby = false;
         }
         self.last_run_phase = now;

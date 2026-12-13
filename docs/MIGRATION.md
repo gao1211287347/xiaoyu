@@ -9,7 +9,7 @@
 
 - **项目**：`/root/workspace/xsj` — Rust + macroquad 0.4.16 → wasm32 的 2D 俯视像素 ARPG《小雨世界》，从 3D 体素世界渲染而来。
 - **线上**：https://iqiv.cn/sj/ · 部署在 `ascv.cn` 的 `/www/wwwroot/ascv.cn/sj`。
-- **当前线上 build**：`1214-011232-99997cf`（wasm 3146591B，md5 312365841bc2，**本地=线上=留痕，FRESH**）。
+- **当前线上 build**：`1214-035155-5dd5de1`（wasm 3147999B，md5 cd29156d6887，**本地=线上=留痕，FRESH**）。
 - **测试**：`cargo test --release` → **366 passed**；真 warning **5**（基线）；native/wasm32 双 0 error；`verify-page.sh` 99/99；`stress.sh` **PASS**。
 - **规模**：41 个 `.rs` 文件 / 约 5.5 万行；git **44 提交**（2026-12-07 首次建仓）。
 - **最近一批（12-11）**：①洞内装饰**逐格化**（钟乳石/水洼/碎石/苔藓画在暗腔上，`decor_mark` 纯函数 + `[holes] deco=N`）②**关卡节奏修正**（par 原本数学不可达：可持续击杀率 1.05~2.73/s vs 要求 3.0~4.83/s → 波次 6.0→2.2s 改 2.4→1.1s、波量 4~8 改 6~10、杀数表 ÷1.5）。
@@ -211,5 +211,11 @@ ROADMAP.md / CONTRACT.md 路线图 / 硬约定
 9. 部署后/巡检时跑 **`bash scripts/live-smoke.sh`**（7 条）：线上 HTML 里 `#glcanvas` / **`#tap-layer`** / `xsj_tap_seq` / `#touch` / miniquad 插件 / `tap seq=` 是否都在，外加线上 wasm 与本地 md5 一致。**它抓的是"门禁全绿但线上少了个关键前端标识"那类事故**（2026-12-12 手机按钮修复就是这么坏的）。
 10. 长跑压测 `bash scripts/stress.sh`：**fps 只报数不判线**（llvmpipe 无意义），真机 fps 走 `device-fps.sh` / `?diag=1`
 11. 改洞口渲染：先 `bash scripts/pit-ab.sh afloor` 量噪声地板，改完 `cmp 改前.png 改后.png`（判据 `>0 且 ≥40/255`）；**别拿整屏 diff 当证据**（§6.11）
-12. **改了 `web/index.html` 必跑 `bash scripts/js-check.sh`**（`deploy.sh` 已内置）：内联脚本语法 + 4 个桥标识 + **`io.env.*` 必须在 `miniquad_add_plugin` 之后**。2026-12-13 我把 `io.env.xsj_screen` 写进 `io` 还不存在的作用域 → 整个 IIFE 抛异常、**触摸桥静默失效**，而 cargo test / verify-page / stress / node --check 全绿。
-13. 改注释/文档里的数字：**整行精确匹配替换**，别用 `re.sub` 跨行（今晚两次被正则咬：吃掉 670 行测试、吃掉 HANDOFF 首行）
+12. **改了 UI/触控就泡 `node scripts/e2e-touch.mjs`**（真浏览器 + 软件 WebGL，自动点大厅「背包/排行榜」并断言状态）：
+   ```bash
+   python3 -m http.server -d web 8099 &
+   node scripts/e2e-touch.mjs          # 或 --url=https://iqiv.cn/sj/
+   ```
+   它断言的是引擎推出来的 `lobby=/bag=/board=/paused=` 状态串，不依赖像素（headless 截不到 WebGL 画面）。
+13. **改了 `web/index.html` 必跑 `bash scripts/js-check.sh`**（`deploy.sh` 已内置）：内联脚本语法 + 4 个桥标识 + **`io.env.*` 必须在 `miniquad_add_plugin` 之后**。2026-12-13 我把 `io.env.xsj_screen` 写进 `io` 还不存在的作用域 → 整个 IIFE 抛异常、**触摸桥静默失效**，而 cargo test / verify-page / stress / node --check 全绿。
+14. 改注释/文档里的数字：**整行精确匹配替换**，别用 `re.sub` 跨行（今晚两次被正则咬：吃掉 670 行测试、吃掉 HANDOFF 首行）

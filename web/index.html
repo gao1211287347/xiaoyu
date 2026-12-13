@@ -777,6 +777,14 @@ window.__xsjHzMaxMs = 0;   // 窗口内**最大**间隔（ms）—— 用于区�
           return enc.length;
         } catch (e) { return 0; }
       };
+      // UI 状态串（`lobby=1 bag=0 …`）：自动化测试用它断言状态转移，不依赖像素
+      io.env.xsj_state = function (ptr, len) {
+        try {
+          var v = new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr | 0, len | 0));
+          var S2 = window.__xsj || (window.__xsj = {});
+          S2.state = v;
+        } catch (e) {}
+      };
       // 面板/大厅打开 → 长按热区让位（只留坐标层）；关掉后再恢复
       io.env.xsj_ui_blocking = function (v) {
         var t = document.getElementById('touch');
@@ -805,6 +813,7 @@ window.__xsjHzMaxMs = 0;   // 窗口内**最大**间隔（ms）—— 用于区�
       };
       // 引擎每帧推自己的屏幕尺寸（`input::push_screen`）；触摸换算按它走，不靠 dpr 猜
       io.env.xsj_screen = function (w, h) {
+        window.__xsjScreenCalls = (window.__xsjScreenCalls || 0) + 1;
         var S = window.__xsj || (window.__xsj = {});
         S.screen = { w: w | 0, h: h | 0 };
       };

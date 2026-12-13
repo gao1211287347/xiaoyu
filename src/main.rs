@@ -1768,6 +1768,30 @@ impl App {
         crate::input::push_screen(screen_width(), screen_height());
         // 有面板/大厅时让 DOM 长按热区让位（否则摇杆热区会盖住大厅按钮）
         crate::input::push_ui_blocking(self.game.ui_paused || self.ui.lobby);
+        // 自动化测试（`scripts/e2e-touch.mjs`）靠这串状态断言"点了之后到底开了哪个面板"，
+        // 不依赖像素（headless 软件渲染截不到 WebGL 画面）。
+        let (sw_, sh_) = (screen_width(), screen_height());
+        let lb = crate::ui::lobby::layout(sw_, sh_, self.ui.s());
+        let lbc: Vec<String> = lb
+            .buttons
+            .iter()
+            .map(|b| format!("{:.0},{:.0}", b.0 + b.2 * 0.5, b.1 + b.3 * 0.5))
+            .collect();
+        crate::input::push_state(&format!(
+            "lobby={} bag={} shop={} levels={} skills={} village={} board={} paused={} taps={} seqseen={} s={:.2} lb={}",
+            self.ui.lobby as u8,
+            self.ui.bag.is_open() as u8,
+            self.ui.shop_panel.is_open() as u8,
+            self.ui.levels.is_open() as u8,
+            self.ui.skills_panel.is_open() as u8,
+            self.ui.village.is_open() as u8,
+            self.ui.board_open as u8,
+            self.game.ui_paused as u8,
+            crate::input::taps_consumed(),
+            crate::input::seq_seen(),
+            self.ui.s(),
+            lbc.join(";"),
+        ));
         let cmd = self.ui.update_and_draw(&self.game);
         #[cfg(not(target_arch = "wasm32"))]
         if std::env::var("XSJ_LOBBY_DBG").is_ok() && crate::input::frame_no() % 60 == 0 {

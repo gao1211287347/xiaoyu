@@ -32,6 +32,9 @@ extern "C" {
     /// 告诉 JS「现在有面板/大厅挡着」→ 长按类热区（摇杆/攻击/技能/小地图/属性）**让位**。
     /// 否则 `#stick-zone`（左下 46vw×46vh）会盖住大厅的「开始/背包」和面板底部，真机上点它们等于推摇杆。
     fn xsj_ui_blocking(v: u32);
+    /// 把 UI 状态字符串（如 `lobby=1 bag=0 shop=0 …`）推给 JS，**只给自动化测试断言用**。
+    /// 直接在 wasm 线性内存里读，所以传 (ptr, len)。
+    fn xsj_state(ptr: *const u8, len: usize);
     fn xsj_tap_y() -> f32;
     fn xsj_tap_seq() -> u32;
     fn xsj_stick_x() -> f32;
@@ -211,6 +214,31 @@ pub fn push_screen(w: f32, h: f32) {
     }
 }
 
+/// 把 UI 状态同步给 JS（变了才发）。native 是 no-op。
+pub fn push_state(state: &str) {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static LAST: AtomicU32 = AtomicU32::new(u32::MAX);
+        // 整串 FNV-1a 哈希做键。**不能用"长度+首尾字符"**：状态串长度几乎不变、
+        // 首尾字符也常相同，于是 `bag=0→1` 这种变化会被判成"没变"，JS 一直读到旧值
+        // （2026-12-14 排查踩到，害我一度以为点击没进引擎）。
+        let b = state.as_bytes();
+        let mut key: u32 = 0x811c_9dc5;
+        for &c in b {
+            key ^= c as u32;
+            key = key.wrapping_mul(0x0100_0193);
+        }
+        if LAST.swap(key, Ordering::Relaxed) != key {
+            xsj_state(b.as_ptr(), b.len());
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = state;
+    }
+}
+
 /// 面板/大厅打开时，让 DOM 长按热区让位给坐标层（变了才发）。native 是 no-op。
 pub fn push_ui_blocking(blocking: bool) {
     #[cfg(target_arch = "wasm32")]
@@ -314,6 +342,21 @@ fn tap_visible(tap_seq: u32, tap_frame: u32, frame: u32) -> bool {
     tap_seq > 0 && tap_frame == frame
 }
 
+thread_local! {
+    /// `tap_point()` 成功返回的次数（诊断用：能看出点击是否真的进了引擎）
+    static TAPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// 引擎最近一次观察到的 `tapseq`（诊断用：能区分"事件没到"和"到了但没命中"）
+pub fn seq_seen() -> u32 {
+    TAP_STATE.with(|st: &std::cell::RefCell<(u32, f32, f32, u32)>| st.borrow().0)
+}
+
+/// 点击被引擎成功消费的次数（诊断/自动化测试用）
+pub fn taps_consumed() -> u32 {
+    TAPS.with(|c: &std::cell::Cell<u32>| c.get())
+}
+
 pub fn tap_point() -> Option<Vec2> {
     #[cfg(target_arch = "wasm32")]
     unsafe {
@@ -331,6 +374,7 @@ pub fn tap_point() -> Option<Vec2> {
             }
             if tap_visible(st.0, st.3, frame) && st.1.is_finite() && st.2.is_finite() && st.1 >= 0.0 && st.2 >= 0.0
             {
+                TAPS.with(|c| c.set(c.get() + 1));
                 Some(Vec2::new(st.1, st.2))
             } else {
                 None

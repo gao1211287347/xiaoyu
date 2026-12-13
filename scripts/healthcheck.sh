@@ -12,6 +12,13 @@
 # 可用 XSJ_FPS_WARN=<数字> 覆盖默认值；XSJ_SKIP_FPS=1 直接跳过探针。
 set -uo pipefail
 
+# 本地凭据（**不入库**）：scripts/deploy.env 里放 XSJ_DEPLOY_PASS / XSJ_DEPLOY_HOST / XSJ_LIVE_IP 等
+# 没有这个文件就退回读环境变量；两者都没有就报错退出（见下面的 :? 检查）
+if [ -z "${XSJ_DEPLOY_HOST:-}" ] && [ -f "$(dirname "$0")/deploy.env" ]; then
+  # shellcheck disable=SC1091
+  . "$(dirname "$0")/deploy.env"
+fi
+
 ROOT="/root/workspace/xsj"
 LOCAL_WASM="$ROOT/target/wasm32-unknown-unknown/release/xsj.wasm"
 LOCAL_JS="$ROOT/web/mq_js_bundle.js"

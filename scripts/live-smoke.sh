@@ -8,6 +8,13 @@
 # 用法: bash scripts/live-smoke.sh
 # 判据: 每条 ok 才 PASS；任一 fail → exit 1
 set -uo pipefail
+
+# 本地凭据（**不入库**）：scripts/deploy.env 里放 XSJ_DEPLOY_PASS / XSJ_DEPLOY_HOST / XSJ_LIVE_IP 等
+# 没有这个文件就退回读环境变量；两者都没有就报错退出（见下面的 :? 检查）
+if [ -z "${XSJ_DEPLOY_HOST:-}" ] && [ -f "$(dirname "$0")/deploy.env" ]; then
+  # shellcheck disable=SC1091
+  . "$(dirname "$0")/deploy.env"
+fi
 ROOT="/root/workspace/xsj"
 IP="${XSJ_LIVE_IP:?需要 XSJ_LIVE_IP（线上服务器 IP，用于 --resolve 绕开本机 DNS）}"
 URL="https://iqiv.cn/sj/"

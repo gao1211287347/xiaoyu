@@ -11,6 +11,13 @@
 # 纪律：无日志炸弹（探针页本身 <16KB，全程无 chrome），不装任何东西到手机。
 set -uo pipefail
 
+# 本地凭据（**不入库**）：scripts/deploy.env 里放 XSJ_DEPLOY_PASS / XSJ_DEPLOY_HOST / XSJ_LIVE_IP 等
+# 没有这个文件就退回读环境变量；两者都没有就报错退出（见下面的 :? 检查）
+if [ -z "${XSJ_DEPLOY_HOST:-}" ] && [ -f "$(dirname "$0")/deploy.env" ]; then
+  # shellcheck disable=SC1091
+  . "$(dirname "$0")/deploy.env"
+fi
+
 ROOT="/root/workspace/xsj"
 SRC="$ROOT/scripts/gpu-probe.html"
 DOCS="$ROOT/docs"

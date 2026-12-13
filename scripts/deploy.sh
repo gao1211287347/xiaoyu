@@ -13,11 +13,16 @@
 #   包已上传成功、只是校验阶段抖动 → 不回滚、不报部署失败，打 WARN + 仍写 last-deploy.json
 set -euo pipefail
 
+# 本地凭据（**不入库**）：`scripts/deploy.env` 里放 XSJ_DEPLOY_PASS / XSJ_DEPLOY_HOST 等。
+# 公开仓库里不保存任何凭据；本机部署靠这个文件或环境变量。
+HERE="$(cd "$(dirname "$0")" && pwd)"
+if [ -f "$HERE/deploy.env" ]; then . "$HERE/deploy.env"; fi
+
 ROOT="/root/workspace/xsj"
 WEB="$ROOT/web"
 SERVER_HOST="${XSJ_DEPLOY_HOST:?需要环境变量 XSJ_DEPLOY_HOST（部署服务器地址）}"
-SERVER_PORT="51453"
-SERVER_USER="root"
+SERVER_PORT="${XSJ_DEPLOY_PORT:-22}"
+SERVER_USER="${XSJ_DEPLOY_USER:-root}"
 REMOTE_DIR="/www/wwwroot/ascv.cn/sj"
 REMOTE_TGZ="/tmp/sj-deploy.tgz"
 PUBLIC_URL="${XSJ_PUBLIC_URL:-https://iqiv.cn/sj/}"
@@ -269,6 +274,13 @@ log "解压到 $REMOTE_DIR ..."
 # 远端 tar 包不在这一步删：重试要能重放（清理由 trap 负责）
 if ! rssh "
 set -e
+
+# 本地凭据（**不入库**）：scripts/deploy.env 里放 XSJ_DEPLOY_PASS / XSJ_DEPLOY_HOST / XSJ_LIVE_IP 等
+# 没有这个文件就退回读环境变量；两者都没有就报错退出（见下面的 :? 检查）
+if [ -z "${XSJ_DEPLOY_HOST:-}" ] && [ -f "$(dirname "$0")/deploy.env" ]; then
+  # shellcheck disable=SC1091
+  . "$(dirname "$0")/deploy.env"
+fi
 mkdir -p '$REMOTE_DIR'
 # 清掉历史遗留的非发布文件（避免把备份/补丁副本暴露到线上）
 rm -f '$REMOTE_DIR/mq_js_bundle.orig.js'
