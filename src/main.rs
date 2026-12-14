@@ -2369,6 +2369,26 @@ async fn main() {
     }
     // 长跑/压测要直接在关卡里，不能停在菜单（菜单是 UI 密集但**世界时停**的状态，
     // 拿它测 fps 没有意义：`stress.sh` 全程停在 `lobby` 会把最低 fps 从 30+ 拉到 13）。
+    // native 验收：`XSJ_ELITE=1` 开局把附近 3 只怪强制提升成精英（验头顶「精英」标记）
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("XSJ_ELITE").is_ok() {
+        let mut n = 0;
+        let p0 = app.game.player.pos;
+        for i in 0..app.game.monsters.len() {
+            if n >= 3 {
+                break;
+            }
+            // 只提升**玩家 14 格内**的：不然提到的是地图另一头的怪，截图上根本看不到
+            let d = crate::game::flat_dist(app.game.monsters[i].pos, p0);
+            if app.game.monsters[i].kind != game::MonsterKind::Boss && d < 14.0 {
+                game::monster::promote_to_elite(&mut app.game.monsters[i]);
+                println!("[elite] 提升 #{} 距离 {:.1} 格", app.game.monsters[i].id, d);
+                n += 1;
+            }
+        }
+        println!("[elite] 强制提升 {n} 只怪为精英");
+    }
+
     // native 验收：`XSJ_WALK_MAP=1` 打印玩家周围 ±10 格的可走性（`#`=挡路）
     // 用来挑"目标在墙里 / 目标在墙那边"的坐标，验自动寻路真的绕障。
     #[cfg(not(target_arch = "wasm32"))]

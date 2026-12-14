@@ -104,6 +104,15 @@ fn kill_monster(g: &mut Game, idx: usize) {
     fx::burst(g, pos + vec3(0.0, kind.size() * 0.3, 0.0), Color::new(1.0, 0.96, 0.86, 0.9), 8, 4.5);
     g.push_ring(pos, 0.15, 1.9 + kind.size() * 0.6, 0.32, Color::new(color.r, color.g, color.b, 0.9), 3.0);
 
+    // 精英被击破：给一条金光飘字（有反馈才知道"这只有额外奖励"）
+    if elite {
+        g.push_text(
+            pos + vec3(0.0, kind.size() + 1.6, 0.0),
+            "精英击破".to_string(),
+            Color::from_rgba(255, 220, 120, 255),
+        );
+    }
+
     // 经验 / 金币（金币唯一入账口 `add_gold`：猎人小屋 +15%/级，**只乘金币**）
     // 精英怪：经验 ×2、金币 ×3（`ELITE_GOLD_MUL`），所以在入账前乘好
     g.add_xp(kind.xp() * if elite { 2.0 } else { 1.0 });

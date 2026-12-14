@@ -24,7 +24,7 @@ pub mod skills;
 pub mod shop;
 /// 关卡表 + 星级 + 解锁链（纯逻辑；本批只落数据与判定，世界/刷怪接线在后续批次）
 pub mod levels;
-mod monster;
+pub mod monster;
 pub mod npc;
 /// 剧情旁白 + NPC 对话文案 + 打字机（纯数据/纯逻辑；UI 只读，见 `dialogue::Talk`）
 pub mod dialogue;
