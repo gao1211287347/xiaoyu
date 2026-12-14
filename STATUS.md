@@ -1961,3 +1961,6 @@ ok 页面无 JS 错误
 **实现**：`run::Bounty` + 纯函数 `bounty_for(level)` / `bounty_tick(&mut Bounty, dt)`（2 条单测：参数随关卡单调、达成/超时各只报一次且剩余时间夹到 0）；击杀挂 `run_on_kill`（所有击杀都过这里）；超时挂 `run_tick`（只算局内时间，大厅/时停不掉表）；达成给横幅「悬赏达成 魂晶 +N」+ 音效。
 **HUD**：段进度条下面一行「悬赏 12/18 · 41s」，带半透明底条（叠地面也看得清）。
 **踩坑**：又踩了一次"插在 `#[derive(...)]` 和结构体之间"——`Bounty` 一插进去就抢走了 `RunSummary` 的 derive，编译器报 `conflicting implementations of Clone`。**以后插新类型先找它上面有没有属性行**。
+07:30 lead（本机时钟）: 【定时任务已按用户要求暂停】`schedule-aa15cf60`「推进小雨世界内容批」→ `status=paused`（原 40 分钟一档，下一档本应 07:40）。
+**当前线上状态**：`build 1215-072009`，`FRESH 线上==本地==留痕`，386 passed，warning 0，live-smoke 9/9。
+**恢复方式**：让 lead 把该任务 `active=true` 即可（rrule 不用改，`DTSTART 05:00 + 每 40 分钟`）。
