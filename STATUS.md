@@ -1939,3 +1939,19 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 2. 改成让 `layout()` 算 `sort_btn`（纯函数、可测），但位置仍在标题行 → 截图还是几乎看不见。
 3. 最终挪到**详情区右下角**，并加单测：按钮在面板内、≥44×18、**不与 15 个格子重叠**（三种屏幕尺寸）。
 **教训**：UI 几何"画完再看"要来回三次；**先把它放进 layout 纯函数 + 写几何断言**，能省掉两轮。
+06:20 lead（本机时钟）: **GitHub 推送暂时失败** —— `github.com:443` 连不上（`curl` 返回 000 / 20s 超时；`api.github.com` 时好时坏）。本地已提交 `68bbf92`（背包整理），**下次网络恢复时补推**：`git -c credential.helper= push https://x-access-token:$GH_TOKEN@github.com/gao1211287347/xiaoyu.git master`。
+线上仍是 `1215-060916`（FRESH），**与这次推送无关**（部署走的是自家服务器，不受影响）。
+06:35 lead（本机时钟）: 【回归验证 + 补推 build 不变】巡检：站点中位 **0.44s** / 磁盘 37G / 内存 4.7G / FRESH。
+**① GitHub 补推成功**：之前 `GnuTLS recv error (-110)` 一直失败，改用 **`-c http.version=HTTP/1.1`** 推上去了（`28bb151..68bbf92`）。以后推送失败先试这个，别急着以为网断了。
+**② 真浏览器 e2e 回归 PASS**（自上次之后我加了精英怪/宝箱怪/连杀里程碑/背包整理/自动寻路 A*）：
+```
+ok 大厅打开时热区让位（ui-block）
+ok 开局在大厅        lobby=1 paused=1
+ok 点「背包」打开背包面板  bag=1 paused=1
+ok 面板打开时世界时停
+ok 点面板外关掉背包   bag=0 lobby=1
+ok 点「排行榜」打开榜单 board=1
+ok 页面无 JS 错误
+[e2e] PASS
+```
+**③ 顺带记一个环境坑**：本地 `python3 -m http.server -d web 8099` 会被前台 `pgrep` 的 shell 一起带走（`&` 挂在同一个 bash 里），e2e 报 `ERR_CONNECTION_REFUSED`。用 `nohup ... &` 并单独确认 `curl 200` 再跑 e2e。
