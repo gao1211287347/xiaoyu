@@ -80,6 +80,24 @@ pub fn damage_monster(g: &mut Game, idx: usize, dmg: f32, crit: bool, from: Vec3
     }
 }
 
+/// 掉落品质（**纯函数**，单测可喂）：普通怪 0/1/2 按 8% / 25% 分布；
+/// **精英怪下限是 1（稀有）**，且传说概率提到 20% —— 打精英就该比打杂兵值。
+pub fn roll_drop_quality(elite: bool, r1: f32, r2: f32) -> u8 {
+    if elite {
+        if r1 < 0.20 {
+            2
+        } else {
+            1
+        }
+    } else if r1 < 0.08 {
+        2
+    } else if r2 < 0.25 {
+        1
+    } else {
+        0
+    }
+}
+
 fn kill_monster(g: &mut Game, idx: usize) {
     let (kind, pos, color, id, elite) = {
         let m = &mut g.monsters[idx];
@@ -138,7 +156,7 @@ fn kill_monster(g: &mut Game, idx: usize) {
                 pos: pos + vec3(0.0, 0.4, 0.0),
                 kind: k,
                 life: 22.0,
-                quality: if fastrand::f32() < 0.08 { 2 } else if fastrand::f32() < 0.25 { 1 } else { 0 },
+                quality: roll_drop_quality(elite, fastrand::f32(), fastrand::f32()),
             });
         }
     }
@@ -431,5 +449,33 @@ pub fn update_drops(g: &mut Game, dt: f32) {
             format!("魂晶 +{} · MP +{:.0}", shard, mp),
             Color::from_rgba(110, 180, 240, 255),
         );
+    }
+}
+
+#[cfg(test)]
+mod drop_quality_tests {
+    use super::roll_drop_quality;
+
+    /// 精英：下限稀有（绝不掉普通），传说 20%
+    #[test]
+    fn elite_drops_are_never_common() {
+        for r1 in [0.0f32, 0.05, 0.19, 0.20, 0.5, 0.99] {
+            for r2 in [0.0f32, 0.3, 0.9] {
+                let q = roll_drop_quality(true, r1, r2);
+                assert!(q >= 1, "精英不该掉普通品质（r1={r1} r2={r2} → {q}）");
+                assert!(q <= 2, "品质档最多到传说");
+            }
+        }
+        assert_eq!(roll_drop_quality(true, 0.19, 0.9), 2, "20% 以内算传说");
+        assert_eq!(roll_drop_quality(true, 0.21, 0.0), 1, "超过 20% 落稀有");
+    }
+
+    /// 普通怪：原来的分布不许被改动（8% 传说 / 25% 稀有 / 其余普通）
+    #[test]
+    fn normal_drops_keep_old_distribution() {
+        assert_eq!(roll_drop_quality(false, 0.07, 0.99), 2, "8% 以内是传说");
+        assert_eq!(roll_drop_quality(false, 0.09, 0.24), 1, "8%~25% 是稀有");
+        assert_eq!(roll_drop_quality(false, 0.09, 0.26), 0, "超过 25% 是普通");
+        assert_eq!(roll_drop_quality(false, 0.5, 0.9), 0);
     }
 }
