@@ -18,7 +18,7 @@
 | 占位符 | grep | `todo!/unimplemented!` **0**（唯一命中在注释里），`dbg!` **0** |
 | unsafe | grep | 33 处，**全部**集中在平台 FFI（`input` / `save` 的 wasm extern） |
 | 死代码 | 编译器 + 人工核对 | 14 处 `allow(dead_code)`，其中 12 处是"仅 native 用的探针"（合理） |
-| 模块规模 | `wc -l` | 最大 `art.rs` 6435 行、`game/mod.rs` 6293、`render2d.rs` 5124 |
+| 模块规模 | `wc -l` | 最大 `art.rs` 6435 行、`render2d.rs` 5171、`game/mod.rs` **4439**（原 6293，测试已拆到 `game/tests.rs`） |
 | 测试分布 | `grep -c '#[test]'` | 366 条；最密集 `game/mod.rs` 57、`monster.rs` 26、`render2d.rs` 23 |
 | 端到端 | `node scripts/e2e-touch.mjs` | **PASS**（真浏览器 + 触摸，见 `MIGRATION.md` §8 第 12 条） |
 
@@ -113,7 +113,7 @@ let sub = format!("Lv.{} 斗者", g.player.level);                       // ← 
 1. ~~把 `glow_boost_from_shots` 接进 `u_glow`~~ —— **已完成（2026-12-14）**：`Game::note_skill_cast/recent_skill_casts(0.25)` 记环形窗口，`main` 每帧写进 `gfx.glow_boost`，着色器里按 35% 权重并入 `u_glow`（不按昼夜缩放，白天也看得见）。补了 2 条单测（窗口计数 / 环形上限 8）。
 2. ~~准星提示~~ —— **已完成（2026-12-14）**：改成更直接的「目标提示环」—— 只给**最近的活怪**画脚下椭圆环，可打=金色脉动、差一步=灰；判定是纯函数 `Art::target_hint(dist, reach, near)`，5 条断言。
 3. `clippy` 的 `is_multiple_of` / `const thread_local` 批量清一遍（纯机械，可交给子代理，但要一次一提交、每步跑测试）。
-4. `game/mod.rs` 已经 6293 行，`shop` / `board` / `quest` 都拆出去了，下一步可以考虑把**属性派生**（`hp_max_eff` / `mp_max_eff` / `crit_chance` 那一族）单独成文件。
+4. ~~`game/mod.rs` 拆文件~~ —— **已完成（2026-12-14）**：实测该文件 32% 的篇幅是测试（15 个 `#[cfg(test)] mod`、1926 行），把它们整体搬到 `src/game/tests.rs`，`mod.rs` **6293 → 4439 行**。属性派生那族暂不拆：它们与 `Player` 字段耦合紧，拆出去反而要多开一层 `impl`。
 
 ---
 

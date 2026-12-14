@@ -1875,3 +1875,7 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 **做法**：`render2d` 在实体绘制前先算一次"最近的活怪"（避免循环里 O(n²)），只给那一只画**脚下椭圆环**（16 段折线、竖向压扁 0.34 才有贴地感）：`≤3.9` 格=金色脉动（能打到），`3.9~6.5` 格=灰色（差一步），更远不画。判定抽成纯函数 `Art::target_hint(dist, reach, near)`，5 条断言（含边界 `<=`、NaN、负数）。
 **为什么不做"准星"**：手机没有悬停，"准星跟着手指"没有意义；直接回答"这只我打得到吗"更有用。
 **截图**：`/root/preview/hint_ring.png`（怪堆脚下能看到淡环）。
+22:00 lead（本机时钟）: 【拆文件：game/mod.rs 6293→4439 build 1214-215237】wasm 3,140,645B（FRESH）/ **369 passed** / warning 0 / clippy 0 / verify 99/99 / stress PASS / js-check PASS / live-smoke 9/9。
+**做法**：先量了一下 `game/mod.rs` 到底胖在哪 —— **32% 是测试**（15 个 `#[cfg(test)] mod`、1926 行，且与 `parse_class_json`/`rnd` 等工具函数**交错**，不能一刀切）。用括号配对把每个测试模块精确抽出，搬到 `src/game/tests.rs`（块内 `use super::*;` 改成 `use super::super::*;`，语义完全等价），`mod.rs` 里只留 `#[cfg(test)] mod tests;`。
+**结果**：`mod.rs` **6293 → 4439 行**，测试数不变（369），客户端编译 0 warning、wasm 0 error、clippy 0。
+**没做的部分**：属性派生那族（`hp_max_eff`/`mp_max_eff`/`crit_chance`）**不拆** —— 它们和 `Player` 字段耦合很紧，拆出去只多一层 `impl`，不划算。已在 AUDIT 里写明理由。
