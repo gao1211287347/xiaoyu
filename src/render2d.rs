@@ -3917,6 +3917,9 @@ impl Art {
                     let boost = 1.0 + 2.2 * f;
                     let col = if f > 0.0 {
                         Color::new(boost, boost, boost, 1.0)
+                    } else if m.elite {
+                        // 精英染色：整体偏金（R 不变、G 略降、B 明显降），受击白闪时照旧纯白
+                        Color::new(1.0, 0.90, 0.55, 1.0)
                     } else {
                         WHITE
                     };

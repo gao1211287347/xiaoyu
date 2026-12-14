@@ -482,6 +482,8 @@ pub struct Monster {
     pub pos: Vec3,
     pub hp: f32,
     pub hp_max: f32,
+    /// **精英怪**：血厚、打得重、掉得多（刷怪时按概率提升）。不写存档，纯运行时状态。
+    pub elite: bool,
     pub state: AiState,
     pub anim: f32,
     pub atk_cd: f32,

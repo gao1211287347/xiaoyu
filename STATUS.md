@@ -1879,3 +1879,13 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 **做法**：先量了一下 `game/mod.rs` 到底胖在哪 —— **32% 是测试**（15 个 `#[cfg(test)] mod`、1926 行，且与 `parse_class_json`/`rnd` 等工具函数**交错**，不能一刀切）。用括号配对把每个测试模块精确抽出，搬到 `src/game/tests.rs`（块内 `use super::*;` 改成 `use super::super::*;`，语义完全等价），`mod.rs` 里只留 `#[cfg(test)] mod tests;`。
 **结果**：`mod.rs` **6293 → 4439 行**，测试数不变（369），客户端编译 0 warning、wasm 0 error、clippy 0。
 **没做的部分**：属性派生那族（`hp_max_eff`/`mp_max_eff`/`crit_chance`）**不拆** —— 它们和 `Player` 字段耦合很紧，拆出去只多一层 `impl`，不划算。已在 AUDIT 里写明理由。
+22:50 lead（本机时钟）: 【内容：精英怪 build 1214-224600】wasm 3,141,269B（FRESH）/ **371 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**为什么做这个**：体检的 clippy 清理多是"建议改得比现在更绕"（`y<0||y>=H` → `!range.contains`），价值低；改成加一点玩家能感知的内容。**不碰存档格式**。
+**做法**：
+- `Monster.elite: bool`（纯运行时，不写存档）+ `promote_to_elite()`：血 **2.6×**、体型 **1.12×**、满血入场，重复调用不叠加。
+- 概率 `elite_chance(level)` = 6% + 1%/关，封顶 15%（第 8 关 13%）；`elite_roll(level, roll)` 纯函数 → 2 条单测（曲线单调/封顶、提升只生效一次）。
+- 接入两处刷怪（波次 + 洞穴/开场）；**BOSS 永不精英**。
+- 收益：经验 ×2、金币 ×3（`ELITE_GOLD_MUL`）、35% 掉装备（普通 6%）；**伤害 1.35×** 接在近战/火球/自爆三处。
+- 视觉：整体**染金**（`(1.0,0.90,0.55)`），受击白闪时照旧纯白。
+**踩坑**：`ELITE_DMG_MUL` 先只声明没接线，编译器报 never used 才想起来 —— 这条警告这次帮了忙。
+**截图**：`/root/preview/elite.png`（右侧那只金色狼）。

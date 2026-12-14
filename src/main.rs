@@ -2344,6 +2344,7 @@ async fn main() {
                     .and_then(|v| v.parse::<f32>().ok())
                     .unwrap_or(0.7742),
             hp_max: 620.0,
+            elite: false,
             state: game::AiState::Chase,
             anim: 0.0,
             atk_cd: 1.0,

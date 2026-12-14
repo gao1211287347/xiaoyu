@@ -172,6 +172,7 @@ fn make(kind: MonsterKind, pos: Vec3, id: u32) -> Monster {
         pos,
         hp: kind.hp(),
         hp_max: kind.hp(),
+        elite: false,
         state: AiState::Idle,
         anim: fastrand::f32() * 6.0,
         atk_cd: fastrand::f32() * 0.6,
@@ -193,6 +194,35 @@ fn make(kind: MonsterKind, pos: Vec3, id: u32) -> Monster {
         flash: 0.0,
         leg: 0,
     }
+}
+
+/// 精英怪的数值倍率。血 2.6×、伤害 1.35×、体型 1.12×、金币 3×。
+/// **只影响一只怪**，不动关卡数值表。
+pub const ELITE_HP_MUL: f32 = 2.6;
+pub const ELITE_DMG_MUL: f32 = 1.35;
+pub const ELITE_SIZE_MUL: f32 = 1.12;
+pub const ELITE_GOLD_MUL: u32 = 3;
+
+/// 精英概率（**纯函数**）：基础 6%，每关 +1%，上限 15%。
+/// 单测钉住"第 1 关不低于 6%、第 8 关不超过 15%、单调不减"。
+pub fn elite_chance(level: u8) -> f32 {
+    (0.06 + 0.01 * level.saturating_sub(1) as f32).min(0.15)
+}
+
+/// 按概率决定某只怪是否精英（**纯函数**：给定 `roll` 结果确定）。
+pub fn elite_roll(level: u8, roll: f32) -> bool {
+    roll < elite_chance(level)
+}
+
+/// 把一只怪提升成精英（血/体型立刻改；伤害与金币在读的时候按倍率算）
+pub fn promote_to_elite(m: &mut Monster) {
+    if m.elite {
+        return;
+    }
+    m.elite = true;
+    m.hp_max *= ELITE_HP_MUL;
+    m.hp = m.hp_max;
+    m.size *= ELITE_SIZE_MUL;
 }
 
 /// 一波怪只数范围（含端点）：成群出现，不是均匀散点
@@ -475,6 +505,9 @@ pub fn spawn_at(g: &mut Game, pos: Vec3, n: usize) -> usize {
         let id = g.next_id;
         g.next_id += 1;
         let mut m = make(kind, vec3(x, pos.y, z), id);
+        if kind != MonsterKind::Boss && elite_roll(g.current_level().id, fastrand::f32()) {
+            promote_to_elite(&mut m);
+        }
         if kind.flying() {
             m.pos.y += 1.6;
         }
@@ -691,6 +724,10 @@ pub fn spawn_wave(g: &mut Game) -> usize {
         let id = g.next_id;
         g.next_id += 1;
         let mut m = make(kind, spot, id);
+        // 精英：按关卡概率提升（BOSS 永远不精英，它本身就是重点）
+        if kind != MonsterKind::Boss && elite_roll(g.current_level().id, fastrand::f32()) {
+            promote_to_elite(&mut m);
+        }
         // **波次怪入场即"已发现玩家"**：它们是"冲你来的"，不是来环上巡逻的。
         // 出生点在可见矩形外 14~26 格，不可能自然进任何 `alert_r` → 不给 Chase 就是零击杀。
         // `CHASE_LEASH_MAX`（= 环硬上限）保证它们不会走两步又因为"太远"退回 Idle 巡逻。
@@ -905,7 +942,8 @@ pub fn update(g: &mut Game, dt: f32) {
 
         // 爆裂虫：贴身即爆（无视攻击冷却，直接给一次大伤害并死亡）
         if m.kind.suicide() && !prey_dead && !siege && d < 1.6 {
-            let dmg = m.kind.atk() * (1.0 + 0.06 * player_lv as f32) * night_k;
+            let dmg = m.kind.atk() * (1.0 + 0.06 * player_lv as f32) * night_k
+                * if m.elite { ELITE_DMG_MUL } else { 1.0 };
             attacks.push((dmg, m.pos));
             boom.push(m.pos);
             m.state = AiState::Dead;
@@ -1046,7 +1084,8 @@ pub fn update(g: &mut Game, dt: f32) {
                         m.atk_wind -= dt;
                         // 守村模式：怪啃的是村血（`siege::tick` 结算），这里不许打玩家
                         if !siege && m.atk_wind <= 0.0 && m.atk_cd > 0.0 && d < m.kind.reach() + 0.7 {
-                            let dmg = m.kind.atk() * (1.0 + 0.06 * player_lv as f32) * night_k;
+                            let dmg = m.kind.atk() * (1.0 + 0.06 * player_lv as f32) * night_k
+                                * if m.elite { ELITE_DMG_MUL } else { 1.0 };
                             attacks.push((dmg, m.pos));
                         }
                     }
@@ -3164,5 +3203,43 @@ mod path_bench_tests {
             out.push_str(&format!(" {name}={}", frames.map(|f| f.to_string()).unwrap_or_else(|| "x".into())));
         }
         println!("[path]{out} (cap={CAP})");
+    }
+}
+
+#[cfg(test)]
+mod elite_tests {
+    use super::*;
+
+    /// 概率曲线：第 1 关 6%，逐关 +1%，第 8 关封顶 15%，且单调不减
+    #[test]
+    fn elite_chance_ramps_and_caps() {
+        assert!((elite_chance(1) - 0.06).abs() < 1e-6, "第 1 关应为 6%");
+        assert!((elite_chance(8) - 0.13).abs() < 1e-6, "第 8 关应为 13%");
+        assert!((0.06..=0.15).contains(&elite_chance(200)), "越界关卡要夹在 6~15%");
+        let mut prev = 0.0;
+        for lv in 1..=8u8 {
+            let c = elite_chance(lv);
+            assert!(c >= prev, "第 {lv} 关概率比上一关还低");
+            prev = c;
+        }
+        // 闸门：`elite_roll` 用同一个阈值（roll 小=选中）
+        assert!(elite_roll(1, 0.0), "roll=0 必中");
+        assert!(!elite_roll(1, 0.99), "roll=0.99 不中");
+    }
+
+    /// 提升成精英：血 2.6×、体型 1.12×、满血入场；重复调用不再翻倍
+    #[test]
+    fn promote_scales_once() {
+        let mut m = make_for_test(MonsterKind::Slime, Vec3::ZERO, 1);
+        let (hp0, size0) = (m.hp_max, m.size);
+        promote_to_elite(&mut m);
+        assert!(m.elite);
+        assert!((m.hp_max - hp0 * ELITE_HP_MUL).abs() < 0.01, "血量没按倍率涨");
+        assert!((m.size - size0 * ELITE_SIZE_MUL).abs() < 0.01, "体型没按倍率涨");
+        assert!((m.hp - m.hp_max).abs() < 0.01, "精英要满血入场");
+        // 再调一次不许再涨
+        let hp1 = m.hp_max;
+        promote_to_elite(&mut m);
+        assert!((m.hp_max - hp1).abs() < 0.01, "重复提升不许叠加");
     }
 }

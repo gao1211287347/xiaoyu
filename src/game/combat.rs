@@ -81,12 +81,12 @@ pub fn damage_monster(g: &mut Game, idx: usize, dmg: f32, crit: bool, from: Vec3
 }
 
 fn kill_monster(g: &mut Game, idx: usize) {
-    let (kind, pos, color, id) = {
+    let (kind, pos, color, id, elite) = {
         let m = &mut g.monsters[idx];
         m.state = AiState::Dead;
         m.dead_t = 0.9;
         m.hp = 0.0;
-        (m.kind, m.pos, m.kind.color(), m.id)
+        (m.kind, m.pos, m.kind.color(), m.id, m.elite)
     };
     g.kills += 1;
     g.combo_on_kill(1);
@@ -105,13 +105,14 @@ fn kill_monster(g: &mut Game, idx: usize) {
     g.push_ring(pos, 0.15, 1.9 + kind.size() * 0.6, 0.32, Color::new(color.r, color.g, color.b, 0.9), 3.0);
 
     // 经验 / 金币（金币唯一入账口 `add_gold`：猎人小屋 +15%/级，**只乘金币**）
-    g.add_xp(kind.xp());
-    g.add_gold(kind.gold());
+    // 精英怪：经验 ×2、金币 ×3（`ELITE_GOLD_MUL`），所以在入账前乘好
+    g.add_xp(kind.xp() * if elite { 2.0 } else { 1.0 });
+    g.add_gold(kind.gold() * if elite { crate::game::monster::ELITE_GOLD_MUL } else { 1 });
 
     // 掉落
     let roll = fastrand::f32();
-    // BOSS 必掉装备；普通怪 6% 掉装备（两个条件合并，别写两个一样的分支）
-    let drop_kind = if kind == MonsterKind::Boss || roll < 0.06 {
+    // BOSS 必掉装备；精英怪 35% 掉装备；普通怪 6%（三个条件合并，别写重复分支）
+    let drop_kind = if kind == MonsterKind::Boss || (elite && roll < 0.35) || roll < 0.06 {
         Some(DropKind::Gear)
     } else if roll < 0.16 {
         Some(DropKind::Potion)

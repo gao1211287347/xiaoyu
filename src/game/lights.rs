@@ -652,6 +652,7 @@ mod tests {
             pos: vec3(p.x + 5.0, p.y, p.z),
             hp: 100.0,
             hp_max: 620.0,
+            elite: false,
             state: AiState::Chase,
             anim: 0.0,
             atk_cd: 1.0,
