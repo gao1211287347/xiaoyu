@@ -4185,6 +4185,13 @@ impl Game {
     }
 
     /// 自动走去 `(x, z)`：返回 `false` = 已经在那儿。
+    /// 整理背包（**纯体验功能**）：按 类型 → 品质(高在前) → 强度(高在前) → 名字 排序。
+    /// 不改任何数值，也不动已装备的东西。
+    pub fn sort_bag(&mut self) {
+        sort_items(&mut self.player.items);
+        self.log("背包已整理");
+    }
+
     pub fn auto_walk_to(&mut self, x: f32, z: f32) -> bool {
         if !x.is_finite() || !z.is_finite() {
             return false;
@@ -4608,5 +4615,65 @@ mod combo_milestone_tests {
         // 一次跳很多（比如连放 AOE）：只报最高那一档，别连弹四个横幅
         assert_eq!(combo_milestone(0, 120), Some("十连击"), "按最小门槛报一次");
         assert_eq!(combo_milestone(120, 130), None, "已经过百连，不再触发");
+    }
+}
+
+/// 背包排序用的比较键（**纯函数**）：类型 → 品质降 → 强度降 → 名字。
+///
+/// 为什么是这个顺序：玩家开背包通常先找"武器/护甲/饰品"，同类型里再挑品质高的；
+/// 强度是最后比较项，名字只在两者都一样时用来保证**排序稳定**。
+pub fn sort_items(items: &mut [Item]) {
+    items.sort_by(|a, b| {
+        (a.kind as u8)
+            .cmp(&(b.kind as u8))
+            .then(b.quality.cmp(&a.quality))
+            .then(b.power.partial_cmp(&a.power).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+}
+
+#[cfg(test)]
+mod sort_bag_tests {
+    use super::*;
+
+    fn it(kind: ItemKind, q: u8, power: f32, name: &str) -> Item {
+        Item {
+            kind,
+            quality: q,
+            power,
+            name: name.to_string(),
+            affixes: [None; MAX_AFFIX],
+        }
+    }
+
+    /// 排序键：类型 → 品质降 → 强度降；同类同质同强度时按名字，保证结果稳定
+    #[test]
+    fn sort_items_orders_by_kind_quality_power() {
+        let mut v = vec![
+            it(ItemKind::Trinket, 3, 10.0, "c"),
+            it(ItemKind::Weapon, 1, 5.0, "b"),
+            it(ItemKind::Weapon, 2, 9.0, "a"),
+            it(ItemKind::Weapon, 1, 7.0, "d"),
+            it(ItemKind::Armor, 1, 6.0, "e"),
+        ];
+        sort_items(&mut v);
+        let got: Vec<&str> = v.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(got, vec!["a", "d", "b", "e", "c"], "实际：{got:?}");
+        // 排两次结果一样（幂等）
+        let before: Vec<String> = v.iter().map(|i| i.name.clone()).collect();
+        sort_items(&mut v);
+        let after: Vec<String> = v.iter().map(|i| i.name.clone()).collect();
+        assert_eq!(before, after, "排序必须幂等");
+    }
+
+    /// 空背包 / 单件不许 panic
+    #[test]
+    fn sort_items_handles_tiny_inputs() {
+        let mut empty: Vec<Item> = Vec::new();
+        sort_items(&mut empty);
+        assert!(empty.is_empty());
+        let mut one = vec![it(ItemKind::Armor, 0, 1.0, "x")];
+        sort_items(&mut one);
+        assert_eq!(one.len(), 1);
     }
 }

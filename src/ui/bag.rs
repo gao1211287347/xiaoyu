@@ -51,6 +51,8 @@ const GAP: f32 = 6.0;
 /// 面板几何（ps 单位制，`ps = s.max(0.95)` 与属性面板/结算面板同一口径）
 #[derive(Clone, Copy, Debug)]
 pub struct BagLayout {
+    /// 「整理」按钮矩形（fit 在标题行右端；几何唯一真源，绘制与命中都用它）
+    pub sort_btn: (f32, f32, f32, f32),
     /// 面板矩形 (x, y, w, h)
     pub rect: (f32, f32, f32, f32),
     /// 面板内的尺寸/字号缩放（横屏放不下时会被 `layout` 等比压小）
@@ -133,7 +135,19 @@ fn layout_at(sw: f32, sh: f32, ps: f32, n_items: usize) -> BagLayout {
     } else {
         (n_items + PAGE_CELLS - 1) / PAGE_CELLS
     };
+    // 「整理」按钮：标题行右端，尺寸由"文字宽 + 内边距"推出来（不写死常数）
+    // 「整理」按钮放在**详情区右下角**：标题行右端太窄、又贴着面板边缘（试过，几乎看不见）。
+    let sort_bw = (48.0 * ps).max(46.0);
+    let sort_bh = (18.0 * ps).max(18.0);
+    let sort_btn = (
+        x + pw - sort_bw - pad,
+        y + detail_y + detail_h - sort_bh - 4.0 * ps,
+        sort_bw,
+        sort_bh,
+    );
+
     BagLayout {
+        sort_btn,
         rect: (x, y, pw, ph),
         ps,
         slot_y,
@@ -263,12 +277,16 @@ fn empty_hint(bag_empty: bool) -> &'static str {
 enum Hit {
     None,
     Slot(u8),
+    /// 「整理」按钮（按类型→品质→强度排序，纯体验功能）
+    Sort,
     Cell(usize),
     NextPage,
     PrevPage,
 }
 
 pub struct BagHud {
+    /// 这一帧点了「整理」（由 `Ui` 取走）
+    pub sort_req: bool,
     /// 面板是否展开（`ToggleInventory` 的翻转对象）
     open: bool,
     /// 本帧几何（`covers` / `zone_blocked` / 绘制共用同一份）
@@ -292,6 +310,7 @@ impl Default for BagHud {
     fn default() -> Self {
         Self {
             open: false,
+            sort_req: false,
             rect: None,
             first: 0,
             sel: None,
@@ -401,7 +420,10 @@ impl BagHud {
 
     /// 命中什么（纯判定，单测直接喂坐标）。
     /// 面板外 → `Hit::None`（调用方负责"点外面关，且不吞这一下"）。
-    fn hit(&self, p: Vec2, n_items: usize) -> Hit {
+    fn hit(&self, lay: &BagLayout, p: Vec2, n_items: usize) -> Hit {
+        if inside(lay.sort_btn, p) {
+            return Hit::Sort;
+        }
         for (i, r) in self.slot_rects.iter().enumerate() {
             if inside(*r, p) {
                 return Hit::Slot(i as u8);
@@ -494,13 +516,18 @@ impl BagHud {
             self.page(dir, lay, n_items);
         }
         let Some(p) = click_point() else { return };
-        match self.hit(p, n_items) {
+        match self.hit(lay, p, n_items) {
             Hit::Slot(s) => {
                 // 空槽也发命令：`Game::unequip` 返回 false，什么都不改（UI 不做第二套判定）
                 *cmd = UiCmd::UnequipSlot(s);
                 self.sel = None;
             }
             Hit::Cell(idx) => self.tap_cell(idx, cmd),
+            Hit::Sort => {
+                // 交给 main 去调 `Game::sort_bag`（UI 只有 &Game）
+                self.sort_req = true;
+                self.sel = None;
+            }
             Hit::NextPage => self.page(1, lay, n_items),
             Hit::PrevPage => self.page(-1, lay, n_items),
             Hit::None => {
@@ -630,6 +657,15 @@ pub fn draw(ui: &mut Ui, hud: &BagHud, g: &Game, lay: &BagLayout) {
         1.5 * ps,
         theme::gold_dark(),
     );
+
+    // 「整理」按钮：几何来自 `lay.sort_btn`（纯函数算出来的，绘制与命中同一份）
+    {
+        let (bx, by, bw, bh) = lay.sort_btn;
+        widgets::pixel_frame(bx, by, bw, bh, theme::night(), theme::gold_dark(), 1.2 * ps);
+        let fs = (10.0 * ps).max(10.0);
+        let lw = pwid(ui, "整理", fs);
+        ptext(ui, "整理", bx + (bw - lw) * 0.5, by + bh - 5.0 * ps, fs, theme::paper());
+    }
 
     // ── 硬币的装备槽（点 → 卸下），行内带名字 + 品质色
     let slots: [(&str, Option<&Item>); 3] = [
@@ -1012,7 +1048,7 @@ mod tests {
         hud.frames(&lay, 20);
         let next = hud.next_rect.expect("翻页箭头要在");
         assert_eq!(
-            hud.hit(vec2(next.0 + next.2 * 0.5, next.1 + next.3 * 0.5), 20),
+            hud.hit(&lay, vec2(next.0 + next.2 * 0.5, next.1 + next.3 * 0.5), 20),
             Hit::NextPage
         );
         hud.page(1, &lay, 20);
@@ -1023,7 +1059,7 @@ mod tests {
 
         let prev = hud.prev_rect.expect("上一页箭头要在");
         assert_eq!(
-            hud.hit(vec2(prev.0 + prev.2 * 0.5, prev.1 + prev.3 * 0.5), 20),
+            hud.hit(&lay, vec2(prev.0 + prev.2 * 0.5, prev.1 + prev.3 * 0.5), 20),
             Hit::PrevPage
         );
         hud.page(-1, &lay, 20);
@@ -1034,7 +1070,7 @@ mod tests {
         hud.frames(&one, 6);
         let nr = hud.next_rect.expect("几何常驻");
         assert_eq!(
-            hud.hit(vec2(nr.0 + nr.2 * 0.5, nr.1 + nr.3 * 0.5), 6),
+            hud.hit(&lay, vec2(nr.0 + nr.2 * 0.5, nr.1 + nr.3 * 0.5), 6),
             Hit::None,
             "一页装得下时条子不该吃点击"
         );
@@ -1084,7 +1120,7 @@ mod tests {
         // 空背包点格子什么都不发（命中不到任何格）
         let r = hud.cell_rects[0];
         assert_eq!(
-            hud.hit(vec2(r.0 + r.2 * 0.5, r.1 + r.3 * 0.5), 0),
+            hud.hit(&lay, vec2(r.0 + r.2 * 0.5, r.1 + r.3 * 0.5), 0),
             Hit::None
         );
     }
@@ -1132,5 +1168,31 @@ mod bag_compare_tests {
         assert_eq!(compare_text(Some(&item(42.0)), &cand), "↑ +8");
         assert_eq!(compare_text(Some(&item(57.0)), &cand), "↓ -7");
         assert_eq!(compare_text(Some(&item(50.4)), &cand), "持平", "差不到 1 就不该报涨跌");
+    }
+}
+
+#[cfg(test)]
+mod sort_btn_tests {
+    use super::*;
+
+    /// 「整理」按钮：必须在面板内、够大、且**不与格子/翻页箭头重叠**
+    #[test]
+    fn sort_button_geometry_is_usable() {
+        for (sw, sh, n) in [(414.0f32, 896.0f32, 0usize), (414.0, 896.0, 20), (896.0, 414.0, 5)] {
+            let lay = layout(sw, sh, 0.6, n);
+            let (bx, by, bw, bh) = lay.sort_btn;
+            let (x, y, pw, ph) = lay.rect;
+            assert!(bw >= 44.0 && bh >= 18.0, "{sw}x{sh} 按钮太小：{bw}x{bh}");
+            assert!(bx >= x && by >= y && bx + bw <= x + pw + 0.5 && by + bh <= y + ph + 0.5,
+                "{sw}x{sh} 按钮越出面板");
+            // 不许压住 15 个格子
+            let mut hud = BagHud::default();
+            hud.toggle();
+            hud.frames(&lay, n.max(1));
+            for (i, c) in hud.cell_rects.iter().enumerate() {
+                let overlap = bx < c.0 + c.2 && c.0 < bx + bw && by < c.1 + c.3 && c.1 < by + bh;
+                assert!(!overlap, "{sw}x{sh} 按钮压住了第 {i} 格");
+            }
+        }
     }
 }

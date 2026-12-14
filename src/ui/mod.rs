@@ -751,6 +751,8 @@ pub struct Ui {
     board_fetch_t: f64,
     /// 全区页签正在看第几关（1..=8；默认跟当前关卡）
     board_level: u8,
+    /// UI 侧请求「整理背包」；`main` 每帧取走一次（与"自动前往"同一套轻量请求通道）。
+    pub sort_req: bool,
     /// UI 侧请求"自动前往"的目标（世界格）；`main` 每帧取走一次。
     /// 用字段而不是新 `UiCmd`：不碰三处穷尽 match，也就不会出现"加了枚举没接线"。
     pub auto_go_req: Option<(f32, f32)>,
@@ -830,6 +832,7 @@ impl Ui {
             board_fetch_t: -9.0,
             board_level: 1,
             auto_go_req: None,
+            sort_req: false,
             last_run_phase: 0,
             from_lobby: false,
             bigmap: None,
@@ -1010,6 +1013,11 @@ impl Ui {
     pub fn set_board_tab_for_probe(&mut self, tab: u8) {
         self.board_tab = tab;
         self.board_fetch_t = -9.0;
+    }
+
+    /// 取走「整理背包」请求（取走即清）。
+    pub fn take_sort_req(&mut self) -> bool {
+        std::mem::take(&mut self.sort_req)
     }
 
     /// 取走一次"自动前往"请求（`main` 每帧调一次，取走即清）。
@@ -2214,7 +2222,11 @@ impl Ui {
         );
         let mut hud = std::mem::take(&mut self.bag);
         hud.input(g, &lay, cmd);
-        bag::draw(self, &hud, g, &lay);
+        bag::draw(self, &mut hud, g, &lay);
+        if hud.sort_req {
+            hud.sort_req = false;
+            self.sort_req = true;
+        }
         self.bag = hud;
     }
 

@@ -1749,6 +1749,10 @@ impl App {
 
         // 守村塔位标记要跟地表/实体同一套投影 → 把本帧的绘制相机交给 UI
         self.ui.set_world_cam(cam);
+        // 背包「整理」：UI 只记一个布尔请求，这里落到 Game 上
+        if self.ui.take_sort_req() {
+            self.game.sort_bag();
+        }
         // 任务卡上的「自动前往」：UI 只记一个请求，这里落到 Game 上。
         if let Some((tx, tz)) = self.ui.take_auto_go() {
             self.game.auto_walk_to(tx, tz);
