@@ -1337,6 +1337,19 @@ pub struct AutoWalk {
     replans: u8,
 }
 
+/// 连杀里程碑（**纯函数**，单测可喂）：`before` → `after` 之间**跨过**了哪个门槛就返回它的标题。
+///
+/// 只在"跨过"时触发一次；连杀断了重新数，再跨过会再触发（故意的，连击就该有鼓点）。
+pub fn combo_milestone(before: u32, after: u32) -> Option<&'static str> {
+    const TIERS: [(u32, &str); 4] = [(10, "十连击"), (25, "二十五连击"), (50, "五十连击"), (100, "百连击")];
+    for (n, title) in TIERS {
+        if before < n && after >= n {
+            return Some(title);
+        }
+    }
+    None
+}
+
 /// 自动前往的到达半径（格）：够近就停，别顶着目标原地抖
 const AUTO_ARRIVE_R: f32 = 2.5;
 /// 走到「当前路点」多近就算到达该点（格）
@@ -3058,10 +3071,18 @@ impl Game {
 
     /// 击杀时喂给连杀（内部：kill_monster 调）
     pub(crate) fn combo_on_kill(&mut self, n: u32) {
+        let before = self.combo_kill;
         self.combo_kill = self.combo_kill.saturating_add(n);
         self.combo_win = COMBO_WINDOW;
         if self.combo_kill > self.combo_max {
             self.combo_max = self.combo_kill;
+        }
+        // 连杀里程碑：给一条横幅 + 光环 + 音效（**不改数值**，只让"连击"这件事有反馈）
+        if let Some(title) = combo_milestone(before, self.combo_kill) {
+            self.show_banner(title, "连击还在继续");
+            let pos = self.player.pos;
+            self.push_ring(pos, 0.25, 3.4, 0.45, Color::new(1.0, 0.86, 0.32, 0.95), 4.0);
+            crate::input::sfx(2);
         }
     }
 
@@ -4568,3 +4589,22 @@ pub fn parse_name_json(j: &str) -> Option<String> {
 
 
 
+
+#[cfg(test)]
+mod combo_milestone_tests {
+    use super::*;
+
+    /// 只在"跨过门槛"的那一下触发；跳着跨也触发；没跨过不触发
+    #[test]
+    fn combo_milestone_fires_once_per_threshold() {
+        assert_eq!(combo_milestone(0, 1), None, "1 连不该有横幅");
+        assert_eq!(combo_milestone(9, 10), Some("十连击"), "刚好 10 要触发");
+        assert_eq!(combo_milestone(10, 11), None, "10 之后不再重复触发");
+        assert_eq!(combo_milestone(24, 25), Some("二十五连击"));
+        assert_eq!(combo_milestone(49, 50), Some("五十连击"));
+        assert_eq!(combo_milestone(99, 100), Some("百连击"));
+        // 一次跳很多（比如连放 AOE）：只报最高那一档，别连弹四个横幅
+        assert_eq!(combo_milestone(0, 120), Some("十连击"), "按最小门槛报一次");
+        assert_eq!(combo_milestone(120, 130), None, "已经过百连，不再触发");
+    }
+}
