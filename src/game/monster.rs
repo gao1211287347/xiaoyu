@@ -197,9 +197,13 @@ fn make(kind: MonsterKind, pos: Vec3, id: u32) -> Monster {
     }
 }
 
-/// 精英怪的数值倍率。血 2.6×、伤害 1.35×、体型 1.12×、金币 3×。
+/// 精英怪的数值倍率。血 **1.8×**（原 2.6×，见下）、伤害 1.35×、体型 1.12×、金币 3×。
+///
+/// 为什么把血降到 1.8×：精英+宝箱怪会把每关**总血池**抬高，而 par 余量只有 25%。
+/// 2.6× 时 L6~L8 总血池 +24~27% → **3 星打不到**（和之前那批 par 可达性同一个毛病）。
+/// 1.8× 后 L8 约 +13%，余量还剩 12%。改这个数请同时跑一遍 `docs/AUDIT.md` 里的公式。
 /// **只影响一只怪**，不动关卡数值表。
-pub const ELITE_HP_MUL: f32 = 2.6;
+pub const ELITE_HP_MUL: f32 = 1.8;
 pub const ELITE_DMG_MUL: f32 = 1.35;
 pub const ELITE_SIZE_MUL: f32 = 1.12;
 pub const ELITE_GOLD_MUL: u32 = 3;
@@ -210,7 +214,7 @@ pub fn treasure_roll(roll: f32) -> bool {
 }
 
 /// 把一只怪变成宝箱怪：血 ×2.5、体型 ×1.1、**永远逃跑**（不还手），死了必掉好货。
-pub const TREASURE_HP_MUL: f32 = 2.5;
+pub const TREASURE_HP_MUL: f32 = 1.6;
 
 pub fn promote_to_treasure(m: &mut Monster) {
     if m.treasure || m.elite {
@@ -1122,9 +1126,15 @@ pub fn update(g: &mut Game, dt: f32) {
                 }
             }
             AiState::Flee => {
-                // 背对玩家跑；跑开 8 格 或 血量回到 35% 以上就回来
-                // **宝箱怪例外**：它永远跑（不会回来打你），只在玩家太远时停下喘气
-                if !m.treasure && (prey_dead || d > ai.flee_break_d || hp_frac >= ai.recover_hp) {
+                // 背对玩家跑；跑开 8 格 或 血量回到 35% 以上就回来。
+                // **宝箱怪**：不看血量（永远不还手），但**玩家走远就停下** ——
+                // 否则它会一路逃下去、这一段的击杀数永远凑不满（2026-12-14 自查发现）。
+                let flee_done = if m.treasure {
+                    prey_dead || d > ai.flee_break_d * 1.6
+                } else {
+                    prey_dead || d > ai.flee_break_d || hp_frac >= ai.recover_hp
+                };
+                if flee_done {
                     m.state = if prey_dead { AiState::Idle } else { AiState::Chase };
                     m.state_t = 0.0;
                 } else {
