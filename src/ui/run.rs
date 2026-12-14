@@ -33,6 +33,8 @@ pub struct RunView {
     /// 各段用时：**读 `Game::run_summary().seg_times`（官方账）**，不是 UI 自己记的。
     /// 官方账知道"超时兜底 / 被全局兜底跳过的段"，UI 侧的 wall-clock 记账不知道。
     pub seg_times: [f32; 3],
+    /// 悬赏快照 `(已杀, 需要, 剩余秒)`；`None` = 本局没有悬赏
+    pub bounty: Option<(u32, u32, f32)>,
     // ---- 历史最佳（跨会话；0 = 还没记录）。全部来自 `run_summary()`，UI 不自己算 ----
     pub best_combo: u32,
     pub best_run_t: f32,
@@ -61,6 +63,7 @@ impl RunView {
             combo_max: s.combo_max,
             loot: s.loot_names,
             seg_times: sum.seg_times,
+            bounty: g.bounty.map(|b| (b.got, b.need, b.left)),
             best_combo: sum.best_combo,
             best_run_t: sum.best_run_t,
             best_kills: sum.best_kills,
@@ -693,6 +696,26 @@ fn draw_bar(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
         theme::mint(),
         theme::night_soft(),
     );
+
+    // 悬赏：条下面一行「悬赏 12/18 · 41s」（只在有悬赏时出现）
+    if let Some((got, need, left)) = v.bounty {
+        let fs = (9.0 * ps).max(9.0);
+        let line = format!("悬赏 {}/{} · {:.0}s", got, need, left.max(0.0));
+        let lw = pwid(ui, &line, fs);
+        let lx = x + (w - lw) * 0.5;
+        let ly = y + h + 12.0 * ps;
+        // 底色条：叠在地面上也能看清
+        widgets::pixel_frame(
+            lx - 4.0 * ps,
+            ly - fs,
+            lw + 8.0 * ps,
+            fs + 5.0 * ps,
+            Color::new(0.06, 0.05, 0.09, 0.72),
+            theme::gold_dark(),
+            1.0 * ps,
+        );
+        ptext(ui, &line, lx, ly - 1.0 * ps, fs, theme::gold());
+    }
 }
 
 // ─────────────────────────── ③ 结算面板 ───────────────────────────
@@ -1103,6 +1126,7 @@ mod tests {
             combo_max: 4,
             loot: Vec::new(),
             seg_times,
+            bounty: None,
             best_combo: 0,
             best_run_t: 0.0,
             best_kills: 0,

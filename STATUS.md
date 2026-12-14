@@ -1955,3 +1955,9 @@ ok 页面无 JS 错误
 [e2e] PASS
 ```
 **③ 顺带记一个环境坑**：本地 `python3 -m http.server -d web 8099` 会被前台 `pgrep` 的 shell 一起带走（`&` 挂在同一个 bash 里），e2e 报 `ERR_CONNECTION_REFUSED`。用 `nohup ... &` 并单独确认 `curl 200` 再跑 e2e。
+07:25 lead（本机时钟）: 【关卡内随机事件：限时悬赏 build 1215-072009】wasm 3,159,330B（FRESH）/ **386 passed**（+2）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**动手前先算血量池**（上次的教训）：这个事件**不刷任何额外怪**，只统计"本段内杀了多少" → **血量池 +0%，par 完全不受影响**。这是选它的理由。
+**参数**：每局 **35%** 概率出现；L1 杀 18 给 4 魂晶，L8 杀 46 给 8 魂晶（线性）；时限 75 秒。
+**实现**：`run::Bounty` + 纯函数 `bounty_for(level)` / `bounty_tick(&mut Bounty, dt)`（2 条单测：参数随关卡单调、达成/超时各只报一次且剩余时间夹到 0）；击杀挂 `run_on_kill`（所有击杀都过这里）；超时挂 `run_tick`（只算局内时间，大厅/时停不掉表）；达成给横幅「悬赏达成 魂晶 +N」+ 音效。
+**HUD**：段进度条下面一行「悬赏 12/18 · 41s」，带半透明底条（叠地面也看得清）。
+**踩坑**：又踩了一次"插在 `#[derive(...)]` 和结构体之间"——`Bounty` 一插进去就抢走了 `RunSummary` 的 derive，编译器报 `conflicting implementations of Clone`。**以后插新类型先找它上面有没有属性行**。

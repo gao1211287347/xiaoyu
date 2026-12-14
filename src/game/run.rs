@@ -105,6 +105,45 @@ pub struct RunState {
 /// `best_*` 是**本局结算之后**的历史最佳（`Game::commit_best_records` 已经把本局
 /// 折进去了）：破了纪录时 `best_combo == 本局 combo_max`，所以面板可以写
 /// 「连杀 14（最佳 14 · 新纪录）」而不会出现"新纪录却比最佳小"的鬼话。
+/// **限时悬赏**（关卡内随机事件）：不额外刷怪，只统计"本段内杀了多少"，
+/// 达成给魂晶。**血量池 +0%** —— 所以完全不动 par（这是选它的原因）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounty {
+    /// 需要杀多少只
+    pub need: u32,
+    /// 已经杀了多少只
+    pub got: u32,
+    /// 剩余时间（秒）
+    pub left: f32,
+    /// 达成奖励（魂晶）
+    pub reward: u32,
+}
+
+/// 悬赏参数（**纯函数**）：按关卡给"杀多少 / 给多少"，随关卡线性增长。
+/// L1 = 杀 18 给 4 晶，L8 = 杀 46 给 8 晶 —— 值得做但不白送。
+pub fn bounty_for(level: u8) -> Bounty {
+    let lv = level.max(1) as u32;
+    Bounty {
+        need: 14 + 4 * lv,
+        got: 0,
+        left: 75.0,
+        reward: 3 + lv / 2 + 1,
+    }
+}
+
+/// 悬赏推进（**纯函数**）：`Some(true)` = 刚达成，`Some(false)` = 刚超时，`None` = 进行中。
+pub fn bounty_tick(b: &mut Bounty, dt: f32) -> Option<bool> {
+    if b.got >= b.need {
+        return Some(true);
+    }
+    b.left -= dt.max(0.0);
+    if b.left <= 0.0 {
+        b.left = 0.0;
+        return Some(false);
+    }
+    None
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RunSummary {
     /// BOSS 是否已倒下
@@ -510,6 +549,12 @@ impl Game {
         self.combo_win = 0.0;
         self.combo_max = 0;
         self.first_clear_shards_got = 0; // 上一局的首通奖励不许漏到这一局的横幅里
+        // 悬赏：35% 概率本局有（**不刷怪**，只是额外目标 → 不影响血量池与 par）
+        self.bounty = if fastrand::f32() < 0.35 {
+            Some(bounty_for(self.level))
+        } else {
+            None
+        };
         self.banner = None;
         let need = self.run.seg_need;
         // 开场旁白：第 N 关一句（文案唯一源在 `game/dialogue.rs` 的 `STORY_OPENINGS`）。
@@ -610,6 +655,18 @@ impl Game {
     /// 每帧推进一局（`Game::update` 里调，**在 `player::update` 之前**）：本局时钟 /
     /// 段内兜底 / BOSS 存活检查。
     pub(crate) fn run_tick(&mut self, dt: f32) {
+        // 悬赏超时：只在"局内"计时（大厅/时停都不掉时间）
+        if self.run.phase == RunPhase::Seg(1)
+            || matches!(self.run.phase, RunPhase::Seg(_))
+            || self.run.phase == RunPhase::Boss
+        {
+            if let Some(b) = self.bounty.as_mut() {
+                if bounty_tick(b, dt) == Some(false) {
+                    self.bounty = None;
+                    self.log("悬赏超时");
+                }
+            }
+        }
         // 每帧只许推进一段：`run_tick`（本函数）与 `run_on_kill`（combat 里）都会调
         // `finish_segment`，同帧 AoE 多杀 + 兜底同时成立时旧版会一次跨两段、被跨过的段记 0 秒。
         self.run.seg_advanced_frame = false;
@@ -672,7 +729,24 @@ impl Game {
     }
 
     /// 击杀钩子（`combat::kill_monster` 末尾调）。段进度靠它推进，关底 BOSS 倒下也在这里收尾。
+    /// 击杀 → 推进悬赏（所有击杀都会经过 `run_on_kill`，挂这里最省事）
+    fn bounty_on_kill(&mut self) {
+        let Some(b) = self.bounty.as_mut() else { return };
+        if b.got < b.need {
+            b.got += 1;
+        }
+        if b.got >= b.need {
+            let reward = b.reward;
+            self.bounty = None;
+            self.player.shards = self.player.shards.saturating_add(reward);
+            self.show_banner("悬赏达成", &format!("魂晶 +{reward}"));
+            self.log(format!("悬赏达成：魂晶 +{reward}"));
+            crate::input::sfx(2);
+        }
+    }
+
     pub(crate) fn run_on_kill(&mut self, id: u32) {
+        self.bounty_on_kill();
         self.run.kills = self.run.kills.saturating_add(1);
         match self.run.phase {
             RunPhase::Seg(seg) => {
@@ -1421,5 +1495,37 @@ mod run_tests {
             "最慢估 {:.0}s 应该在 600s+ 这个量级",
             slow
         );
+    }
+}
+
+#[cfg(test)]
+mod bounty_tests {
+    use super::*;
+
+    /// 参数随关卡线性增长，且"值得做但不白送"
+    #[test]
+    fn bounty_params_scale_with_level() {
+        let l1 = bounty_for(1);
+        let l8 = bounty_for(8);
+        assert_eq!((l1.need, l1.reward), (18, 4), "L1 应为 杀18/给4晶，实际 {l1:?}");
+        assert_eq!((l8.need, l8.reward), (46, 8), "L8 应为 杀46/给8晶，实际 {l8:?}");
+        assert!(l8.need > l1.need && l8.reward > l1.reward, "必须单调增长");
+        assert!(l1.left > 0.0, "计时必须从正数开始");
+        // 0 关（脏输入）按第 1 关算
+        assert_eq!(bounty_for(0).need, l1.need);
+    }
+
+    /// 推进：未满足不倒计时结束；达成/超时各只报一次
+    #[test]
+    fn bounty_tick_states() {
+        let mut b = Bounty { need: 3, got: 0, left: 2.0, reward: 5 };
+        assert_eq!(bounty_tick(&mut b, 0.5), None, "进行中应返回 None");
+        assert!((b.left - 1.5).abs() < 1e-6);
+        b.got = 3;
+        assert_eq!(bounty_tick(&mut b, 0.01), Some(true), "满足条件立刻达成");
+        // 超时
+        let mut c = Bounty { need: 99, got: 0, left: 0.3, reward: 1 };
+        assert_eq!(bounty_tick(&mut c, 0.5), Some(false), "时间耗尽应报超时");
+        assert_eq!(c.left, 0.0, "剩余时间夹到 0，不许变负");
     }
 }
