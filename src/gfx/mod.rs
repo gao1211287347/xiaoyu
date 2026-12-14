@@ -640,6 +640,9 @@ pub struct Gfx {
     deadzone: bool,
     /// 光晕强度（0 = 关）。`XSJ_NO_GLOW=1` 或 `?glow=0` 置 0。
     pub glow: f32,
+    /// 「连放技能」的额外光晕（0..=1，由 `main` 每帧写入：最近 0.25 秒内的施放次数 → 强度）。
+    /// 与基础 `glow` 相加后夹在 0..=1，所以连放两个技能不会闪成白屏。
+    pub glow_boost: f32,
     /// 光晕亮部阈值（先减去它再累加，只有足够亮的东西才外溢）
     pub glow_threshold: f32,
     /// 光晕采样半径（屏幕像素）
@@ -914,6 +917,7 @@ impl Gfx {
             // 光晕默认值：阈值 0.60 只让"很亮的东西"（火把芯/魂晶/爆炸）外溢；
             // 半径 3px 是屏幕空间常量 —— 4× 缩放下也只是一圈薄雾，不会糊成一片；
             // 强度 0.75 在夜景里明显、白天几乎看不出（阈值本身已经把白天普通地表滤掉）。
+            glow_boost: 0.0,
             glow: {
                 #[cfg(not(target_arch = "wasm32"))]
                 let off = std::env::var("XSJ_NO_GLOW").is_ok();
@@ -1797,9 +1801,12 @@ impl Gfx {
         // 夜里 night.a≈0.62（见 main 的合成调用），所以 `0.35 + 0.65*night.a` 在夜里≈0.75、
         // 白天（night.a≈0）≈0.35 —— 一个常量控制"夜昼比"，别在着色器里再分叉。
         let glow_night = (0.35 + 0.65 * night.a.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        // 基础光晕按昼夜缩放；`glow_boost`（技能连放）**不按昼夜缩**、只给 35% 权重 ——
+        // 白天也要能看见"我刚放了个大招"，但不能把整屏糊白。
+        let glow_total = (self.glow * glow_night + self.glow_boost * 0.35).clamp(0.0, 1.0);
         c.set_uniform(
             "u_glow",
-            vec4(self.glow * glow_night, self.glow_threshold, self.glow_radius, 0.0),
+            vec4(glow_total, self.glow_threshold, self.glow_radius, 0.0),
         );
         // 每帧重绑：resize() 会重建 light RT，这里统一取当前纹理，绑定不会失效。
         // XSJ_NO_LIGHT 时绑 4×4 全白，光照图不参与，便于单独量 light_pass 的成本。

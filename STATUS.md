@@ -1866,3 +1866,8 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 3. 两个过期/未接线的 UI 方法（2D 版飘字、准星提示）删除；3 处重复分支合并；`board.rs` 的 blanket `allow(dead_code)` 去掉（实测无死代码）。
 **踩坑记录（写进 AUDIT 2.6）**：删 `fx::glow_boost_from_shots` 时 release 报"never used"，但 `cargo test` 立刻红 —— 单测在用。以后 `never used` 要先跑测试。
 **保留不动的**：HD 树变体同图（缺素材，非代码问题）、8 处"参数过多"、26 处 `is_multiple_of` 等风格项、33 处 FFI unsafe、`art.rs` 6435 行（逐像素画素材，拆文件反而难改）。
+21:30 lead（本机时钟）: 【技能连放闪屏接线（AUDIT §4 第 1 项）build 1214-212009】wasm **3,140,053B**（FRESH）/ **368 passed** / warning 0 / verify 99/99 / js-check PASS / stress PASS / live-smoke 9/9。
+**做法**：`Game` 新增 `clock`（**不受时停影响**，专给"最近 N 秒"窗口）+ 8 格环形缓冲记施放时刻；`player::try_cast` 在**真正放出来之后**记一笔（冷却/蓝不够的早退不计）；`main` 每帧 `recent_skill_casts(0.25)` → `fx::glow_boost_from_shots` → `gfx.glow_boost`，着色器里按 **35% 权重**并入 `u_glow`（不按昼夜缩放，白天也看得见但不糊屏）。补 2 条单测（窗口计数 / 环形上限 8）。
+**顺带修两个部署坑**：
+1. `web/xsj.wasm` 一直**被 git 跟踪**（二进制产物入库，每次构建都把工作树弄脏）→ `git rm --cached` + 加进 `.gitignore`。
+2. `deploy.sh` 只更新 `target/`，不同步 `web/` → 本地起服务/e2e 验的可能是上一次的 wasm（这次就是这么踩的：deploy 报"字节不一致"）。已让 deploy 构建完自动 `cp` 到 `web/`。

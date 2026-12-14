@@ -19,9 +19,7 @@ pub struct Particle {
 /// **技能屏闪强度**（0..=1）：取"最近 0.25 秒内放过的技能数 × 0.5，上限 1"，
 /// 连放两个技能不会闪成白屏。
 ///
-/// 现状：**只有单测在用，运行时还没接线**（2026-12-14 代码体检发现）。
-/// 要么下一批把它并进 gfx 的 `u_glow`，要么连同测试一起删掉 —— 已记在 `docs/AUDIT.md`。
-#[cfg_attr(not(test), allow(dead_code))]
+/// 2026-12-14 已接进 `gfx::u_glow`（`main` 每帧用 `Game::recent_skill_casts(0.25)` 算次数）。
 pub fn glow_boost_from_shots(recent_shots: u32) -> f32 {
     (recent_shots as f32 * 0.5).clamp(0.0, 1.0)
 }

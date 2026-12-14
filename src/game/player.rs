@@ -572,6 +572,8 @@ fn try_cast(g: &mut Game, slot: u8) {
         }
     };
     skill_probe::note(id, hits, dmg, cd, g.player.mp);
+    // 真正放出来了才记（冷却/蓝不够的早退不会走到这里）→ 连放闪屏靠它
+    g.note_skill_cast();
 }
 
 // ---------------------------------------------------------------- 结算小工具

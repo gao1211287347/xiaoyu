@@ -110,7 +110,7 @@ let sub = format!("Lv.{} 斗者", g.player.level);                       // ← 
 
 ## 4. 建议的后续（按价值排序）
 
-1. **把 `glow_boost_from_shots` 接进 `u_glow`**（技能连放时屏幕闪一下），或者删掉它和它的 4 条测试 —— 现在是"有实现、有测试、没接线"的半成品。
+1. ~~把 `glow_boost_from_shots` 接进 `u_glow`~~ —— **已完成（2026-12-14）**：`Game::note_skill_cast/recent_skill_casts(0.25)` 记环形窗口，`main` 每帧写进 `gfx.glow_boost`，着色器里按 35% 权重并入 `u_glow`（不按昼夜缩放，白天也看得见）。补了 2 条单测（窗口计数 / 环形上限 8）。
 2. **准星提示**（`draw_crosshair_hint` 的思路）：手机上"我这一刀挥得到吗"目前只能靠感觉。
 3. `clippy` 的 `is_multiple_of` / `const thread_local` 批量清一遍（纯机械，可交给子代理，但要一次一提交、每步跑测试）。
 4. `game/mod.rs` 已经 6293 行，`shop` / `board` / `quest` 都拆出去了，下一步可以考虑把**属性派生**（`hp_max_eff` / `mp_max_eff` / `crit_chance` 那一族）单独成文件。

@@ -122,6 +122,9 @@ else
   log "跳过构建（--skip-build）"
 fi
 [ -s "$WASM" ] || die "wasm 不存在或为空: $WASM"
+# 同步给本地 `web/`（`python3 -m http.server -d web` 与 e2e 都读这份）——
+# 早先不同步过，结果本地起服务验的还是上一次的 wasm（2026-12-14 踩到）。
+cp -f "$WASM" "$ROOT/web/xsj.wasm"
 LOCAL_BYTES="$(stat -c%s "$WASM")"
 # 本地 wasm md5：校验与留痕都要用（之前只有定义 REMOTE_*，set -u 下会直接报 unbound）
 LOCAL_WASM_MD5="$(md5sum "$WASM" | awk '{print $1}')"

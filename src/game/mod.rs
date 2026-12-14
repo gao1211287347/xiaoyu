@@ -15,7 +15,7 @@ mod caves;
 #[cfg(not(target_arch = "wasm32"))]
 mod collide_probe;
 mod combat;
-mod fx;
+pub mod fx;
 pub mod lights;
 /// 技能树数据层（纯逻辑；A 批只落数据与解锁规则，玩法/特效在后续批次）
 pub mod skills;
@@ -1485,6 +1485,12 @@ pub struct Game {
     /// 同屏怪物目标数（自适应画质会调小）
     /// **时停**：有面板开着时由 `main` 每帧写入（世界冻结，UI 照常）
     pub ui_paused: bool,
+    /// 全局累计时间（秒）。**不受"面板时停"影响**，专门给"最近 N 秒"这类窗口用
+    /// （连放技能闪屏就是靠它算窗口，面板开着时也会正常过期）。
+    pub clock: f32,
+    /// 最近几次技能施放的时刻（环形，容量 8）+ 已写入次数。
+    skill_cast_t: [f32; 8],
+    skill_cast_n: u32,
     /// **自动前往**（任务引导的"自己走过去"）：`(目标x, 目标z, 已走时长, 卡住计时, 上帧位置)`。
     /// 会话内状态、不进存档；手动输入/开面板/到达/卡住都会清掉。
     pub auto_go: Option<(f32, f32, f32, f32, (f32, f32))>,
@@ -1646,6 +1652,9 @@ impl Game {
             last_landmark: None,
             view_radius: 3,
             ui_paused: false,
+            clock: 0.0,
+            skill_cast_t: [0.0; 8],
+            skill_cast_n: 0,
             auto_go: None,
             board: Vec::new(),
             monster_target: 22,
@@ -1723,6 +1732,9 @@ impl Game {
     }
 
     pub fn update(&mut self, dt: f32) {
+        // 这个时钟只服务"最近 N 秒"窗口（技能闪屏），**面板时停时也走**，
+        // 否则开着面板放技能会让闪光一直挂着。
+        self.clock += dt;
         let dt = dt.clamp(0.0, 0.05);
         if dt <= 0.0 {
             return;
@@ -4160,6 +4172,26 @@ impl Game {
         true
     }
 
+    /// 记一次技能施放（`player::try_cast` 成功时调用一次）。
+    pub(crate) fn note_skill_cast(&mut self) {
+        let i = (self.skill_cast_n as usize) % self.skill_cast_t.len();
+        self.skill_cast_t[i] = self.clock;
+        self.skill_cast_n = self.skill_cast_n.wrapping_add(1);
+    }
+
+    /// 最近 `window` 秒内施放了几次技能（**纯查询**，不改状态）。
+    /// 环形缓冲最多记住 8 次，所以返回值上限是 8 —— 够用，且不会随对局变长而涨内存。
+    pub fn recent_skill_casts(&self, window: f32) -> u32 {
+        if window <= 0.0 || self.skill_cast_n == 0 {
+            return 0;
+        }
+        let n = (self.skill_cast_n as usize).min(self.skill_cast_t.len());
+        self.skill_cast_t[..n]
+            .iter()
+            .filter(|t| self.clock - **t <= window)
+            .count() as u32
+    }
+
     /// 取消自动前往
     pub fn cancel_auto_walk(&mut self) {
         self.auto_go = None;
@@ -6289,5 +6321,42 @@ mod affix_pool_tests {
         g.player.gold = 0;
         let got = g.add_gold(100);
         assert_eq!(got, 150, "金币词条没生效：{got}");
+    }
+}
+
+#[cfg(test)]
+mod skill_cast_window_tests {
+    use super::*;
+
+    /// 环形窗口：只数"最近 window 秒"，超过窗口的不算；容量 8，不会随对局变长
+    #[test]
+    fn recent_skill_casts_counts_only_the_window() {
+        let mut g = Game::new(0x5EED_2026);
+        assert_eq!(g.recent_skill_casts(0.25), 0, "一次没放就是 0");
+        g.clock = 10.0;
+        g.note_skill_cast();
+        assert_eq!(g.recent_skill_casts(0.25), 1);
+        // 0.1 秒后再放一个 → 窗口内 2 次（这也是"连放"的定义）
+        g.clock += 0.1;
+        g.note_skill_cast();
+        assert_eq!(g.recent_skill_casts(0.25), 2);
+        // 时间推进 0.5 秒 → 两个都过期
+        g.clock += 0.5;
+        assert_eq!(g.recent_skill_casts(0.25), 0, "超过窗口就不算");
+        // 边界：窗口 <= 0 直接 0（别让调用方写出负窗口时的怪行为）
+        assert_eq!(g.recent_skill_casts(0.0), 0);
+    }
+
+    /// 连放 20 次：缓冲只保留 8 条，返回上限 8（内存不随对局增长）
+    #[test]
+    fn cast_ring_buffer_is_bounded() {
+        let mut g = Game::new(0x5EED_2026);
+        for i in 0..20 {
+            g.clock = i as f32 * 0.01; // 全部落在 0.25 秒窗口内
+            g.note_skill_cast();
+        }
+        let n = g.recent_skill_casts(0.25);
+        assert!(n <= 8, "环形缓冲只有 8 格，实际返回 {n}");
+        assert!(n >= 7, "刚放完应该几乎满窗，实际 {n}");
     }
 }

@@ -2,3 +2,5 @@
 **/*.rs.bk
 .DS_Store
 /scripts/deploy.env
+# 构建产物（由 cargo build 生成；不要提交二进制）
+/web/xsj.wasm

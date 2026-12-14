@@ -1781,6 +1781,9 @@ impl App {
             self.ui.s(),
             lbc.join(";"),
         ));
+        // 「连放技能」的光晕：最近 0.25 秒施放了几次 → 0/0.5/1.0
+        let recent_casts = self.game.recent_skill_casts(0.25);
+        self.gfx.glow_boost = crate::game::fx::glow_boost_from_shots(recent_casts);
         let cmd = self.ui.update_and_draw(&self.game);
         #[cfg(not(target_arch = "wasm32"))]
         if std::env::var("XSJ_LOBBY_DBG").is_ok() && crate::input::frame_no() % 60 == 0 {
