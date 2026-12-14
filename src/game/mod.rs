@@ -4176,11 +4176,33 @@ impl Game {
                 #[cfg(not(target_arch = "wasm32"))]
                 if std::env::var("XSJ_AUTO_GO").is_ok() {
                     let straight = ((x - from.0).hypot(z - from.1)).round() as i32;
+                    // 绕路判据：路点到"起点→终点"这条直线的**最大横向偏离**。
+                    // 只看步数会漏判（绕一格也还是差不多步数），偏离才说明真的拐了弯。
+                    let (ax, az) = from;
+                    let (bx, bz) = (x, z);
+                    let (dx_, dz_) = (bx - ax, bz - az);
+                    let len2 = (dx_ * dx_ + dz_ * dz_).max(1e-6);
+                    let mut max_off = 0.0f32;
+                    for (px_, pz_) in path.iter() {
+                        let t = (((px_ - ax) * dx_ + (pz_ - az) * dz_) / len2).clamp(0.0, 1.0);
+                        let (qx, qz) = (ax + dx_ * t, az + dz_ * t);
+                        let d = ((px_ - qx).powi(2) + (pz_ - qz).powi(2)).sqrt();
+                        if d > max_off {
+                            max_off = d;
+                        }
+                    }
+                    let head: Vec<String> = path
+                        .iter()
+                        .take(6)
+                        .map(|(a, b)| format!("({a:.1},{b:.1})"))
+                        .collect();
                     println!(
-                        "[auto-go] path={} waypoints, straight≈{} cells (detour={})",
+                        "[auto-go] path={} waypoints, straight≈{} cells, max_offset={:.1} cells                          (detour={}) head={}",
                         path.len(),
                         straight,
-                        if (path.len() as i32) > straight + 2 { "yes" } else { "no" }
+                        max_off,
+                        if max_off > 1.0 { "yes" } else { "no" },
+                        head.join(" ")
                     );
                 }
                 self.auto_go = Some(AutoWalk {

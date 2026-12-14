@@ -2369,6 +2369,30 @@ async fn main() {
     }
     // 长跑/压测要直接在关卡里，不能停在菜单（菜单是 UI 密集但**世界时停**的状态，
     // 拿它测 fps 没有意义：`stress.sh` 全程停在 `lobby` 会把最低 fps 从 30+ 拉到 13）。
+    // native 验收：`XSJ_WALK_MAP=1` 打印玩家周围 ±10 格的可走性（`#`=挡路）
+    // 用来挑"目标在墙里 / 目标在墙那边"的坐标，验自动寻路真的绕障。
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("XSJ_WALK_MAP").is_ok() {
+        let (px, pz) = (app.game.player.pos.x, app.game.player.pos.z);
+        let (cx, cz) = (px.floor() as i32, pz.floor() as i32);
+        println!("[walk-map] player cell=({cx},{cz})  #=挡住 .=可走 P=玩家");
+        for dz in -10..=10 {
+            let mut line = String::new();
+            for dx in -10..=10 {
+                let (x, z) = (cx + dx, cz + dz);
+                let ch = if dx == 0 && dz == 0 {
+                    'P'
+                } else if app.game.world.walkable(x as f32 + 0.5, z as f32 + 0.5) {
+                    '.'
+                } else {
+                    '#'
+                };
+                line.push(ch);
+            }
+            println!("[walk-map] {line}");
+        }
+    }
+
     // native 验收：XSJ_AUTO_GO="x,z" 开局就自动走向该点（走真实 `auto_walk_to` 路径），
     // 用 `[autoshot] player=(x,z)` 的首尾坐标差证明"它真的在走"。
     #[cfg(not(target_arch = "wasm32"))]
