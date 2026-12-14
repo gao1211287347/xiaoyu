@@ -465,7 +465,7 @@ pub(super) enum BoardHit {
 }
 
 /// 点在哪：页签 or 关闭 or 面板内
-pub fn board_hit(lay: &BoardLayout, p: (f32, f32)) -> BoardHit {
+pub(super) fn board_hit(lay: &BoardLayout, p: (f32, f32)) -> BoardHit {
     for (i, t) in lay.tabs.iter().enumerate() {
         if p.0 >= t.0 && p.0 <= t.0 + t.2 && p.1 >= t.1 && p.1 <= t.1 + t.3 {
             return BoardHit::Tab(i as u8);

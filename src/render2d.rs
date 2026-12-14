@@ -1094,24 +1094,16 @@ pub struct Art {
     /// 画面对齐网格立刻跟着变 —— 只影响地表/装饰/实体的绘制坐标取整，不碰任何逻辑。
     pub scene_scale: f32,
     atlas: art::Atlas,
-    grass: Vec<Texture2D>,
-    sand: Vec<Texture2D>,
-    water: Vec<Texture2D>,
-    stone: Texture2D,
-    snow: Texture2D,
-    path: Texture2D,
-    dirt: Texture2D,
+    // 说明：stone / snow / path / dirt 四张单图同样只被 `atlas` 取代后遗留，
+    // 从未被读取；2026-12-14 体检删掉（连同构造）。
     tree: Texture2D,
     tree_pine: Texture2D,
     tree_birch: Texture2D,
-    tree_dead: Texture2D,
     /// HD 树（2 变体/种）：世界占位与 32 版一致（尺寸 /2）
     tree_pine_hd: Vec<Texture2D>,
     tree_birch_hd: Vec<Texture2D>,
-    tree_dead_hd: Vec<Texture2D>,
     chest_open_fx: Texture2D,
     portal_c: Texture2D,
-    house: Vec<Texture2D>,
     lamp: Texture2D,
     window_tile: Texture2D,
     door_tile: Texture2D,
@@ -1168,7 +1160,6 @@ pub struct Art {
     house_window_hd: Texture2D,
     house_window_lit_hd: Texture2D,
     house_door_hd: Texture2D,
-    wall_tile: Texture2D,
     player: Vec<Texture2D>,  // dir*2 + frame
     monsters: Vec<Texture2D>, // kind*2 + frame
     /// 高清玩家精灵（64×88，dir*2+frame 共 8 张）：构造时一次生成，绝不逐帧重建
@@ -1879,22 +1870,9 @@ impl Art {
     }
 
     pub fn new_with_look(look: &art::CharLook) -> Self {
-        let mut grass = Vec::new();
-        for i in 0..4 {
-            grass.push(art::tile_grass(11 + i).tex());
-        }
-        let mut sand = Vec::new();
-        for i in 0..3 {
-            sand.push(art::tile_sand(31 + i).tex());
-        }
-        let mut water = Vec::new();
-        for i in 0..2 {
-            water.push(art::tile_water(51 + i).tex());
-        }
-        let mut house = Vec::new();
-        house.push(art::house_sprite(art::PLANK, art::ROOF_RED, 1).tex());
-        house.push(art::house_sprite(art::PLANK, art::ROOF_GREY, 2).tex());
-        house.push(art::house_sprite(art::PLANK, art::ROOF_BROWN, 3).tex());
+        // 说明：这里原本还构造了 grass(4) / sand(3) / water(2) 三组贴图，
+        // 但地表渲染早已统一走 `atlas`（`tile_src` 读的是 `a.grass/sand/water`），
+        // 于是这 9 张纹理**构造完没人读**。2026-12-14 代码体检删掉，省 9 次纹理上传。
 
         let mut player = Vec::new();
         for dir in 0..4u8 {
@@ -1938,23 +1916,13 @@ impl Art {
         Self {
             quality: 1.0,
             atlas: art::Atlas::build(),
-            grass,
-            sand,
-            water,
-            stone: art::tile_stone(71).tex(),
-            snow: art::tile_snow(81).tex(),
-            path: art::tile_path(91).tex(),
-            dirt: art::tile_dirt(101).tex(),
             tree: art::tree_sprite(111).tex(),
             tree_pine: art::tree_pine().tex(),
             tree_birch: art::tree_birch().tex(),
-            tree_dead: art::tree_dead().tex(),
             tree_pine_hd: (0..2).map(|v| art::hd::tree_pine(v, 700 + v as u32).tex()).collect(),
             tree_birch_hd: (0..2).map(|v| art::hd::tree_birch(v, 710 + v as u32).tex()).collect(),
-            tree_dead_hd: (0..2).map(|v| art::hd::tree_dead(v, 720 + v as u32).tex()).collect(),
             chest_open_fx: art::chest_sprite_fx(true, 1).tex(),
             portal_c: art::portal_sprite(2).tex(),
-            house,
             lamp: art::lamp_sprite().tex(),
             window_tile: art::window_tile().tex(),
             door_tile: art::door_tile().tex(),
@@ -1999,7 +1967,6 @@ impl Art {
                 art::roof_tile(art::ROOF_GREY, 202).tex(),
                 art::roof_tile(art::ROOF_BROWN, 203).tex(),
             ],
-            wall_tile: art::wall_tile(art::PLANK, 211).tex(),
             house_wall_hd: art::hd::house_wall(611).tex(),
             house_roof_hd: vec![
                 art::hd::house_roof(0, 621).tex(),

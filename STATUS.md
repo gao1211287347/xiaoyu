@@ -1857,3 +1857,12 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 - `Ui::s()` 私有 → 测试无法换算控件位置，改 pub。
 - 本地部署脱敏后缺凭据：新增 `scripts/deploy.env`（**已 gitignore，不入库**），`deploy.sh`/`live-smoke.sh` 自动加载，公开仓库仍不含任何凭据。
 **实测校正**：引擎 `screen_width()` 报的是 **CSS 像素（414×896）**，而 canvas 缓冲是 828×1792 —— 之前"坐标要乘 dpr"的判断是错的；真正原因是 `#btn-map` 热区盖住了背包按钮（已修）。
+21:10 lead（本机时钟）: 【全员代码体检完成 docs/AUDIT.md】wasm **3,139,704B**（比体检前少 8,295B）/ **366 passed** / **warning 5 → 0** / verify 99/99 / js-check PASS / stress PASS / e2e PASS / live-smoke 9/9 / FRESH。
+**体检方法**：`cargo clippy`(164 条，0 error) + 自写脚本（按 `#[cfg(test)]` 切开，统计危险写法）+ 死代码扫描 + 模块规模/测试分布 + 真浏览器 e2e。
+**关键结论：非测试代码 0 处 `unwrap/expect`、0 处可触发 panic，33 处 unsafe 全在 wasm FFI。**
+**修掉的真问题**：
+1. **HUD 名字写死 `"TANGL SAN"`、职业写死"斗者"** —— 所有玩家都显示同一个人名（角色名早就读进来了，只是放在没人读的字段里）。现在显示真实名字 + 职业。
+2. **约 20 次无用的纹理生成/上传**（`grass/sand/water` 共 9 张 + `stone/snow/path/dirt` 4 张 + `tree_dead/tree_dead_hd/house/wall_tile`）—— 地表渲染早统一走 `art::Atlas`，这些字段一次都没被读。
+3. 两个过期/未接线的 UI 方法（2D 版飘字、准星提示）删除；3 处重复分支合并；`board.rs` 的 blanket `allow(dead_code)` 去掉（实测无死代码）。
+**踩坑记录（写进 AUDIT 2.6）**：删 `fx::glow_boost_from_shots` 时 release 报"never used"，但 `cargo test` 立刻红 —— 单测在用。以后 `never used` 要先跑测试。
+**保留不动的**：HD 树变体同图（缺素材，非代码问题）、8 处"参数过多"、26 处 `is_multiple_of` 等风格项、33 处 FFI unsafe、`art.rs` 6435 行（逐像素画素材，拆文件反而难改）。

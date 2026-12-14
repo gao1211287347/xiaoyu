@@ -8,7 +8,7 @@
 
 use macroquad::prelude::*;
 
-use crate::game::{DropKind, Game, MonsterKind};
+use crate::game::{Game, MonsterKind};
 use crate::world::CHUNK;
 
 pub mod bag;
@@ -762,7 +762,6 @@ pub struct Ui {
     bigmap: Option<Texture2D>,
     /// 分帧采样中的大地图（每帧只采几行 → 不卡）
     bigmap_build: Option<BigMapBuild>,
-    bigmap_t: f32,
     /// 属性面板是否展开
     pub stats_open: bool,
     /// 背包面板（`UiCmd::ToggleInventory` 的开合状态 + 命中矩形）
@@ -835,7 +834,6 @@ impl Ui {
             from_lobby: false,
             bigmap: None,
             bigmap_build: None,
-            bigmap_t: 9.0,
             stats_open: false,
             bag: bag::BagHud::default(),
             village: village_panel::VillageHud::default(),
@@ -1327,12 +1325,17 @@ impl Ui {
         let lv = format!("{}", g.player.level);
         let lw = self.text_w(&lv, 20.0 * s);
 
-        // 名称 + 状态
+        // 名称 + 状态（名字来自角色存档；职业名走 `class_name()`）
         let nx = bx + r + 12.0 * s;
+        let nm = if g.player.name.trim().is_empty() {
+            "勇者".to_string()
+        } else {
+            g.player.name.clone()
+        };
         let sub = if g.player.dead {
             "已倒下".to_string()
         } else {
-            format!("Lv.{} 斗者", g.player.level)
+            format!("Lv.{} {}", g.player.level, g.class_name())
         };
 
         // HP / MP / XP
@@ -1360,7 +1363,7 @@ impl Ui {
         // --- 再画全部文字（同一字体纹理 → 一次批）。顺序与原实现逐条一致，
         //     文字始终压在它自己的底图上（血条数字/条本身都不被后画的图元盖住）---
         self.text(&lv, bx - lw * 0.5, by + 8.0 * s, 20.0 * s, theme::gold());
-        self.text("TANGL SAN", nx, y + 22.0 * s, 13.0 * s, theme::paper());
+        self.text(&nm, nx, y + 22.0 * s, 13.0 * s, theme::paper());
         self.text(&sub, nx, y + 36.0 * s, 10.0 * s, theme::paper_dim());
         self.text(&hpt, bar_x + 3.0 * s, by1 + 11.0 * s, 9.0 * s, Color::from_rgba(255, 240, 230, 235));
         self.text(&mpt, bar_x + 3.0 * s, by2 + 9.0 * s, 8.0 * s, Color::from_rgba(225, 235, 255, 220));
@@ -1650,52 +1653,6 @@ impl Ui {
         }
     }
 
-    fn draw_float_text(&mut self, g: &Game) {
-        if !self.has_view {
-            return;
-        }
-        let s = self.s();
-        for t in g.texts.iter() {
-            let clip = self.view_proj * vec4(t.pos.x, t.pos.y, t.pos.z, 1.0);
-            if clip.w <= 0.02 {
-                continue;
-            }
-            let ndc = vec3(clip.x / clip.w, clip.y / clip.w, clip.z / clip.w);
-            if ndc.z < -1.0 || ndc.z > 1.0 {
-                continue;
-            }
-            let sx = (ndc.x * 0.5 + 0.5) * screen_width();
-            let sy = (0.5 - ndc.y * 0.5) * screen_height();
-            let a = (t.life / 0.95).clamp(0.0, 1.0);
-            let size = 13.0 * s * (0.85 + 0.35 * a);
-            let c = Color::new(t.color.r, t.color.g, t.color.b, a);
-            let w = self.text_w(&t.text, size);
-            // 描边
-            for (ox, oy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-                let oc = Color::new(0.0, 0.0, 0.0, a * 0.8);
-                self.text(&t.text, sx - w * 0.5 + ox * s, sy + oy * s, size, oc);
-            }
-            self.text(&t.text, sx - w * 0.5, sy, size, c);
-        }
-
-        // 掉落物提示（近处）
-        for d in g.drops.iter() {
-            let dd = vec2(d.pos.x - g.player.pos.x, d.pos.z - g.player.pos.z).length();
-            if dd > 3.0 {
-                continue;
-            }
-            let clip = self.view_proj * vec4(d.pos.x, d.pos.y + 0.8, d.pos.z, 1.0);
-            if clip.w <= 0.02 {
-                continue;
-            }
-            let sx = (clip.x / clip.w * 0.5 + 0.5) * screen_width();
-            let sy = (0.5 - clip.y / clip.w * 0.5) * screen_height();
-            let label = d.kind.label();
-            let w = self.text_w(label, 9.0 * s);
-            self.text(label, sx - w * 0.5, sy - 16.0 * s, 9.0 * s, d.kind.color());
-            let _ = DropKind::Gold;
-        }
-    }
 
     fn draw_stick(&mut self) {
         if !self.stick_active {
@@ -1862,15 +1819,6 @@ impl Ui {
         }
     }
 
-    fn draw_crosshair_hint(&mut self, g: &Game) {
-        // 攻击方向提示（近战扇形可用时）
-        if g.player.atk_cd <= 0.0 {
-            let s = self.s();
-            let c = vec2(screen_width() * 0.5, screen_height() * 0.5);
-            let col = Color::new(1.0, 0.95, 0.8, 0.18 + 0.06 * (self.pulse * 3.0).sin());
-            draw_circle_lines(c.x, c.y + 40.0 * s, 9.0 * s, 1.5 * s, col);
-        }
-    }
 
     /// 受伤时的屏幕边缘红闪（手机上唯一能感知"我被打到了"的反馈）
     fn draw_hurt_flash(&mut self, g: &Game) {

@@ -253,7 +253,6 @@ pub struct App {
     save_t: f32,
     touch_seen: bool,
     talk_visible: bool,
-    char_name: Option<String>,
     dev_tier: u32,
     fps_smooth: f32,
     /// 验收探针：XSJ_FAKE_FPS 注入一个恒定帧率（只读，不改任何逻辑分支，只喂给自适应状态机）
@@ -829,13 +828,6 @@ fn jnum(json: &str, key: &str, default: u8) -> u8 {
     default
 }
 
-fn jstr(json: &str, key: &str) -> Option<String> {
-    let pat = format!("\"{}\":\"", key);
-    let i = json.find(&pat)?;
-    let rest = &json[i + pat.len()..];
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
-}
 
 /// 把角色创建的选择转成渲染用的外观
 fn char_look_from_json(json: Option<String>) -> art::CharLook {
@@ -899,7 +891,6 @@ impl App {
         if std::env::var("XSJ_NO_HD").is_ok() {
             art.use_hd = false;
         }
-        let char_name = input::read_char_json().and_then(|j| jstr(&j, "name"));
         let sp = game.player.pos;
         let cam = Cam2D {
             center: vec2(sp.x, sp.z) * TILE as f32,
@@ -919,7 +910,6 @@ impl App {
             talk_visible: false,
             stats_prev: false,
             map_prev: false,
-            char_name,
             dev_tier: 1,
             fps_smooth: 60.0,
             fake_fps: None,
@@ -1134,9 +1124,8 @@ impl App {
             self.wx_timer = 40.0 + self.rand01() * 80.0;
             let r = self.rand01();
             let clear = self.rand01() < 0.05;
-            self.wx_target = if clear {
-                Vec3::ZERO
-            } else if r < 0.40 {
+            // 5% 强制放晴 + 40% 晴：两个分支结果相同，合并成一条
+            self.wx_target = if clear || r < 0.40 {
                 Vec3::ZERO // 晴
             } else if r < 0.66 {
                 Vec3::new(0.55 + 0.45 * self.rand01(), 0.0, 0.0) // 雨

@@ -1049,14 +1049,14 @@ pub fn weapon_dagger() -> Canvas {
         // 刃：三条平行线做出宽度和明暗
         for off in -1i32..=1 {
             let col = if off == -1 { steel_l } else if off == 0 { steel } else { steel_d };
-            line_px(&mut c, x0 + if s == 0 { 0 } else { 0 }, y0 + off, x1, y1 + off, col);
+            line_px(&mut c, x0, y0 + off, x1, y1 + off, col);
         }
         // 刃尖
         c.px(x1, y1, steel_l);
         c.px(x1 - 1, y1 + 1, dark);
         // 护手（垂直于刃的小金条）
         let gx = if s == 0 { 8 } else { 24 };
-        let gy = if s == 0 { 24 } else { 24 };
+        let gy = 24;
         c.rect(gx - 2, gy - 1, 4, 2, gold);
         c.rect(gx - 1, gy, 2, 2, gold);
         // 握把

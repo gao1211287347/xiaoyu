@@ -109,10 +109,9 @@ fn kill_monster(g: &mut Game, idx: usize) {
     g.add_gold(kind.gold());
 
     // 掉落
-    let mut roll = fastrand::f32();
-    let drop_kind = if kind == MonsterKind::Boss {
-        Some(DropKind::Gear)
-    } else if roll < 0.06 {
+    let roll = fastrand::f32();
+    // BOSS 必掉装备；普通怪 6% 掉装备（两个条件合并，别写两个一样的分支）
+    let drop_kind = if kind == MonsterKind::Boss || roll < 0.06 {
         Some(DropKind::Gear)
     } else if roll < 0.16 {
         Some(DropKind::Potion)

@@ -17,8 +17,6 @@
 // 接线前这里没人调用（`mod board;` 由 Lead 加，UI 的榜面板还没接），
 // 先静音 `dead_code`：否则整个 crate 每次编译都刷十几条 "never constructed/used"，
 // 把真正该修的警告埋了。面板接上之后这行可以删。
-#![allow(dead_code)]
-
 use std::cmp::Ordering;
 
 use super::levels::{self, STAR_MAX};
