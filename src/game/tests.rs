@@ -1834,11 +1834,16 @@ mod auto_walk_tests {
         assert!(g.auto_go.is_none());
         assert!(!g.auto_walk_to(f32::NAN, pz), "NaN 目标不许接");
         assert!(g.auto_go.is_none());
-        // 40 格外：应接受
+        // 40 格外：应接受（走 A* 规划；天花板上限给了 25 秒，40 格在范围内）
         assert!(g.auto_walk_to(px + 40.0, pz), "40 格外必须接受");
-        let (tx, tz, t, stuck, _last) = g.auto_go.expect("应已记录目标");
-        assert!((tx - (px + 40.0)).abs() < 1e-3 && (tz - pz).abs() < 1e-3);
-        assert_eq!((t, stuck), (0.0, 0.0), "计时应从 0 开始");
+        let aw = g.auto_go.as_ref().expect("应已记录路径");
+        assert!(!aw.path.is_empty(), "接受之后必须有一条非空路径");
+        let last = aw.path.last().copied().expect("路径必须有终点");
+        assert!(
+            (last.0 - (px + 40.0)).abs() < 1e-3 && (last.1 - pz).abs() < 1e-3,
+            "路径终点应等于目标点，实际 {last:?}"
+        );
+        assert_eq!((aw.i, aw.t, aw.stuck), (0, 0.0, 0.0), "刚接受时：在起点、计时为 0");
         // 取消
         g.cancel_auto_walk();
         assert!(g.auto_go.is_none(), "取消后必须清空");

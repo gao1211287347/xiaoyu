@@ -16,6 +16,7 @@ mod caves;
 mod collide_probe;
 mod combat;
 pub mod fx;
+pub mod pathfind;
 pub mod lights;
 /// 技能树数据层（纯逻辑；A 批只落数据与解锁规则，玩法/特效在后续批次）
 pub mod skills;
@@ -1320,9 +1321,27 @@ pub enum GameMode {
 
 // ------------------------------------------------------------------ Game
 
+/// 自动前往的运行时状态：一条路点序列 + 走到第几个 + 卡住/超时计时。
+pub struct AutoWalk {
+    /// 世界坐标路点（格中心），最后一个是终点
+    path: Vec<(f32, f32)>,
+    /// 当前要去的路点下标
+    i: usize,
+    /// 已走时长（秒）
+    t: f32,
+    /// 卡住计时（秒）
+    stuck: f32,
+    /// 上一帧位置（判断有没有位移）
+    last: (f32, f32),
+    /// 已经重规划过几次（上限 2，防止每帧都算 A*）
+    replans: u8,
+}
+
 /// 自动前往的到达半径（格）：够近就停，别顶着目标原地抖
 const AUTO_ARRIVE_R: f32 = 2.5;
-/// 自动前往「卡住」判据（秒）：这么久几乎没位移就算被挡住
+/// 走到「当前路点」多近就算到达该点（格）
+const AUTO_WP_R: f32 = 0.7;
+/// 自动前往「卡住」判据（秒）：这么久几乎没位移就算被挡住（先重规划，两次不行才放弃）
 const AUTO_STUCK_T: f32 = 1.2;
 /// 自动前往最长时长（秒）：防止绕圈绕到天荒地老
 const AUTO_MAX_T: f32 = 25.0;
@@ -1496,9 +1515,12 @@ pub struct Game {
     /// 最近几次技能施放的时刻（环形，容量 8）+ 已写入次数。
     skill_cast_t: [f32; 8],
     skill_cast_n: u32,
-    /// **自动前往**（任务引导的"自己走过去"）：`(目标x, 目标z, 已走时长, 卡住计时, 上帧位置)`。
-    /// 会话内状态、不进存档；手动输入/开面板/到达/卡住都会清掉。
-    pub auto_go: Option<(f32, f32, f32, f32, (f32, f32))>,
+    /// **自动前往**（任务引导的"自己走过去"）。会话内状态、不进存档；
+    /// 手动输入 / 开面板 / 到达 / 超时都会清掉。
+    ///
+    /// 2026-12-14 起走**网格 A\* 路点**（`pathfind::find_path`）而不是直线 ——
+    /// 原来直线走法会卡在墙上（玩家反馈）。
+    pub auto_go: Option<AutoWalk>,
     /// **本机成绩榜**（会话内，不进存档）：每次通关往 `board::top_n` 里塞一条。
     /// 只读来源全在 `record_level_result` 那一处，UI 只负责画。
     pub board: Vec<board::BoardEntry>,
@@ -1776,34 +1798,10 @@ impl Game {
         self.tick_frenzy(dt);
 
         if !frozen {
-            // **自动前往**：每帧把方向喂给输入轴（与摇杆同一入口），到达/卡住/超时自动停。
-            // 放在 `player::update` 之前 —— 它读的就是 `player.in_axis`。
-            if let Some((tx, tz, t, stuck, last)) = self.auto_go {
-                let from = (self.player.pos.x, self.player.pos.z);
-                let moved = ((from.0 - last.0).powi(2) + (from.1 - last.1).powi(2)).sqrt();
-                let t2 = t + dt;
-                let stuck2 = if moved < 0.02 { stuck + dt } else { 0.0 };
-                match Self::steer_to(from, (tx, tz), AUTO_ARRIVE_R) {
-                    None => {
-                        self.auto_go = None;
-                        self.log("已到达目标附近");
-                        self.show_banner("已到达", "就在附近了");
-                    }
-                    Some(_) if stuck2 > AUTO_STUCK_T => {
-                        self.auto_go = None;
-                        self.log("自动前往中断：路被挡住了");
-                        self.show_banner("自动前往中断", "路被挡住了 —— 手动绕一下吧");
-                    }
-                    Some(_) if t2 > AUTO_MAX_T => {
-                        self.auto_go = None;
-                        self.log("自动前往中断：超时");
-                        self.show_banner("自动前往中断", "走了太久，先停一下");
-                    }
-                    Some((dx, dz)) => {
-                        self.set_move_input(vec2(dx, dz));
-                        self.auto_go = Some((tx, tz, t2, stuck2, from));
-                    }
-                }
+            // **自动前往**：沿 A* 路点走（`tick_auto_walk`），方向仍走 `set_move_input`，
+            // 所以碰撞/贴地/动画全走原路径。放在 `player::update` 之前（它读的是 `player.in_axis`）。
+            if self.auto_go.is_some() {
+                self.tick_auto_walk(dt);
             }
             player::update(self, dt);
             monster::update(self, dt);
@@ -4172,9 +4170,61 @@ impl Game {
         if Self::steer_to(from, (x, z), AUTO_ARRIVE_R).is_none() {
             return false;
         }
-        self.auto_go = Some((x, z, 0.0, 0.0, from));
-        self.log(format!("自动前往：({x:.0}, {z:.0})"));
-        true
+        match self.plan_path(x, z) {
+            Some(path) => {
+                // 诊断（native only）：路点数 vs 直线格数 —— 绕路时前者明显更大
+                #[cfg(not(target_arch = "wasm32"))]
+                if std::env::var("XSJ_AUTO_GO").is_ok() {
+                    let straight = ((x - from.0).hypot(z - from.1)).round() as i32;
+                    println!(
+                        "[auto-go] path={} waypoints, straight≈{} cells (detour={})",
+                        path.len(),
+                        straight,
+                        if (path.len() as i32) > straight + 2 { "yes" } else { "no" }
+                    );
+                }
+                self.auto_go = Some(AutoWalk {
+                    path,
+                    i: 0,
+                    t: 0.0,
+                    stuck: 0.0,
+                    last: from,
+                    replans: 0,
+                });
+                self.log(format!("自动前往：({x:.0}, {z:.0})"));
+                true
+            }
+            None => {
+                // A* 找不到路（目标在墙里 / 太远）：别让玩家以为在走，直接说清楚
+                self.log("自动前往失败：过不去");
+                self.show_banner("自动前往失败", "那里走不过去");
+                false
+            }
+        }
+    }
+
+    /// 用网格 A* 规划一条到 `(x, z)` 的路点序列（世界坐标，格中心）。
+    /// 起点就是玩家所在格；**结果不含起点**。
+    fn plan_path(&self, x: f32, z: f32) -> Option<Vec<(f32, f32)>> {
+        let from = (self.player.pos.x.floor() as i32, self.player.pos.z.floor() as i32);
+        let to = (x.floor() as i32, z.floor() as i32);
+        let cells = crate::game::pathfind::find_path(
+            |cx, cz| self.world.walkable(cx as f32 + 0.5, cz as f32 + 0.5),
+            from,
+            to,
+            crate::game::pathfind::MAX_NODES,
+        )?;
+        let mut out: Vec<(f32, f32)> = cells
+            .into_iter()
+            .map(|(cx, cz)| (cx as f32 + 0.5, cz as f32 + 0.5))
+            .collect();
+        // 终点用**真实目标点**（不是格中心），最后一格更贴
+        if let Some(last) = out.last_mut() {
+            *last = (x, z);
+        } else {
+            out.push((x, z));
+        }
+        Some(out)
     }
 
     /// 记一次技能施放（`player::try_cast` 成功时调用一次）。
@@ -4200,6 +4250,63 @@ impl Game {
     /// 取消自动前往
     pub fn cancel_auto_walk(&mut self) {
         self.auto_go = None;
+    }
+
+    /// 每帧推进自动前往：朝当前路点走，够近换下一个；卡住重规划（最多 2 次）或放弃。
+    fn tick_auto_walk(&mut self, dt: f32) {
+        let from = (self.player.pos.x, self.player.pos.z);
+        let Some(aw) = self.auto_go.as_mut() else { return };
+        aw.t += dt;
+        let moved = ((from.0 - aw.last.0).powi(2) + (from.1 - aw.last.1).powi(2)).sqrt();
+        aw.stuck = if moved < 0.02 { aw.stuck + dt } else { 0.0 };
+        aw.last = from;
+
+        if aw.t > AUTO_MAX_T {
+            self.auto_go = None;
+            self.log("自动前往中断：超时");
+            self.show_banner("自动前往中断", "走了太久，先停一下");
+            return;
+        }
+
+        // 到当前路点 → 换下一个；全部走完 = 到达
+        while let Some(wp) = aw.path.get(aw.i).copied() {
+            let d = ((wp.0 - from.0).powi(2) + (wp.1 - from.1).powi(2)).sqrt();
+            if d <= AUTO_WP_R {
+                aw.i += 1;
+            } else {
+                break;
+            }
+        }
+        let Some(target) = aw.path.get(aw.i).copied() else {
+            self.auto_go = None;
+            self.log("已到达目标附近");
+            self.show_banner("已到达", "就在附近了");
+            return;
+        };
+
+        // 卡住：先重规划，两次都不行才放弃（A* 正常不会触发，防"贴墙抖"）
+        if aw.stuck > AUTO_STUCK_T {
+            let replans = aw.replans;
+            if replans < 2 {
+                if let Some(path) = self.plan_path(target.0, target.1) {
+                    if let Some(aw2) = self.auto_go.as_mut() {
+                        aw2.path = path;
+                        aw2.i = 0;
+                        aw2.stuck = 0.0;
+                        aw2.replans = replans + 1;
+                    }
+                    return;
+                }
+            }
+            self.auto_go = None;
+            self.log("自动前往中断：路被挡住了");
+            self.show_banner("自动前往中断", "过不去，手动绕一下吧");
+            return;
+        }
+
+        if let Some((dx, dz)) = Self::steer_to(from, target, AUTO_WP_R * 0.5) {
+            self.set_move_input(vec2(dx, dz));
+        }
     }
 
     pub(crate) fn log(&mut self, msg: impl Into<String>) {
