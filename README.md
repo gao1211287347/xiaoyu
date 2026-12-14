@@ -262,7 +262,8 @@ fn steer_to(from, target, arrive_r) -> Option<(f32, f32)>  // 到达半径内返
 | 运行时依赖 | 3 个（macroquad / noise / fastrand） |
 | wasm 产物 | 3,146,677 字节，约 3.0 MB |
 | 源码体积 | 7.7 MB，其中 `assets/` 2.1 MB（中文字体 1.9 MB） |
-| git 提交 | 69 次 |
+| git 提交 | 71 次 |
+| 静态检查 | `cargo build` **0 warning**；`cargo clippy` 164 条风格类（逐条看过，见 [docs/AUDIT.md](./docs/AUDIT.md)） |
 
 ---
 
@@ -418,6 +419,14 @@ bash scripts/deploy.sh        # 以上全跑一遍再上传，任一红就拒绝
 （6 处压叠、1 处标签写错、1 处看不懂的裸数字），这些单测都抓不到。
 
 ---
+
+## 10.5 代码体检
+
+`docs/AUDIT.md` 是对整个仓库的一次自查记录（2026-12-14）：静态检查、死代码、
+危险写法（`unwrap`/`panic`/`unsafe`）、模块规模、测试分布、真浏览器端到端。
+
+结论是没有会导致崩溃或数据损坏的问题，但抓到 1 个影响所有玩家的显示 bug
+（HUD 里的角色名写成了占位串）、约 20 次无用的纹理生成、2 个过期实现。
 
 ## 11. 踩过的坑
 
