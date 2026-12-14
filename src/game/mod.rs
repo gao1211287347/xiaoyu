@@ -485,6 +485,8 @@ pub struct Monster {
     pub hp_max: f32,
     /// **精英怪**：血厚、打得重、掉得多（刷怪时按概率提升）。不写存档，纯运行时状态。
     pub elite: bool,
+    /// **宝箱怪**：见人就跑、血厚、打不死也难、但必掉好东西。同样不写存档。
+    pub treasure: bool,
     pub state: AiState,
     pub anim: f32,
     pub atk_cd: f32,

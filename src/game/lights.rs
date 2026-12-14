@@ -653,6 +653,7 @@ mod tests {
             hp: 100.0,
             hp_max: 620.0,
             elite: false,
+            treasure: false,
             state: AiState::Chase,
             anim: 0.0,
             atk_cd: 1.0,

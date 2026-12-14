@@ -99,12 +99,12 @@ pub fn roll_drop_quality(elite: bool, r1: f32, r2: f32) -> u8 {
 }
 
 fn kill_monster(g: &mut Game, idx: usize) {
-    let (kind, pos, color, id, elite) = {
+    let (kind, pos, color, id, elite, treasure) = {
         let m = &mut g.monsters[idx];
         m.state = AiState::Dead;
         m.dead_t = 0.9;
         m.hp = 0.0;
-        (m.kind, m.pos, m.kind.color(), m.id, m.elite)
+        (m.kind, m.pos, m.kind.color(), m.id, m.elite, m.treasure)
     };
     g.kills += 1;
     g.combo_on_kill(1);
@@ -121,6 +121,25 @@ fn kill_monster(g: &mut Game, idx: usize) {
     fx::burst(g, pos + vec3(0.0, kind.size() * 0.6, 0.0), color, 26, 7.5);
     fx::burst(g, pos + vec3(0.0, kind.size() * 0.3, 0.0), Color::new(1.0, 0.96, 0.86, 0.9), 8, 4.5);
     g.push_ring(pos, 0.15, 1.9 + kind.size() * 0.6, 0.32, Color::new(color.r, color.g, color.b, 0.9), 3.0);
+
+    // 宝箱怪：必掉装备（稀有+）+ 2 魂晶 + 25 金币（走既有入账口，不另开路径）
+    if treasure {
+        g.player.shards = g.player.shards.saturating_add(2);
+        g.add_gold(25);
+        if g.drops.len() < 100 {
+            g.drops.push(Drop {
+                pos: pos + vec3(0.0, 0.4, 0.0),
+                kind: DropKind::Gear,
+                life: 30.0,
+                quality: 2,
+            });
+        }
+        g.push_text(
+            pos + vec3(0.0, kind.size() + 1.6, 0.0),
+            "宝箱怪掉落！".to_string(),
+            Color::from_rgba(255, 235, 140, 255),
+        );
+    }
 
     // 精英被击破：给一条金光飘字（有反馈才知道"这只有额外奖励"）
     if elite {

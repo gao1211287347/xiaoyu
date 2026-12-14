@@ -2345,6 +2345,7 @@ async fn main() {
                     .unwrap_or(0.7742),
             hp_max: 620.0,
             elite: false,
+            treasure: false,
             state: game::AiState::Chase,
             anim: 0.0,
             atk_cd: 1.0,
@@ -2369,6 +2370,30 @@ async fn main() {
     }
     // 长跑/压测要直接在关卡里，不能停在菜单（菜单是 UI 密集但**世界时停**的状态，
     // 拿它测 fps 没有意义：`stress.sh` 全程停在 `lobby` 会把最低 fps 从 30+ 拉到 13）。
+    // native 验收：`XSJ_TREASURE=1` 把玩家 14 格内 2 只怪强制变宝箱怪（验「宝」标记与逃跑）
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("XSJ_TREASURE").is_ok() {
+        let p0 = app.game.player.pos;
+        // 按距离排序后取最近的两只，保证它们在屏幕里（不然截图上根本看不到）
+        let mut order: Vec<(usize, f32)> = app
+            .game
+            .monsters
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.kind != game::MonsterKind::Boss)
+            .map(|(i, m)| (i, crate::game::flat_dist(m.pos, p0)))
+            .collect();
+        order.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let mut n = 0;
+        for (i, d) in order.into_iter().take(2) {
+            if d < 16.0 {
+                game::monster::promote_to_treasure(&mut app.game.monsters[i]);
+                n += 1;
+            }
+        }
+        println!("[treasure] 强制提升 {n} 只怪为宝箱怪");
+    }
+
     // native 验收：`XSJ_ELITE=1` 开局把附近 3 只怪强制提升成精英（验头顶「精英」标记）
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("XSJ_ELITE").is_ok() {

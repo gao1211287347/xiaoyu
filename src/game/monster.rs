@@ -173,6 +173,7 @@ fn make(kind: MonsterKind, pos: Vec3, id: u32) -> Monster {
         hp: kind.hp(),
         hp_max: kind.hp(),
         elite: false,
+        treasure: false,
         state: AiState::Idle,
         anim: fastrand::f32() * 6.0,
         atk_cd: fastrand::f32() * 0.6,
@@ -202,6 +203,24 @@ pub const ELITE_HP_MUL: f32 = 2.6;
 pub const ELITE_DMG_MUL: f32 = 1.35;
 pub const ELITE_SIZE_MUL: f32 = 1.12;
 pub const ELITE_GOLD_MUL: u32 = 3;
+
+/// 宝箱怪概率（**纯函数**）：每波 4%，与精英互斥（同一只不会既精英又宝箱）。
+pub fn treasure_roll(roll: f32) -> bool {
+    roll < 0.04
+}
+
+/// 把一只怪变成宝箱怪：血 ×2.5、体型 ×1.1、**永远逃跑**（不还手），死了必掉好货。
+pub const TREASURE_HP_MUL: f32 = 2.5;
+
+pub fn promote_to_treasure(m: &mut Monster) {
+    if m.treasure || m.elite {
+        return;
+    }
+    m.treasure = true;
+    m.hp_max *= TREASURE_HP_MUL;
+    m.hp = m.hp_max;
+    m.size *= 1.1;
+}
 
 /// 精英概率（**纯函数**）：基础 6%，每关 +1%，上限 15%。
 /// 单测钉住"第 1 关不低于 6%、第 8 关不超过 15%、单调不减"。
@@ -724,9 +743,14 @@ pub fn spawn_wave(g: &mut Game) -> usize {
         let id = g.next_id;
         g.next_id += 1;
         let mut m = make(kind, spot, id);
-        // 精英：按关卡概率提升（BOSS 永远不精英，它本身就是重点）
-        if kind != MonsterKind::Boss && elite_roll(g.current_level().id, fastrand::f32()) {
-            promote_to_elite(&mut m);
+        // 精英 / 宝箱怪二选一（BOSS 两者都不当，它本身就是重点）
+        if kind != MonsterKind::Boss {
+            let r = fastrand::f32();
+            if treasure_roll(r) {
+                promote_to_treasure(&mut m);
+            } else if elite_roll(g.current_level().id, r) {
+                promote_to_elite(&mut m);
+            }
         }
         // **波次怪入场即"已发现玩家"**：它们是"冲你来的"，不是来环上巡逻的。
         // 出生点在可见矩形外 14~26 格，不可能自然进任何 `alert_r` → 不给 Chase 就是零击杀。
@@ -955,6 +979,12 @@ pub fn update(g: &mut Game, dt: f32) {
         // 进逃条件必须带"还在威胁范围内 + 冷却好了"：否则逃到 8 格外 → 退回 Chase
         // → 下一帧又满足 hp<25% → 再逃，每帧来回切（实测 12s 里重复进逃 900+ 次）。
         m.flee_cd = (m.flee_cd - dt).max(0.0);
+        // 宝箱怪：**只要玩家在 14 格内就进逃跑**（不看血量），这是它的全部行为
+        if m.treasure && !prey_dead && !siege && d <= 14.0 && !matches!(m.state, AiState::Flee) {
+            m.state = AiState::Flee;
+            m.state_t = 0.0;
+            m.atk_wind = 0.0;
+        }
         if ai.flees
             && !prey_dead
             && !siege
@@ -1093,7 +1123,8 @@ pub fn update(g: &mut Game, dt: f32) {
             }
             AiState::Flee => {
                 // 背对玩家跑；跑开 8 格 或 血量回到 35% 以上就回来
-                if prey_dead || d > ai.flee_break_d || hp_frac >= ai.recover_hp {
+                // **宝箱怪例外**：它永远跑（不会回来打你），只在玩家太远时停下喘气
+                if !m.treasure && (prey_dead || d > ai.flee_break_d || hp_frac >= ai.recover_hp) {
                     m.state = if prey_dead { AiState::Idle } else { AiState::Chase };
                     m.state_t = 0.0;
                 } else {
@@ -3241,5 +3272,31 @@ mod elite_tests {
         let hp1 = m.hp_max;
         promote_to_elite(&mut m);
         assert!((m.hp_max - hp1).abs() < 0.01, "重复提升不许叠加");
+    }
+}
+
+#[cfg(test)]
+mod treasure_tests {
+    use super::*;
+
+    /// 宝箱怪：4% 概率、与精英互斥、血 ×2.5、永不还手（只逃）
+    #[test]
+    fn treasure_roll_and_promote() {
+        assert!(treasure_roll(0.0), "roll=0 必中");
+        assert!(!treasure_roll(0.04), "4% 以上不中");
+        assert!(!treasure_roll(0.9));
+
+        let mut m = make_for_test(MonsterKind::Slime, Vec3::ZERO, 7);
+        let hp0 = m.hp_max;
+        promote_to_treasure(&mut m);
+        assert!(m.treasure && !m.elite, "宝箱怪不该同时是精英");
+        assert!((m.hp_max - hp0 * TREASURE_HP_MUL).abs() < 0.01, "血量没按倍率涨");
+        // 已经是精英的怪不会被改成宝箱怪
+        let mut e = make_for_test(MonsterKind::Wolf, Vec3::ZERO, 8);
+        super::promote_to_elite(&mut e);
+        let hp_e = e.hp_max;
+        promote_to_treasure(&mut e);
+        assert!(!e.treasure, "精英不应被改成宝箱怪");
+        assert!((e.hp_max - hp_e).abs() < 0.01, "血量不该再变");
     }
 }

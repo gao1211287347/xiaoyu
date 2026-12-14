@@ -3920,6 +3920,9 @@ impl Art {
                     } else if m.elite {
                         // 精英染色：整体偏金（R 不变、G 略降、B 明显降），受击白闪时照旧纯白
                         Color::new(1.0, 0.90, 0.55, 1.0)
+                    } else if m.treasure {
+                        // 宝箱怪：偏青金（和精英的金色区分开，避免"两种特殊怪长得一样"）
+                        Color::new(0.72, 1.0, 0.72, 1.0)
                     } else {
                         WHITE
                     };
@@ -3947,15 +3950,20 @@ impl Art {
                             Color::new(1.0, 1.0, 1.0, a),
                         );
                     }
-                    // 精英标记：头顶一行小金字（只在怪活着时画；染色之外再给个文字，远处也认得出）
-                    if m.elite && m.state != AiState::Dead {
-                        let tag = "精英";
+                    // 特殊怪标记：精英=金「精英」，宝箱怪=青「宝」（形状一样，颜色与字区分）
+                    if (m.elite || m.treasure) && m.state != AiState::Dead {
+                        let tag = if m.treasure { "宝" } else { "精英" };
+                        let tag_col = if m.treasure {
+                            Color::new(0.70, 1.0, 0.72, 0.95)
+                        } else {
+                            Color::new(1.0, 0.86, 0.35, 0.95)
+                        };
                         let ts = (9.5 * cam.zoom).clamp(10.0, 16.0);   // 下限 10px：8px 的中文在手机上读不出
                         let tw = measure_text(tag, None, ts as u16, 1.0).width;
                         let tx = p.x - tw * 0.5;
                         let ty = p.y - h + px * 0.75 - 12.0 * cam.zoom;
                         draw_text(tag, tx + 1.0, ty + 1.0, ts, Color::new(0.0, 0.0, 0.0, 0.8));
-                        draw_text(tag, tx, ty, ts, Color::new(1.0, 0.86, 0.35, 0.95));
+                        draw_text(tag, tx, ty, ts, tag_col);
                         // 头顶再给一个小三角：文字在低缩放下可能读不清，形状一眼能认出
                         let cs = (5.0 * cam.zoom).clamp(4.0, 8.0);
                         let cx = p.x;
@@ -3964,7 +3972,7 @@ impl Art {
                             vec2(cx, cy),
                             vec2(cx - cs, cy - cs * 1.5),
                             vec2(cx + cs, cy - cs * 1.5),
-                            Color::new(1.0, 0.86, 0.32, 0.95),
+                            tag_col,
                         );
                     }
                     // 血条
