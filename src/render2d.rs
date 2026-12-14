@@ -2129,6 +2129,30 @@ impl Art {
 
     /// 各 kind 在世界上占的边长（旧版 32 像素口径）：0/2=32、1/4/5=36、3/6=40。
     /// 绘制一律乘这张表，HD 的 64/72/80/96 只影响清晰度，不改世界范围。
+    /// 「这只怪能不能打到」的提示判定（**纯函数**，单测可喂）。
+    ///
+    /// 返回 `Some(true)` = 在攻击范围内（金色环）；`Some(false)` = 差一步（灰环）；
+    /// `None` = 不提示。手机上没有鼠标悬停，"我这一刀挥得到吗"只能靠这个。
+    fn target_hint(dist: f32, reach: f32, near: f32) -> Option<bool> {
+        if !dist.is_finite() || dist < 0.0 || dist > near {
+            return None;
+        }
+        Some(dist <= reach)
+    }
+
+    /// 地面光环（压扁的圆）。像素画里用 16 段折线，避免 draw_circle 的正圆看着"浮在半空"。
+    fn ground_ring(c: Vec2, r: f32, col: Color, seg: usize) {
+        let n = seg.max(6);
+        let seg_h = r * 0.34;   // 竖向压扁比例：贴地感
+        let mut prev = vec2(c.x + r, c.y);
+        for i in 1..=n {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            let p = vec2(c.x + a.cos() * r, c.y + a.sin() * seg_h);
+            draw_line(prev.x, prev.y, p.x, p.y, 1.6, col);
+            prev = p;
+        }
+    }
+
     fn monster_world_size(id: u8) -> f32 {
         match id {
             1 | 4 | 5 => 36.0,
@@ -3828,6 +3852,17 @@ impl Art {
             Player,
             Npc(usize),
         }
+        // 「最近的活怪」只算一次（画循环里逐个算会 O(n²)）
+        let mut nearest: Option<(usize, f32)> = None;
+        for (i, m) in g.monsters.iter().enumerate() {
+            if m.state == AiState::Dead {
+                continue;
+            }
+            let d = crate::game::flat_dist(m.pos, g.player.pos);
+            if nearest.map(|(_, bd)| d < bd).unwrap_or(true) {
+                nearest = Some((i, d));
+            }
+        }
         let mut list: Vec<(f32, Who)> = Vec::new();
         for (i, m) in g.monsters.iter().enumerate() {
             if m.state == AiState::Dead {
@@ -3851,6 +3886,30 @@ impl Art {
                     // 世界尺寸按旧版口径取值（HD 纹理像素翻倍，这里折算回去），站位/碰撞/遮挡不变
                     let ms = Self::monster_world_size(Self::monster_kind_u8(m.kind));
                     let w = ms * cam.zoom;
+                    // 目标提示环：只给"最近的那只"，且只在攻击范围附近才画
+                    if let Some(true_idx) = nearest.map(|(idx, _)| idx) {
+                        if true_idx == i {
+                            if let Some(in_range) = Self::target_hint(nearest.unwrap().1, 3.9, 6.5) {
+                                let t = get_time() as f32;
+                                let a = if in_range {
+                                    0.34 + 0.20 * (t * 5.0).sin().abs()
+                                } else {
+                                    0.16
+                                };
+                                let col = if in_range {
+                                    Color::new(1.0, 0.82, 0.25, a)
+                                } else {
+                                    Color::new(0.75, 0.75, 0.80, a)
+                                };
+                                Self::ground_ring(
+                                    vec2(p.x, p.y + px * 0.55),
+                                    w * 0.52,
+                                    col,
+                                    16,
+                                );
+                            }
+                        }
+                    }
                     let h = ms * cam.zoom;
                     // 受击白闪：**只提亮度、不改色相**（旧版是 (1.0,0.85,0.85) 的粉色偏移）。
                     // 顶点色 >1 会在光栅化后饱和到白，等效"叠白"；强度跟 `m.flash`（game 侧只读字段）。
@@ -5087,5 +5146,26 @@ mod decor_mark_tests {
         assert!(cells.contains(&(3, 4, DecorKind::Puddle)));
         assert!(cells.contains(&(5, 6, DecorKind::Rubble)));
         assert!(cells.contains(&(7, 8, DecorKind::Moss)));
+    }
+}
+
+#[cfg(test)]
+mod target_hint_tests {
+    use super::*;
+
+    /// 提示判定：范围内=金、差一步=灰、太远/脏值=不提示
+    #[test]
+    fn target_hint_thresholds() {
+        // 贴着脸：可打
+        assert_eq!(Art::target_hint(0.5, 3.9, 6.5), Some(true));
+        // 正好在边界：可打（<=）
+        assert_eq!(Art::target_hint(3.9, 3.9, 6.5), Some(true));
+        // 差一步：灰
+        assert_eq!(Art::target_hint(4.5, 3.9, 6.5), Some(false));
+        // 太远：不提示
+        assert_eq!(Art::target_hint(7.0, 3.9, 6.5), None);
+        // 脏值不许画出环来
+        assert_eq!(Art::target_hint(f32::NAN, 3.9, 6.5), None);
+        assert_eq!(Art::target_hint(-1.0, 3.9, 6.5), None);
     }
 }

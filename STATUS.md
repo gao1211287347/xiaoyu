@@ -1871,3 +1871,7 @@ Rust 半边（`tap_point` 帧内粘性 → `click_point` → 按钮命中 → `U
 **顺带修两个部署坑**：
 1. `web/xsj.wasm` 一直**被 git 跟踪**（二进制产物入库，每次构建都把工作树弄脏）→ `git rm --cached` + 加进 `.gitignore`。
 2. `deploy.sh` 只更新 `target/`，不同步 `web/` → 本地起服务/e2e 验的可能是上一次的 wasm（这次就是这么踩的：deploy 报"字节不一致"）。已让 deploy 构建完自动 `cp` 到 `web/`。
+21:45 lead（本机时钟）: 【目标提示环（AUDIT §4 第 2 项）build 1214-214051】wasm 3,140,645B（FRESH）/ **369 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**做法**：`render2d` 在实体绘制前先算一次"最近的活怪"（避免循环里 O(n²)），只给那一只画**脚下椭圆环**（16 段折线、竖向压扁 0.34 才有贴地感）：`≤3.9` 格=金色脉动（能打到），`3.9~6.5` 格=灰色（差一步），更远不画。判定抽成纯函数 `Art::target_hint(dist, reach, near)`，5 条断言（含边界 `<=`、NaN、负数）。
+**为什么不做"准星"**：手机没有悬停，"准星跟着手指"没有意义；直接回答"这只我打得到吗"更有用。
+**截图**：`/root/preview/hint_ring.png`（怪堆脚下能看到淡环）。
