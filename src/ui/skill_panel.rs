@@ -221,6 +221,8 @@ pub struct SkillsHud {
     /// 打开的时刻（秒）。用来吃掉"开面板那一次点击"（与关卡面板同一个实测 bug：
     /// 点按钮开面板时同一次 LMB 会被面板当成"点了第一行"→ 一键既开面板又装/解锁）。
     opened_at: f64,
+    /// 刚点过的那一行（技能 id）：面板底部改显示它的说明（2026-12-17 文案补全）
+    focus: Option<u8>,
 }
 
 impl Default for SkillsHud {
@@ -228,6 +230,7 @@ impl Default for SkillsHud {
         Self {
             open: false,
             opened_at: 0.0,
+            focus: None,
         }
     }
 }
@@ -244,6 +247,7 @@ impl SkillsHud {
     }
     pub fn close(&mut self) {
         self.open = false;
+        self.focus = None;
     }
     /// 面板吃掉这个点吗？（模态：面板内点击不顺带走路/攻击）
     pub fn covers(&self, lay: &SkillsLayout, px: f32, py: f32) -> bool {
@@ -261,6 +265,12 @@ impl SkillsHud {
             return;
         }
         let Some(p) = click_point() else { return };
+        // 点中某一行 → 记住它，面板底部显示这个技能的说明
+        if let Some(row) = lay.hit_row(p.x, p.y) {
+            if let Some(def) = row_def(row) {
+                self.focus = Some(def.id);
+            }
+        }
         match point_action(lay, sk, p.x, p.y) {
             // 点面板外 = 关。**触屏上这是唯一的退出口**：面板比关卡面板高（12 行），
             // 竖屏时会盖住 HUD 那个「技能」按钮，只留 K 键等于手机没法关。
@@ -357,10 +367,11 @@ pub fn draw(ui: &mut Ui, hud: &SkillsHud, g: &Game, lay: &SkillsLayout) {
         );
     }
 
-    let foot = format!(
-        "魂晶 {} · 等级 {}",
-        g.player.shards, g.player.level
-    );
+    // 底部一行：刚点过的技能 → 显示它干什么；没点过 → 资源栏
+    let foot = match hud.focus.and_then(skills::def) {
+        Some(def) => format!("{}：{}", def.name, def.desc),
+        None => format!("魂晶 {} · 等级 {}", g.player.shards, g.player.level),
+    };
     ptext(ui, &foot, x + 10.0 * ps, y + h - 8.0 * ps, 9.0 * ps, theme::paper_dim());
 }
 
@@ -590,6 +601,7 @@ mod skill_panel_tests {
         let open = SkillsHud {
             open: true,
             opened_at: 0.0,
+            focus: None,
         };
         assert!(open.covers(&lay, inx, iny), "开着要吞面板内点击");
         assert!(!open.covers(&lay, 0.0, 0.0), "面板外不归它管（左上角）");
@@ -604,6 +616,7 @@ mod skill_panel_tests {
         let mut back = SkillsHud {
             open: true,
             opened_at: 0.0,
+            focus: None,
         };
         back.close();
         assert!(!back.is_open());

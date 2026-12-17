@@ -79,6 +79,8 @@ pub struct SkillDef {
     pub id: u8,
     pub slot: SkillSlot,
     pub name: &'static str,
+    /// 一句话说明这个技能干什么（面板底部显示；2026-12-17 补的文案）
+    pub desc: &'static str,
     pub unlock: UnlockRule,
 }
 
@@ -91,18 +93,21 @@ pub const SKILLS: [SkillDef; 12] = [
         id: 1,
         slot: SkillSlot::One,
         name: "震波",
+        desc: "周身 6 格冲击，1.9 倍伤害，越远越弱",
         unlock: FREE, // 现有技能，默认解锁
     },
     SkillDef {
         id: 5,
         slot: SkillSlot::One,
         name: "骨刺阵",
+        desc: "3 波地刺，5 格范围，合共 1.35 倍",
         unlock: UnlockRule::new(2, 60, 3),
     },
     SkillDef {
         id: 9,
         slot: SkillSlot::One,
         name: "亡者喷涌",
+        desc: "6.5 格大范围喷发，1.7 倍伤害",
         unlock: UnlockRule::new(6, 240, 8),
     },
     // ---- 槽 2「范围清场」----
@@ -110,18 +115,21 @@ pub const SKILLS: [SkillDef; 12] = [
         id: 2,
         slot: SkillSlot::Two,
         name: "旋风斩",
+        desc: "周身 4 格旋风，1.15 倍伤害",
         unlock: FREE, // 现有技能
     },
     SkillDef {
         id: 6,
         slot: SkillSlot::Two,
         name: "回旋影袭",
+        desc: "两段回旋：外圈 4.2 格 + 近身收尾",
         unlock: UnlockRule::new(3, 90, 4),
     },
     SkillDef {
         id: 10,
         slot: SkillSlot::Two,
         name: "血刃风暴",
+        desc: "3.6 格血刃风暴，1.5 秒 6 跳共 2.1 倍",
         unlock: UnlockRule::new(8, 360, 10),
     },
     // ---- 槽 3「位移 / 爆发」----
@@ -129,18 +137,21 @@ pub const SKILLS: [SkillDef; 12] = [
         id: 3,
         slot: SkillSlot::Three,
         name: "冲锋",
+        desc: "向前冲刺，附带 0.3 秒无敌帧",
         unlock: FREE, // 现有技能
     },
     SkillDef {
         id: 7,
         slot: SkillSlot::Three,
         name: "瞬影闪",
+        desc: "瞬移 5.2 格，路径上的怪吃 0.9 倍",
         unlock: UnlockRule::new(4, 120, 5),
     },
     SkillDef {
         id: 11,
         slot: SkillSlot::Three,
         name: "处决突刺",
+        desc: "处决 3 格内血最少的一只，血量低于 30% 直接斩杀",
         unlock: UnlockRule::new(10, 480, 12),
     },
     // ---- 槽 4「生存 / 召唤」----
@@ -148,18 +159,21 @@ pub const SKILLS: [SkillDef; 12] = [
         id: 4,
         slot: SkillSlot::Four,
         name: "治疗",
+        desc: "回复 40% 最大生命",
         unlock: FREE, // 现有技能
     },
     SkillDef {
         id: 8,
         slot: SkillSlot::Four,
         name: "吸血领域",
+        desc: "4 格内持续 3 秒，伤害的 35% 转生命",
         unlock: UnlockRule::new(5, 150, 6),
     },
     SkillDef {
         id: 12,
         slot: SkillSlot::Four,
         name: "亡骨仆从",
+        desc: "召来 8 秒骨仆，自动攻击 6 格内敌人",
         unlock: UnlockRule::new(12, 600, 14),
     },
 ];
@@ -410,6 +424,23 @@ mod skills_tests {
                 let def = def(id).expect("装备的 id 必须存在");
                 assert_eq!(def.slot, slot, "坏档 {:?} 的槽 {} 装错了技能", bad, i);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod skill_desc_tests {
+    use super::*;
+
+    /// 12 个技能都必须有一句人话说明，且互不重复（2026-12-17 文案补全）
+    #[test]
+    fn every_skill_has_a_distinct_description() {
+        let mut seen: Vec<&str> = Vec::new();
+        for def in SKILLS.iter() {
+            assert!(!def.desc.is_empty(), "技能 {}「{}」没有说明", def.id, def.name);
+            assert!(def.desc.chars().count() >= 8, "技能 {} 的说明太短：{}", def.id, def.desc);
+            assert!(!seen.contains(&def.desc), "技能 {} 的说明与别人重复：{}", def.id, def.desc);
+            seen.push(def.desc);
         }
     }
 }
