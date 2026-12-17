@@ -526,7 +526,7 @@ pub fn spawn_at(g: &mut Game, pos: Vec3, n: usize) -> usize {
         let id = g.next_id;
         g.next_id += 1;
         let mut m = make(kind, vec3(x, pos.y, z), id);
-        if kind != MonsterKind::Boss && elite_roll(g.current_level().id, fastrand::f32()) {
+        if kind != MonsterKind::Boss && elite_roll(g.level, fastrand::f32()) {
             promote_to_elite(&mut m);
         }
         if kind.flying() {
@@ -750,7 +750,7 @@ pub fn spawn_wave(g: &mut Game) -> usize {
             let r = fastrand::f32();
             if treasure_roll(r) {
                 promote_to_treasure(&mut m);
-            } else if elite_roll(g.current_level().id, r) {
+            } else if elite_roll(g.level, r) {
                 promote_to_elite(&mut m);
             }
         }

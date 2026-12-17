@@ -2078,3 +2078,25 @@ mod next_achievement_tests {
         assert_eq!(Achievement::next(&all), None, "全拿完 → None");
     }
 }
+
+#[cfg(test)]
+mod level_advance_tests {
+    use super::super::*;
+
+    /// 通关第 1 关 → 解锁到第 2 关（`next_level()` = 2）；
+    /// 但 `g.level` 仍停在 1（回打/复盘的现状）—— 所以「开打」必须先 set_level，
+    /// 否则大厅按钮写着「第 2 关」却会再打一遍第 1 关（2026-12-18 修）。
+    #[test]
+    fn clearing_a_level_raises_next_level_not_g_level() {
+        let mut g = Game::new(0x5EED_2026);
+        g.start_run();
+        g.record_level_result(1, true, 1.0, 10.0);
+        assert_eq!(g.next_level(), 2, "通关第 1 关 → 解锁第 2 关");
+        assert_eq!(g.current_level().id, 2, "current_level 是解锁到的最远关");
+        assert_eq!(g.level, 1, "g.level 没被自动改（所以开打前必须 set_level）");
+        g.set_level(g.next_level());
+        g.start_run();
+        assert_eq!(g.level, 2);
+        assert_eq!(g.run.seg_need, levels::level_def(2).unwrap().kills[0] as u32, "应进第 2 关的段目标");
+    }
+}

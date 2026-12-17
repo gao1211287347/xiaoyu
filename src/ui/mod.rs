@@ -1205,7 +1205,10 @@ impl Ui {
             match lh {
                 lobby::LobbyHit::StartRun => {
                     self.lobby = false;
-                    cmd = UiCmd::StartRun;
+                    // 大厅按钮上写的是「开始 · 第 {current_level} 关」（= 解锁到的最远关），
+                    // 所以必须先 `set_level` 再开打 —— 原来发 `StartRun` 直接吃旧的 `g.level`，
+                    // 通关第 1 关后点它会**再打一遍第 1 关**（2026-12-18 实测抓到的真 bug）。
+                    cmd = UiCmd::PickLevel(g.next_level());
                 }
                 lobby::LobbyHit::Bag => {
                     self.lobby = false;

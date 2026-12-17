@@ -2035,3 +2035,18 @@ ok 页面无 JS 错误
 **纯函数** `Achievement::next(&[Achievement]) -> Option<Achievement>`（按 `all()` 顺序找第一个没拿的）+ 1 条单测（空表给第 1 个 / 跳过已拿 / 全拿完 None）。
 **取证**：`XSJ_PANEL=1` 截图 → `成就 0/12` 右侧 `下一个 首杀：击败第一只魔物`。
 **巡检**：FRESH；站点中位 **1.43s**（仍慢，本机出网）。
+05:35 lead（本机时钟）: 【抓到并修了一个真 bug：通关后大厅「开始 · 第 N 关」又打回上一关 build 1218-053026】wasm 3,162,682B（FRESH）/ **399 passed**（+2）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**怎么发现的**：上两档给结算/跑条加「星级 + par」时顺着 `current_level()` 读代码，越看越不对 —— 它其实是**解锁到的最远关**（`levels::unlocked_level(stars)`），不是「正在打的那关」（`g.level`）。
+**实测坐实**（临时 probe 打出来）：
+```
+[probe] after clear: g.level=1 current_level=2 next_level=2 seg_need=47
+[probe] restart:     g.level=1 seg_need=47 (L1 期望 47 / L2 期望 53)
+```
+→ **通关第 1 关后，大厅按钮写着「开始 · 第 2 关」，点它却再打一遍第 1 关**（`StartRun` 只调 `start_run()`，吃的是旧的 `g.level`）。
+**三处修复**：
+1. **大厅「开始」**：`UiCmd::StartRun` → **`UiCmd::PickLevel(g.next_level())`**（标签写第 N 关，就开第 N 关；`PickLevel` 会 `set_level` 再 `start_run`）。
+2. **HUD/跑条的关卡号与 par**：`RunView::of` 改用 `g.level`（原来用 `current_level().id` → 回打旧关时显示成最远关的编号和 par）。
+3. **精英怪概率**：`elite_roll(g.level, …)`（原来按最远关算 → 回打低级关时精英率偏高）。
+**测试**：`level_advance_tests`（通关 → `next_level()=2` 但 `g.level` 仍 1 → `set_level` 后才进第 2 关的段目标）；`run_view_level_follows_playing_level`（`RunView::of` 的 level/par 跟着 `g.level`：L1=90s、L2=96s）。
+**取证**：`XSJ_CMD_LOG=1` 点大厅「开始」→ `[cmd] PickLevel(1)`（改前是 `StartRun`）。
+**巡检**：站点中位 **0.41s**（**恢复正常了！** 前几档 1.1~1.4s 的慢是临时的出网问题）；DNS 0.00s；FRESH。

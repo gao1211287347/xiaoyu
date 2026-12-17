@@ -60,7 +60,9 @@ impl RunView {
         let sum = g.run_summary();
         Self {
             phase: s.phase,
-            level: g.current_level().id,
+            // 正在打的这一关（`g.level`）—— 原来读 `current_level()`（= 解锁到的最远关），
+            // 回打旧关时 HUD 会显示成最远关那关的编号 / par（2026-12-18 修）
+            level: g.level,
             seg: s.seg,
             seg_kill: s.seg_kill,
             seg_need: s.seg_need,
@@ -73,7 +75,7 @@ impl RunView {
             gold_gain: sum.gold_gain,
             shards_gain: sum.shards_gain,
             stars: sum.stars,
-            par_time: g.current_level().par_time,
+            par_time: crate::game::levels::level_def(g.level).map(|d| d.par_time).unwrap_or(90.0),
             best_combo: sum.best_combo,
             best_run_t: sum.best_run_t,
             best_kills: sum.best_kills,
@@ -1190,6 +1192,21 @@ mod tests {
             new_kills_rec: false,
             first_clear: false,
         }
+    }
+
+    /// HUD 的关卡号 / par 读「正在打的这一关」（`g.level`），不是「解锁到的最远关」
+    #[test]
+    fn run_view_level_follows_playing_level() {
+        let mut g = Game::new(0x5EED_2026);
+        g.record_level_result(1, true, 1.0, 10.0); // 解锁第 2 关
+        g.set_level(1);
+        let v = RunView::of(&g);
+        assert_eq!(v.level, 1, "回打第 1 关时 HUD 必须显示第 1 关");
+        assert_eq!(v.par_time, 90.0, "par 也该是第 1 关的");
+        g.set_level(2);
+        let v2 = RunView::of(&g);
+        assert_eq!(v2.level, 2);
+        assert_eq!(v2.par_time, 96.0, "第 2 关 par=96");
     }
 
     /// ④ 各段用时必须来自 `Game::run_summary().seg_times`，UI 本地记账只是兜底
