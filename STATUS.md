@@ -1997,3 +1997,11 @@ ok 页面无 JS 错误
 **测试**：`skill_desc_tests::every_skill_has_a_distinct_description` —— 12 条都不空、≥8 字、互不重复。
 **取证**：大厅点「技能」→ 点第 2 行 → 底部显示「骨刺阵：3 波地刺，5 格范围，合共 1.35 倍」。
 **巡检**：FRESH；站点中位 **1.26s**（仍 >1s），`time_appconnect` 0.78s；对照 **baidu TLS 也 1.09s** → 是本机出网普遍慢（不是我们服务器：服务端 load 0.36）。记录，继续观察。
+22:40 lead（本机时钟）: 【商店预览：装备铺点一下给出「强度区间 + 现装备对照」build 1217-223903】wasm 3,160,492B（FRESH）/ **393 passed**（+2）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**为什么**：装备铺点第一次只亮金框＋「确认」，能看到「武器 · 稀有 / 价格 / 简介 / 随机词条」，但**看不到这件货大概多强、比身上那件如何** → 花 62 魂晶是瞎赌。
+**做法**：
+- 把 `roll_gear_item` 的公式抽出纯函数 `combat::gear_power_range(kind, q) -> (lo, hi)`（`lo = base×(1+0.9q)`、`hi = lo×1.6`），`roll_gear_item` 改成 `lo × (1+rand×0.6)` —— **同一个数，预览与实得同源**。
+- 预览行（`preview == Some(slot)`）的细节位从「随机词条」改成 `强度 lo~hi（现 X）`（空部位写「现 空」）；未选中的行仍显示「随机词条」。
+- 2 条单测：区间与 roll 公式一致 + 品质单调；文案三态（空 / 有装备 / 越界货位退回「随机词条」）。
+**取证**：`XSJ_CLICK_AT="177,644@60;200,346@90;365,385@120"` → 大厅点武器强化 → 装备铺页签 → 点第 1 行购买键 → `[shop-ui] preview gear slot=0（不扣钱）`，该行显示「强度 6~9（现 空）」（稀有武器 lo=3×1.9=5.7 → 6，hi≈9.1 → 9）。截图 `/root/preview/shop_preview_detail.png`。
+**巡检**：FRESH；站点中位 **1.15s**（仍慢）；baidu TLS 1.08s 同样慢 → 仍是本机出网。注意用户 NEVER 让我用 `mod combat` 私有 → 改成 `pub mod combat`。

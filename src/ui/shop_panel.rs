@@ -1010,6 +1010,26 @@ fn draw_enhance_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32)
     }
 }
 
+/// 装备铺预览里的「强度区间 + 当前同部位」文案（**纯函数**，单测可喂）。
+///
+/// 目标：点一下先看货的时候，能立刻知道「大概多强、比身上的强多少」。
+/// 拿不到货位 → 退回原来的「随机词条」。
+pub fn gear_detail_text(g: &Game, slot: u8, quality: u8) -> String {
+    let Some(kind) = shop::gear_kind(slot) else {
+        return "随机词条".to_string();
+    };
+    let (lo, hi) = crate::game::combat::gear_power_range(kind, quality);
+    let cur = match slot {
+        0 => g.player.eq_weapon.as_ref(),
+        1 => g.player.eq_armor.as_ref(),
+        _ => g.player.eq_trinket.as_ref(),
+    };
+    match cur {
+        Some(c) => format!("强度 {:.0}~{:.0}（现 {:.0}）", lo, hi, c.power),
+        None => format!("强度 {:.0}~{:.0}（现 空）", lo, hi),
+    }
+}
+
 /// 画「装备铺」页（每行两排：货位·品质 · 价格 + 购买 / 下面是简介 + "随机词条"）。
 ///
 /// 品质色走 `Item::quality_color`（与背包/掉落的装备颜色**同一处**配色），
@@ -1055,7 +1075,13 @@ fn draw_gear_rows(ui: &mut Ui, g: &Game, lay: &ShopLayout, f10: f32, f9: f32, pr
         if picked {
             draw_rectangle_lines(rx, ry, rw, rh, 2.0 * ps, theme::gold());
         }
-        draw_desc_line(ui, lay, slot, ry, rh, gear_desc(o.slot), Some("随机词条"), f9);
+        // 预览中（第一次点过）→ 细节位写「强度 24~38（现 12）」；没选中还是「随机词条」
+        let detail = if picked {
+            gear_detail_text(g, o.slot, o.quality)
+        } else {
+            "随机词条".to_string()
+        };
+        draw_desc_line(ui, lay, slot, ry, rh, gear_desc(o.slot), Some(detail.as_str()), f9);
         let btxt = if picked { "确认" } else { gear_buy_text(st) };
         draw_buy(ui, lay, slot, btxt, ready, f9);
     }
@@ -1988,5 +2014,46 @@ mod gear_two_tap_tests {
         let ready = gear_buy_text(shop::RowState::Ready);
         assert_ne!(ready, "确认", "未选中时应显示价格文案，不是确认");
         assert_eq!("确认", "确认");
+    }
+}
+
+#[cfg(test)]
+mod gear_preview_detail_tests {
+    use super::*;
+    use crate::game::ItemKind;
+
+    /// 强度区间与 `roll_gear_item` 同源：lo = base×(1+0.9q)、hi = lo×1.6
+    #[test]
+    fn power_range_matches_roll_formula() {
+        let (lo, hi) = crate::game::combat::gear_power_range(ItemKind::Weapon, 1);
+        assert!((lo - 3.0 * 1.9).abs() < 1e-4, "稀有武器下限应为 3×1.9");
+        assert!((hi - lo * 1.6).abs() < 1e-4, "上限应为下限的 1.6 倍");
+        // 品质越高越强（q 0..3 单调）
+        let mut prev = 0.0;
+        for q in 0..=3u8 {
+            let (l, _) = crate::game::combat::gear_power_range(ItemKind::Armor, q);
+            assert!(l > prev, "品质 {q} 没比上一档强");
+            prev = l;
+        }
+    }
+
+    /// 预览文案：空着写「空」、有装备写「现 N」、坏货位退回「随机词条」
+    #[test]
+    fn detail_text_covers_empty_and_equipped() {
+        let mut g = Game::new(0x5EED_2026);
+        let t = gear_detail_text(&g, 0, 1);
+        assert!(t.contains("强度") && t.contains("空"), "空着应写「现 空」：{t}");
+        // 装一把武器后应出现「现 30」
+        g.player.eq_weapon = Some(crate::game::Item {
+            kind: ItemKind::Weapon,
+            quality: 1,
+            power: 30.0,
+            name: "铁剑".to_string(),
+            affixes: [None; crate::game::MAX_AFFIX],
+        });
+        let t2 = gear_detail_text(&g, 0, 1);
+        assert!(t2.contains("现 30"), "应有当前强度：{t2}");
+        // 越界货位 → 退化为「随机词条」
+        assert_eq!(gear_detail_text(&g, 9, 1), "随机词条");
     }
 }

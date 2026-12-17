@@ -14,7 +14,7 @@ mod batch;
 mod caves;
 #[cfg(not(target_arch = "wasm32"))]
 mod collide_probe;
-mod combat;
+pub mod combat;
 pub mod fx;
 pub mod pathfind;
 pub mod lights;

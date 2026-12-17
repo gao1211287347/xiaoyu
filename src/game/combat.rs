@@ -361,18 +361,29 @@ pub fn spawn_bolt(g: &mut Game, from: Vec3, target: Vec3, dmg: f32) {
     fx::burst(g, from, Color::from_rgba(230, 160, 90, 255), 4, 2.0);
 }
 
-/// 掉落物：吸附 + 拾取 + 过期
-/// 滚一件装备：**掉落拾取与「每段奖励」共用这一处数值**（品质 → 力量 → 词条条数）。
+/// 这件装备的**强度区间**（纯函数）：`base × (1+0.9q)` 到它的 1.6 倍。
 ///
-/// `min_power` 是力量下限：段奖励传"身上这件 ×1.25"，保证发下来立刻比身上的强、能自动穿上。
-pub fn roll_gear_item(kind: crate::game::ItemKind, q: u8, min_power: f32) -> crate::game::Item {
+/// 与 `roll_gear_item` 同一套公式（那边就是 `lo × (1+rand×0.6)`），
+/// 所以商店预览里写的「强度 24~38」就是买下来真会落到的范围。
+pub fn gear_power_range(kind: crate::game::ItemKind, q: u8) -> (f32, f32) {
     use crate::game::ItemKind;
     let base = match kind {
         ItemKind::Weapon => 3.0,
         ItemKind::Armor => 2.0,
         _ => 1.5,
     };
-    let mut power = base * (1.0 + q as f32 * 0.9) * (1.0 + fastrand::f32() * 0.6);
+    let lo = base * (1.0 + q as f32 * 0.9);
+    (lo, lo * 1.6)
+}
+
+/// 掉落物：吸附 + 拾取 + 过期
+/// 滚一件装备：**掉落拾取与「每段奖励」共用这一处数值**（品质 → 力量 → 词条条数）。
+///
+/// `min_power` 是力量下限：段奖励传"身上这件 ×1.25"，保证发下来立刻比身上的强、能自动穿上。
+pub fn roll_gear_item(kind: crate::game::ItemKind, q: u8, min_power: f32) -> crate::game::Item {
+    use crate::game::ItemKind;
+    let (lo, _hi) = gear_power_range(kind, q);
+    let mut power = lo * (1.0 + fastrand::f32() * 0.6);
     if power < min_power {
         power = min_power;
     }
