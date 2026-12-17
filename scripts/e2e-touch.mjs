@@ -94,7 +94,15 @@ try {
   console.log('[e2e] 初始状态', s0 || '(空)');
   s0.includes('lobby=1') ? ok('开局在大厅') : bad(`开局状态不对：${s0}`);
 
-  await page.touchscreen.tap(137, 644);          // 大厅「背包」（引擎坐标 = CSS）
+  // 按钮中心从引擎上报的 `lb=` 里取（`x,y;x,y;…` = 6 个大厅按钮的中心，顺序同标签）：
+  // 写死坐标在 2026-12-17 改 6 按钮时踩过坑（277 从「排行榜」变成了「技能」）。
+  const lb = ((s0.match(/lb=([^ ]+)/) || [])[1] || '')
+    .split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
+  const tapBtn = async (i) => {
+    if (!lb[i]) { bad(`状态里拿不到第 ${i} 个大厅按钮中心（lb=${s0.match(/lb=[^ ]*/)}）`); return; }
+    await page.touchscreen.tap(lb[i][0], lb[i][1]);
+  };
+  await tapBtn(1);                               // 大厅「背包」
   await page.waitForTimeout(700);
   const s1 = await state();
   console.log('[e2e] 点背包后', s1);
@@ -107,7 +115,19 @@ try {
   console.log('[e2e] 点面板外', s2);
   s2.includes('bag=0') ? ok('点面板外关掉背包') : bad(`背包关不掉：${s2}`);
 
-  await page.touchscreen.tap(277, 644);          // 大厅「排行榜」
+  // 第 5 颗「技能」（2026-12-17 新加大厅入口）：点开 → 面板开；点外面 → 回大厅
+  await tapBtn(4);
+  await page.waitForTimeout(700);
+  const s4 = await state();
+  console.log('[e2e] 点技能后', s4);
+  s4.includes('skills=1') ? ok('点「技能」打开技能面板') : bad(`技能没打开：${s4}`);
+  await page.touchscreen.tap(8, 120);            // 面板外
+  await page.waitForTimeout(700);
+  const s5 = await state();
+  console.log('[e2e] 关技能后', s5);
+  s5.includes('lobby=1') && s5.includes('skills=0') ? ok('关掉技能面板回大厅') : bad(`技能面板关不掉：${s5}`);
+
+  await tapBtn(3);                               // 大厅「排行榜」（6 按钮里的第 4 个）
   await page.waitForTimeout(700);
   const s3 = await state();
   console.log('[e2e] 点排行榜后', s3);
