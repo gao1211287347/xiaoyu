@@ -2050,3 +2050,14 @@ ok 页面无 JS 错误
 **测试**：`level_advance_tests`（通关 → `next_level()=2` 但 `g.level` 仍 1 → `set_level` 后才进第 2 关的段目标）；`run_view_level_follows_playing_level`（`RunView::of` 的 level/par 跟着 `g.level`：L1=90s、L2=96s）。
 **取证**：`XSJ_CMD_LOG=1` 点大厅「开始」→ `[cmd] PickLevel(1)`（改前是 `StartRun`）。
 **巡检**：站点中位 **0.41s**（**恢复正常了！** 前几档 1.1~1.4s 的慢是临时的出网问题）；DNS 0.00s；FRESH。
+06:00 lead（本机时钟）: 【结算面板加「下一关 N」按钮 build 1218-055706】wasm 3,163,360B（FRESH）/ **399 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**为什么**：通关后结算面板只有「再来一局 / 继续逛逛」—— 想打下一关得先回大厅/开选关面板。接上上一档修好的 `PickLevel(next)` 通路，直接把「下一关」放到结算面板。
+**做法**：
+- `RunView` 加 `next_level`（= `g.next_level()`）；`has_next = (level as usize) < LEVEL_COUNT && next_level > level`。
+- 有下一关时底部变 **三颗按钮**：`下一关 {level+1}`（金框主按钮）/`再来一局`/`继续逛逛`；没有时保持原两颗。
+- `RunHud.next_rect` 命中 → `UiCmd::PickLevel(level+1)` + `self.open = false`（PickLevel 的 main 侧会先 end_run 再 set_level+start_run）。
+- `draw_panel` 关闭时把 `next_rect` 一并清掉（避免残留命中）。
+- `XSJ_RUN_PROBE=panel` 补 `v.next_level=2` 供截图。
+**取证**：`/root/preview/run_panel_next_btn2.png` → 三按钮一行「下一关 2 | 再来一局 | 继续逛逛」。
+**巡检**：FRESH；站点中位 **0.40s**（已恢复正常）；磁盘 37G / 内存 4.6G。
+**插曲**：门禁中途 Harness 重启打断（`STALE_LOCAL`），重启后先查 freshness 确认"本地已改未部署"，再重跑 gates → deploy → FRESH，没丢改动。

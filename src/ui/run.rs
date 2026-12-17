@@ -41,6 +41,8 @@ pub struct RunView {
     /// 本局拿到的星级（0..=3）与该关 ★★★ 的目标用时（说明用）
     pub stars: u8,
     pub par_time: f32,
+    /// 已解锁到的最远关（决定结算面板有没有「下一关」按钮）
+    pub next_level: u8,
     // ---- 历史最佳（跨会话；0 = 还没记录）。全部来自 `run_summary()`，UI 不自己算 ----
     pub best_combo: u32,
     pub best_run_t: f32,
@@ -76,6 +78,7 @@ impl RunView {
             shards_gain: sum.shards_gain,
             stars: sum.stars,
             par_time: crate::game::levels::level_def(g.level).map(|d| d.par_time).unwrap_or(90.0),
+            next_level: g.next_level(),
             best_combo: sum.best_combo,
             best_run_t: sum.best_run_t,
             best_kills: sum.best_kills,
@@ -279,7 +282,8 @@ pub struct RunHud {
     loot_seen: usize,
     /// 本帧结算面板矩形（x, y, w, h）—— 摇杆判定与"点外面关闭"共用
     rect: Option<(f32, f32, f32, f32)>,
-    /// 两个按钮的命中矩形
+    /// 三个按钮的命中矩形（`next_rect` 只在「下一关已解锁」时存在）
+    next_rect: Option<(f32, f32, f32, f32)>,
     redo_rect: Option<(f32, f32, f32, f32)>,
     close_rect: Option<(f32, f32, f32, f32)>,
     /// 面板关掉后，进度条位置那行「本局已完成 · 点这里再来一局」的命中矩形
@@ -487,6 +491,13 @@ impl RunHud {
             return;
         }
         let Some(p) = click_point() else { return };
+        if let Some((x, y, w, h)) = self.next_rect {
+            if p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h {
+                *cmd = UiCmd::PickLevel(v.level.saturating_add(1));
+                self.open = false;
+                return;
+            }
+        }
         if let Some((x, y, w, h)) = self.redo_rect {
             if p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h {
                 *cmd = UiCmd::StartRun;
@@ -745,6 +756,7 @@ fn draw_panel(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
         hud.rect = None;
         hud.redo_rect = None;
         hud.close_rect = None;
+        hud.next_rect = None;
         return;
     }
     let s = ui.s();
@@ -898,21 +910,36 @@ fn draw_panel(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
         }
     }
 
-    // 两个按钮
+    // 底部按钮：下一关已解锁时给三颗（下一关 / 再来一局 / 继续逛逛），否则两颗
+    let has_next = (v.level as usize) < crate::game::levels::LEVEL_COUNT && v.next_level > v.level;
     let by = y + ph - 36.0 * ps;
-    let bw = (pw - 36.0 * ps) * 0.5;
     let bh = 24.0 * ps;
-    let (bx1, bx2) = (x + 12.0 * ps, x + 24.0 * ps + bw);
-    widgets::pixel_frame(bx1, by, bw, bh, theme::blood_dark(), theme::blood(), 1.5 * s);
-    widgets::pixel_frame(bx2, by, bw, bh, theme::night_soft(), theme::gold_dark(), 1.5 * s);
+    let n_btn = if has_next { 3.0 } else { 2.0 };
+    let gap = 6.0 * ps;
+    let bw = ((pw - 24.0 * ps - gap * (n_btn - 1.0)) / n_btn).max(30.0);
+    let bx1 = x + 12.0 * ps;
+    hud.next_rect = None;
+    if has_next {
+        // 下一关：金色主按钮（刚通关最想点的就是它）
+        widgets::pixel_frame(bx1, by, bw, bh, theme::gold_dark(), theme::gold(), 1.5 * s);
+        let tn = format!("下一关 {}", v.level.saturating_add(1));
+        let wn = pwid(ui, &tn, 10.0 * ps);
+        ptext(ui, &tn, bx1 + (bw - wn) * 0.5, by + 16.0 * ps, 10.0 * ps, theme::paper());
+        hud.next_rect = Some((bx1, by, bw, bh));
+    }
+    let bx_redo = if has_next { bx1 + bw + gap } else { bx1 };
+    let bx_close = bx_redo + bw + gap;
+    widgets::pixel_frame(bx_redo, by, bw, bh, theme::blood_dark(), theme::blood(), 1.5 * s);
+    widgets::pixel_frame(bx_close, by, bw, bh, theme::night_soft(), theme::gold_dark(), 1.5 * s);
     let t1 = "再来一局";
-    let w1 = pwid(ui, t1, 11.0 * ps);
-    ptext(ui, t1, bx1 + (bw - w1) * 0.5, by + 16.0 * ps, 11.0 * ps, theme::paper());
+    let fs = if has_next { 10.0 * ps } else { 11.0 * ps };
+    let w1 = pwid(ui, t1, fs);
+    ptext(ui, t1, bx_redo + (bw - w1) * 0.5, by + 16.0 * ps, fs, theme::paper());
     let t2 = "继续逛逛";
-    let w2 = pwid(ui, t2, 11.0 * ps);
-    ptext(ui, t2, bx2 + (bw - w2) * 0.5, by + 16.0 * ps, 11.0 * ps, theme::gold());
-    hud.redo_rect = Some((bx1, by, bw, bh));
-    hud.close_rect = Some((bx2, by, bw, bh));
+    let w2 = pwid(ui, t2, fs);
+    ptext(ui, t2, bx_close + (bw - w2) * 0.5, by + 16.0 * ps, fs, theme::gold());
+    hud.redo_rect = Some((bx_redo, by, bw, bh));
+    hud.close_rect = Some((bx_close, by, bw, bh));
 }
 
 // ─────────────────────────── ④ 「本局结束」卡片 ───────────────────────────
@@ -1118,6 +1145,7 @@ fn probe_patch(v: &mut RunView, mode: &str) {
     v.combo_max = 9;
     v.stars = 2;                 // 截图取证：2 星（★ 通关 + ★★ 血量 ≥70%）
     v.par_time = 90.0;
+    v.next_level = 2;            // 取证：下一关已解锁 → 面板出「下一关 2」按钮
     // 故意与 UI 本地记账（62/74/65）**不一致**：第 3 段官方账是 0（被跳过/没进过），
     // 面板必须显示「3关 —」。这一条就是"④ 面板读的是 run_summary().seg_times"的可视证据。
     v.seg_times = [62.0, 74.0, 0.0];
@@ -1183,6 +1211,7 @@ mod tests {
             shards_gain: 0,
             stars: 0,
             par_time: 90.0,
+            next_level: 1,
             best_combo: 0,
             best_run_t: 0.0,
             best_kills: 0,
