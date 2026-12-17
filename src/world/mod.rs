@@ -917,7 +917,7 @@ impl World {
             for dx in -1..=1 {
                 if let Some(c) = self.gen.cave(acx + dx, acz + dz) {
                     let d = (c.mouth.0 - px).abs().max((c.mouth.1 - pz).abs());
-                    if best.as_ref().map_or(true, |b| d < b.1) {
+                    if best.as_ref().is_none_or(|b| d < b.1) {
                         best = Some((c, d));
                     }
                 }

@@ -113,7 +113,7 @@ pub fn target_pos(g: &Game, t: QuestTarget) -> Option<(f32, f32)> {
                     continue;
                 }
                 let d = (n.pos.x - g.player.pos.x).powi(2) + (n.pos.z - g.player.pos.z).powi(2);
-                if best.map_or(true, |b| d < b.1) {
+                if best.is_none_or(|b| d < b.1) {
                     best = Some(((n.pos.x, n.pos.z), d));
                 }
             }

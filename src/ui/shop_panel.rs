@@ -377,7 +377,7 @@ pub fn layout(sw: f32, sh: f32, s: f32) -> ShopLayout {
     let h_avail = (bottom - top).max(160.0 * ps);
     // 标题带 + 页签条 + 页脚；**行区高度按"最多显示几行"算**，超出的行进滚动区
     let chrome = (HEAD_H + TAB_H + FOOT_H) * ps;
-    let n_vis = ROWS.min(MAX_VISIBLE_ROWS).max(1);
+    let n_vis = ROWS.clamp(1, MAX_VISIBLE_ROWS);
     // 两行行高（主行 + 简介）：可用高度够就 48ps（竖屏实测 414×896 拿到 48），
     // 挤的时候压到 30ps 下限（两行 10px+9px 仍不叠字），**永不低于 30ps**（手指能按）。
     let row_h = ((h_avail - chrome) / n_vis as f32).clamp(MIN_ROW_H * ps, MAX_ROW_H * ps);

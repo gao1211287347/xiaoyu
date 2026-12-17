@@ -318,9 +318,7 @@ impl SpawnRing {
 pub fn spawn_ring(half_w: f32, half_h: f32) -> SpawnRing {
     let hw = if half_w.is_finite() { half_w.max(0.0) } else { 0.0 };
     let hh = if half_h.is_finite() { half_h.max(0.0) } else { 0.0 };
-    let max = (hw.max(hh) + SPAWN_RING_PAD)
-        .min(SPAWN_RING_HARD_MAX)
-        .max(SPAWN_RING_MIN_FLOOR);
+    let max = (hw.max(hh) + SPAWN_RING_PAD).clamp(SPAWN_RING_MIN_FLOOR, SPAWN_RING_HARD_MAX);
     let min = (max * SPAWN_RING_RATIO).clamp(SPAWN_RING_MIN_FLOOR, max);
     SpawnRing { min, max }
 }
@@ -1958,7 +1956,7 @@ fn unstuck_target(world: &crate::world::World, pos: Vec3, prey: Vec3) -> Option<
             if !cage && !reachable_l(world, sx, sz, cx, cz) {
                 continue;
             }
-            if best.map_or(true, |(bd, _, _)| d < bd) {
+            if best.is_none_or(|(bd, _, _)| d < bd) {
                 best = Some((d, p.x, p.z));
             }
         }

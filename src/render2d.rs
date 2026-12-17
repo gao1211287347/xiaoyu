@@ -1190,6 +1190,8 @@ pub struct Art {
     pub ground_stats: std::cell::Cell<(u32, u32, u32, f32)>,
     /// 房子扫描的复用缓冲（每帧 Vec::new() 会在移动/穿村时反复扩容 → 这里一次性预留）
     house_buf: std::cell::RefCell<Vec<(i32, i32, i32, i32)>>,
+    /// 实体排序复用缓冲（怪+玩家+NPC 的 z 排序表；每帧清空复用，不重复分配）
+    entity_buf: std::cell::RefCell<Vec<(f32, DrawWho)>>,
     /// 屋顶位图复用缓冲（见 `draw_houses`）
     roof_mask: std::cell::RefCell<Vec<u8>>,
     /// h+1/h+2 层景观立绘图集（石柱/水晶/墓碑/树冠/土堆）：**一张**纹理、构造期烘焙，
@@ -1197,6 +1199,15 @@ pub struct Art {
     prop_atlas: Texture2D,
     /// 上一帧景观立绘诊断：(扫过的列数, 画的四边形数, 耗时 ms)
     pub prop_stats: std::cell::Cell<(u32, u32, f32, [u32; 10])>,
+}
+
+/// 绘制排序项：怪 / 玩家 / NPC（按 z 排序做前后遮挡）。
+/// 提到模块级是为了能装在 `Art::entity_buf` 里复用（每帧 `Vec::new()` 会反复扩容）。
+#[derive(Clone, Copy)]
+enum DrawWho {
+    Monster(usize),
+    Player,
+    Npc(usize),
 }
 
 #[inline]
@@ -1998,6 +2009,7 @@ impl Art {
             mesh_cache: !MESH_CACHE_OFF.with(|v| *v),
             ground_stats: std::cell::Cell::new((0, 0, 0, 0.0)),
             house_buf: std::cell::RefCell::new(Vec::with_capacity(64)),
+            entity_buf: std::cell::RefCell::new(Vec::with_capacity(256)),
             roof_mask: std::cell::RefCell::new(Vec::new()),
             prop_atlas: build_prop_atlas(),
             prop_stats: std::cell::Cell::new((0, 0, 0.0, [0; 10])),
@@ -2747,7 +2759,7 @@ impl Art {
                 if matches!(top, Block::Water | Block::Path | Block::PlankFloor | Block::Air) {
                     continue;
                 }
-                let hs = (tx.wrapping_mul(73856093) ^ tz.wrapping_mul(19349663)).unsigned_abs() as u32;
+                let hs = (tx.wrapping_mul(73856093) ^ tz.wrapping_mul(19349663)).unsigned_abs();
                 let p = cam.w2s(vec2(tx as f32 * TILE as f32, tz as f32 * TILE as f32));
                 let pick = hs % 100;
                 // (贴图, 世界宽, 世界高)：世界尺寸与 use_hd 无关，HD 只换源
@@ -3845,13 +3857,7 @@ impl Art {
             }
         }
 
-        // 怪物 + 玩家 + NPC，按 y 排序做前后遮挡
-        #[derive(Clone, Copy)]
-        enum Who {
-            Monster(usize),
-            Player,
-            Npc(usize),
-        }
+        // 怪物 + 玩家 + NPC，按 y 排序做前后遮挡（`DrawWho` 在模块级，见下方）
         // 「最近的活怪」只算一次（画循环里逐个算会 O(n²)）
         let mut nearest: Option<(usize, f32)> = None;
         for (i, m) in g.monsters.iter().enumerate() {
@@ -3863,22 +3869,23 @@ impl Art {
                 nearest = Some((i, d));
             }
         }
-        let mut list: Vec<(f32, Who)> = Vec::new();
+        let mut list = self.entity_buf.borrow_mut();
+        list.clear();
         for (i, m) in g.monsters.iter().enumerate() {
             if m.state == AiState::Dead {
                 continue;
             }
-            list.push((m.pos.z, Who::Monster(i)));
+            list.push((m.pos.z, DrawWho::Monster(i)));
         }
-        list.push((g.player.pos.z, Who::Player));
+        list.push((g.player.pos.z, DrawWho::Player));
         for (i, n) in g.npcs.iter().enumerate() {
-            list.push((n.pos.z, Who::Npc(i)));
+            list.push((n.pos.z, DrawWho::Npc(i)));
         }
         list.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
 
-        for (_, who) in list {
+        for (_, who) in list.iter().copied() {
             match who {
-                Who::Monster(i) => {
+                DrawWho::Monster(i) => {
                     let m = &g.monsters[i];
                     let p = cam.w2s_ent(vec2(m.pos.x * TILE as f32, m.pos.z * TILE as f32));
                     let frame = ((m.anim * 6.0) as u8) % 2;
@@ -3995,7 +4002,7 @@ impl Art {
                         );
                     }
                 }
-                Who::Player => {
+                DrawWho::Player => {
                     let pl = &g.player;
                     let p = cam.w2s_ent(vec2(pl.pos.x * TILE as f32, pl.pos.z * TILE as f32));
                     let dir = if pl.yaw.cos().abs() > pl.yaw.sin().abs() {
@@ -4122,7 +4129,7 @@ impl Art {
                         }
                     }
                 }
-                Who::Npc(i) => {
+                DrawWho::Npc(i) => {
                     let n = &g.npcs[i];
                     let p = cam.w2s_ent(vec2(n.pos.x * TILE as f32, n.pos.z * TILE as f32));
                     let bob = (n.bob * 2.0).sin() * 1.5 * cam.zoom;

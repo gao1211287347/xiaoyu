@@ -780,7 +780,7 @@ pub fn portal_sprite(frame: u8) -> Canvas {
             c.px(x + off, y, col);
         }
         // 涡臂（亮线，随帧移动）
-        if (y + phase as i32 * 3) % 6 == 0 {
+        if (y + phase * 3) % 6 == 0 {
             let arm = if (y / 6) % 2 == 0 { 1 } else { -1 };
             for k in 0..(w / 2 + 1) {
                 c.px(16 + off + arm * k, y, glow_l);
@@ -841,7 +841,7 @@ pub fn skill_icon(kind: u8, size: i32) -> Canvas {
         // 震荡：同心圆波
         1 => {
             c.rect(px(6.0), px(6.0), px(4.0), px(4.0), blue);
-            for (r, col) in [(px(6.0) as i32, blue), (px(4.0) as i32, Color::new(0.35, 0.65, 0.90, 1.0))] {
+            for (r, col) in [(px(6.0), blue), (px(4.0), Color::new(0.35, 0.65, 0.90, 1.0))] {
                 let cx = px(8.0);
                 for a in 0..24 {
                     let ang = a as f32 / 24.0 * std::f32::consts::TAU;
@@ -869,7 +869,7 @@ pub fn skill_icon(kind: u8, size: i32) -> Canvas {
         // 冲刺：横向箭头
         3 => {
             for i in 0..7 {
-                let w = px(1.0) + (7 - i) as i32 * px(1.2);
+                let w = px(1.0) + (7 - i) * px(1.2);
                 c.rect(px(3.0) + i, px(8.0) - w / 2, px(1.2), w, gold);
             }
             c.rect(px(10.0), px(5.0), px(2.0), px(6.0), pale);
@@ -1732,7 +1732,7 @@ pub fn monster_sprite(kind_color: Color, kind: u8, frame: u8, size: i32) -> Canv
             // 内部气泡
             for i in 0..3 {
                 let bx = x + 4 + (rnd01(i, 1, 7) * (w - 8) as f32) as i32;
-                let by = top + (h as f32 * 0.45) as i32 + (rnd01(i, 2, 9) * (h as f32 * 0.35) as f32) as i32;
+                let by = top + (h as f32 * 0.45) as i32 + (rnd01(i, 2, 9) * (h as f32 * 0.35)) as i32;
                 c.px(bx, by, mixc(kind_color, white, 0.60));
                 c.px(bx + 1, by, mixc(kind_color, white, 0.34));
             }
@@ -2619,9 +2619,9 @@ pub mod hd {
             c.rect(0, y + 1, TILE, 1, lighten(base, 0.10));
             // 木纹
             for i in 0..6 {
-                let gx = (rnd01(y, i as i32 + 9, seed) * (TILE as f32 - 8.0)) as i32 + 2;
-                let gy = y + 3 + (rnd01(y, i as i32 + 21, seed) * (h as f32 - 5.0)) as i32;
-                c.rect(gx, gy, 5 + (rnd01(y, i as i32 + 31, seed) * 6.0) as i32, 1, shade(base, 0.80));
+                let gx = (rnd01(y, i + 9, seed) * (TILE as f32 - 8.0)) as i32 + 2;
+                let gy = y + 3 + (rnd01(y, i + 21, seed) * (h as f32 - 5.0)) as i32;
+                c.rect(gx, gy, 5 + (rnd01(y, i + 31, seed) * 6.0) as i32, 1, shade(base, 0.80));
             }
             // 钉头：亮顶 + 暗影
             let nx = 5 + (rnd01(y, 41, seed) * (TILE as f32 - 12.0)) as i32;
@@ -5212,13 +5212,11 @@ pub mod hd {
                 for s in 0..len {
                     let x = bx_ + (dir * s) / 5;
                     let y = 33 - s;
-                    if x >= 0 && y >= 0 && x < 64 && y < 64 {
-                        if c.img.get_pixel(x as u32, y as u32).a < 0.1 {
-                            let a = 0.34 * k * (1.0 - s as f32 / len as f32);
-                            c.px(x, y, Color::new(1.0, 0.90, 0.52, a));
-                            if s % 4 == 1 {
-                                c.px(x + 1, y, Color::new(1.0, 0.86, 0.44, a * 0.5));
-                            }
+                    if x >= 0 && y >= 0 && x < 64 && y < 64 && c.img.get_pixel(x as u32, y as u32).a < 0.1 {
+                        let a = 0.34 * k * (1.0 - s as f32 / len as f32);
+                        c.px(x, y, Color::new(1.0, 0.90, 0.52, a));
+                        if s % 4 == 1 {
+                            c.px(x + 1, y, Color::new(1.0, 0.86, 0.44, a * 0.5));
                         }
                     }
                 }
@@ -5245,10 +5243,8 @@ pub mod hd {
             if f == 2 {
                 for s in 0..14 {
                     for (sx, sy) in [(32 - s, 34 - s / 2), (32 + s, 34 - s / 2)] {
-                        if sx >= 0 && sy >= 0 && sx < 64 && sy < 64 {
-                            if c.img.get_pixel(sx as u32, sy as u32).a < 0.1 && s % 3 != 0 {
-                                c.px(sx, sy, Color::new(1.0, 0.93, 0.60, 0.22));
-                            }
+                        if sx >= 0 && sy >= 0 && sx < 64 && sy < 64 && c.img.get_pixel(sx as u32, sy as u32).a < 0.1 && s % 3 != 0 {
+                            c.px(sx, sy, Color::new(1.0, 0.93, 0.60, 0.22));
                         }
                     }
                 }
@@ -5911,7 +5907,7 @@ pub mod hd {
                 let tail = if f1 { 11 } else { 7 };
                 for i in 0..tail {
                     let a = 0.85 * (1.0 - i as f32 / tail as f32);
-                    let spread = (i / 2) as i32;
+                    let spread = i / 2;
                     c.px(11 - i, 16 - spread, Color::new(1.0, 0.58, 0.18, a));
                     c.px(11 - i, 16 + spread, Color::new(1.0, 0.46, 0.14, a * 0.8));
                     if i % 3 == 0 {
@@ -6128,7 +6124,7 @@ pub mod hd {
             c.rect(*x + w - 1, y0, 1, *h, d);
             c.rect(*x, y0 + h - 1, *w, 1, d);
             // 下摆随帧偏 1px
-            c.rect(*x + sway.max(0), y0 + h, (*w - sway.abs() as i32).max(1), 1, d);
+            c.rect(*x + sway.max(0), y0 + h, (*w - sway.abs()).max(1), 1, d);
             // 衣褶
             let mut fx = *x + 2;
             while fx < *x + w - 1 {

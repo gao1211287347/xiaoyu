@@ -490,7 +490,7 @@ fn unesc(s: &str) -> String {
 /// 所以用它既紧凑又不丢精度；`NaN/inf` 一律落成 `0`（脏档不许污染面板数值）。
 fn num(v: f32) -> String {
     if v.is_finite() {
-        format!("{}", v.max(-1.0e9).min(1.0e9))
+        format!("{}", v.clamp(-1.0e9, 1.0e9))
     } else {
         "0".to_string()
     }

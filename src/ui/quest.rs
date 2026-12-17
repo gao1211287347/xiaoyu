@@ -317,7 +317,7 @@ pub fn layout(sw: f32, sh: f32, s: f32) -> QuestLayout {
                 let yy = yy.clamp(top_limit, (bottom_limit - h).max(top_limit));
                 if fits((x, yy), w, h, sw, top_limit, bottom_limit, &blockers) {
                     let sc = (right_x - x) + (yy - y0).abs();
-                    if best.map_or(true, |b| sc < b.0) {
+                    if best.is_none_or(|b| sc < b.0) {
                         best = Some((sc, x, yy));
                     }
                 }

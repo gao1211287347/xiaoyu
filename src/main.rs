@@ -1933,7 +1933,7 @@ impl App {
                 self.game.set_level(n);
                 self.game.start_run();
                 self.ui.levels.close();
-                self.ui.toast(&format!("第 {} 关 · 开打", n));
+                self.ui.toast(format!("第 {} 关 · 开打", n));
             }
             CmdAction::ToggleSiege => {
                 // 守村的全部副作用在一处：`ui::siege_hud::toggle_siege`（可单测）。
@@ -1956,10 +1956,10 @@ impl App {
                 let name = game::shop::def(id).map(|d| d.name).unwrap_or("强化");
                 match self.game.buy_shop(id) {
                     Ok(n) => {
-                        self.ui.toast(&format!("买到 {name} Lv.{n}"));
+                        self.ui.toast(format!("买到 {name} Lv.{n}"));
                     }
                     Err(code) => {
-                        self.ui.toast(&format!("{name}: {}", game::shop::reason_text(code)));
+                        self.ui.toast(format!("{name}: {}", game::shop::reason_text(code)));
                     }
                 }
             }
@@ -1972,14 +1972,14 @@ impl App {
                 // 入包走 `Game::acquire_item`（包满回旧件/丢件提示都在那里，不重造）
                 match self.game.buy_gear(slot) {
                     Ok(item) => {
-                        self.ui.toast(&format!(
+                        self.ui.toast(format!(
                             "买到 {} {}",
                             item.quality_name(),
                             item.name
                         ));
                     }
                     Err(code) => {
-                        self.ui.toast(&format!("装备铺: {}", game::shop::reason_text(code)));
+                        self.ui.toast(format!("装备铺: {}", game::shop::reason_text(code)));
                     }
                 }
             }
@@ -1988,9 +1988,9 @@ impl App {
                 // 内部（买完立刻补满到新上限）。失败码 → 人话仍是 `shop::reason_text` 一处。
                 let name = game::shop::buff_def(id).map(|d| d.name).unwrap_or("补给");
                 match self.game.buy_buff(id) {
-                    Ok(()) => self.ui.toast(&format!("本局补给 · {name}")),
+                    Ok(()) => self.ui.toast(format!("本局补给 · {name}")),
                     Err(code) => {
-                        self.ui.toast(&format!("{name}: {}", game::shop::reason_text(code)));
+                        self.ui.toast(format!("{name}: {}", game::shop::reason_text(code)));
                     }
                 }
             }

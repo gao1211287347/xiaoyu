@@ -861,7 +861,7 @@ impl Gen {
                 if d > LANDMARK_RADIUS {
                     continue;
                 }
-                if best.map_or(true, |b| d < b.3) {
+                if best.is_none_or(|b| d < b.3) {
                     best = Some((landmark_name(k), lx, lz, d));
                 }
             }
@@ -1287,10 +1287,8 @@ impl Gen {
                 if r01(self.seed, x, z, 611) < 0.20 {
                     col[(h + 1) as usize] = Block::Moss; // 岸边芦苇
                 }
-            } else if p > 0.02 {
-                if r01(self.seed, x, z, 611) < 0.12 {
-                    col[(h + 1) as usize] = Block::Moss;
-                }
+            } else if p > 0.02 && r01(self.seed, x, z, 611) < 0.12 {
+                col[(h + 1) as usize] = Block::Moss;
             }
         }
 

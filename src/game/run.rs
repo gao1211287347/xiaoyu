@@ -144,6 +144,23 @@ pub fn bounty_tick(b: &mut Bounty, dt: f32) -> Option<bool> {
     None
 }
 
+/// **追赏**（纯函数）：悬赏达成后，按 `roll` 决定是否立刻给下一单。
+///
+/// - `chain` = 已经续过几次；**最多连 2 单**（第 3 单不再续，避免卡在悬赏里出不来）
+/// - 每续一单：需求 **×1.5**、奖励 **+50%+1**、时限 60 秒（比首单短，必须马上动手）
+/// - `roll < 0.45` 才会续（45%）
+pub fn bounty_follow_up(prev: &Bounty, chain: u8, roll: f32) -> Option<Bounty> {
+    if chain >= 2 || roll >= 0.45 {
+        return None;
+    }
+    Some(Bounty {
+        need: (prev.need as f32 * 1.5).ceil() as u32,
+        got: 0,
+        left: 60.0,
+        reward: prev.reward + prev.reward / 2 + 1,
+    })
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RunSummary {
     /// BOSS 是否已倒下
@@ -555,6 +572,7 @@ impl Game {
         } else {
             None
         };
+        self.bounty_chain = 0;
         self.banner = None;
         let need = self.run.seg_need;
         // 开场旁白：第 N 关一句（文案唯一源在 `game/dialogue.rs` 的 `STORY_OPENINGS`）。
@@ -735,13 +753,33 @@ impl Game {
         if b.got < b.need {
             b.got += 1;
         }
-        if b.got >= b.need {
-            let reward = b.reward;
-            self.bounty = None;
-            self.player.shards = self.player.shards.saturating_add(reward);
-            self.show_banner("悬赏达成", &format!("魂晶 +{reward}"));
-            self.log(format!("悬赏达成：魂晶 +{reward}"));
-            crate::input::sfx(2);
+        if b.got < b.need {
+            return;
+        }
+        let prev = *b;
+        self.bounty = None;
+        let reward = prev.reward;
+        self.player.shards = self.player.shards.saturating_add(reward);
+        crate::input::sfx(2);
+        // 追赏：达成后有 45% 概率立刻给下一单（最多连 2 单 → 单个悬赏事件最多拿 3 单的奖励）
+        let chain = self.bounty_chain;
+        match bounty_follow_up(&prev, chain, fastrand::f32()) {
+            Some(next) => {
+                self.bounty = Some(next);
+                self.bounty_chain = chain.saturating_add(1);
+                self.show_banner(
+                    "悬赏达成 · 追赏！",
+                    format!("+{reward} 魂晶 · 再杀 {} 只再给 {}", next.need, next.reward),
+                );
+                self.log(format!(
+                    "悬赏达成：魂晶 +{reward}（追赏 {}/{} 只 → +{}）",
+                    next.need, next.need, next.reward
+                ));
+            }
+            None => {
+                self.show_banner("悬赏达成", format!("魂晶 +{reward}"));
+                self.log(format!("悬赏达成：魂晶 +{reward}"));
+            }
         }
     }
 
@@ -1513,6 +1551,26 @@ mod bounty_tests {
         assert!(l1.left > 0.0, "计时必须从正数开始");
         // 0 关（脏输入）按第 1 关算
         assert_eq!(bounty_for(0).need, l1.need);
+    }
+
+    /// 追赏：45% 概率、最多连 2 单、需求 ×1.5、奖励 +50%+1、时限 60s
+    #[test]
+    fn bounty_follow_up_rules() {
+        let l1 = bounty_for(1); // need 18 / reward 4
+        let a = bounty_follow_up(&l1, 0, 0.0).expect("roll=0 必续");
+        assert_eq!(a.need, 27, "18 × 1.5 = 27");
+        assert_eq!(a.reward, 4 + 2 + 1, "奖励 +50%+1");
+        assert_eq!(a.left, 60.0, "追赏时限 60 秒");
+        assert_eq!((a.got, a.left), (0, 60.0));
+        // 再续一单：27 → 41（ceil）
+        let b = bounty_follow_up(&a, 1, 0.0).expect("第 2 单还能续");
+        assert_eq!(b.need, 41, "27 × 1.5 = 40.5 → 向上取整 41");
+        assert_eq!(b.reward, a.reward + a.reward / 2 + 1);
+        // 已经续过 2 次 → 再也不续（防止无限连）
+        assert!(bounty_follow_up(&b, 2, 0.0).is_none(), "连 2 单后停止");
+        // 概率门槛：45%
+        assert!(bounty_follow_up(&l1, 0, 0.44).is_some());
+        assert!(bounty_follow_up(&l1, 0, 0.45).is_none(), "0.45 及以上不续");
     }
 
     /// 推进：未满足不倒计时结束；达成/超时各只报一次

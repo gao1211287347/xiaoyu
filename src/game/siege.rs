@@ -319,7 +319,7 @@ impl Game {
         self.mode = GameMode::Siege;
         // 开局启动金（走 `add_gold`：猎人小屋的金币加成对这笔也生效，口径统一）
         self.add_gold(SIEGE_START_GOLD);
-        self.log(&format!(
+        self.log(format!(
             "守村开局：发放 {} 金币（够建两座塔）",
             SIEGE_START_GOLD
         ));

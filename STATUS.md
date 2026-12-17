@@ -1964,3 +1964,8 @@ ok 页面无 JS 错误
 07:30 lead（本机时钟）: 【定时任务已按用户要求暂停】`schedule-aa15cf60`「推进小雨世界内容批」→ `status=paused`（原 40 分钟一档，下一档本应 07:40）。
 **当前线上状态**：`build 1215-072009`，`FRESH 线上==本地==留痕`，386 passed，warning 0，live-smoke 9/9。
 **恢复方式**：让 lead 把该任务 `active=true` 即可（rrule 不用改，`DTSTART 05:00 + 每 40 分钟`）。
+19:50 lead（本机时钟）: 【定时已恢复 + 优化一遍（clippy 148→117、每帧少一次分配）】恢复 `schedule-aa15cf60`（active），并把 prompt 的基线数字更新到 **387 passed / warning 0 / build 1215-072009**（原来还写着 353 passed / warning 5 —— 已过时）。
+**优化（纯重构，行为不变）**：
+1. clippy 从 **148 条 → 117 条**（清掉 31 条低风险机械类）：同型 cast 11 处（`px(6.0) as i32`、`phase as i32`、`x.to_bits() as u32`…）、多余借用 9 处（`toast(&format!())` → `toast(format!())`、`show_banner/x.log` 同理）、`map_or(true,..)` → `is_none_or` 5 处、可塌缩 if 3 处、clamp 模式 3 处。
+2. **render2d 每帧一个 `Vec<(f32, Who)>` 实体排序表 → 改成 `Art::entity_buf` 复用**（RefCell 缓冲，每帧 clear 复用；`Who` 提到模块级 `DrawWho`）。每帧少一次堆分配。
+3. 验证：386 passed 不变、warning 0、渲染截图正常、verify 99/99、stress PASS。

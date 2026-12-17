@@ -1539,6 +1539,8 @@ pub struct Game {
     /// **限时悬赏**（本局内的随机事件；`None` = 本局没有）。
     /// 只统计击杀、不刷怪，所以不影响血量池与 par。
     pub bounty: Option<run::Bounty>,
+    /// 本局已经续过几次悬赏（追赏最多 2 次；每局重置）
+    pub bounty_chain: u8,
     /// **本机成绩榜**（会话内，不进存档）：每次通关往 `board::top_n` 里塞一条。
     /// 只读来源全在 `record_level_result` 那一处，UI 只负责画。
     pub board: Vec<board::BoardEntry>,
@@ -1702,6 +1704,7 @@ impl Game {
             skill_cast_n: 0,
             auto_go: None,
             bounty: None,
+            bounty_chain: 0,
             board: Vec::new(),
             monster_target: 22,
             atk_req: false,
@@ -2950,7 +2953,7 @@ impl Game {
             }
         }
         let y = self.world.surface_y(x, z);
-        let seed = self.next_id.wrapping_mul(2_654_435_761) ^ (x.to_bits() as u32);
+        let seed = self.next_id.wrapping_mul(2_654_435_761) ^ x.to_bits();
         self.next_id += 1;
         self.torches.push(Torch {
             pos: vec3(x, y, z),
