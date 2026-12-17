@@ -2061,3 +2061,7 @@ ok 页面无 JS 错误
 **取证**：`/root/preview/run_panel_next_btn2.png` → 三按钮一行「下一关 2 | 再来一局 | 继续逛逛」。
 **巡检**：FRESH；站点中位 **0.40s**（已恢复正常）；磁盘 37G / 内存 4.6G。
 **插曲**：门禁中途 Harness 重启打断（`STALE_LOCAL`），重启后先查 freshness 确认"本地已改未部署"，再重跑 gates → deploy → FRESH，没丢改动。
+06:30 lead（本机时钟）: 【大厅左栏补「成就 x/12 · 技能 x/12」build 1218-062753】wasm 3,163,561B（FRESH）/ **399 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**大厅打磨（小）**：左侧角色栏原本 6 行（攻击/生命/灵力/暴击/金币/魂晶），下面大片空白；把「成就 x/12」「技能 x/12」两个总进度补上（原来只有进角色面板/技能面板才看得到）。
+**取证**：截图 `/root/preview/lobby_stats_col.png` → 角色栏读到 `成就 0/12` / `技能 4/12`，不越界不重叠。
+**巡检**：FRESH；站点中位 **0.51s**（正常）；磁盘 37G / 内存 5.1G。

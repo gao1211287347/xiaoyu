@@ -228,6 +228,17 @@ pub(super) fn draw(ui: &mut Ui, g: &Game, lay: &LobbyLayout) -> LobbyHit {
         format!("暴击 {:.0}%", g.player.crit_chance(0.05) * 100.0),
         format!("金币 {}", g.player.gold),
         format!("魂晶 {}", g.player.shards),
+        // 左下两行：成长的两个总进度（原来只有进角色面板/技能面板才看得到）
+        format!(
+            "成就 {}/{}",
+            g.achievements.len(),
+            crate::game::Achievement::all().len()
+        ),
+        format!(
+            "技能 {}/{}",
+            g.skills.unlocked_count(),
+            crate::game::skills::SKILLS.len()
+        ),
     ];
     for (i, l) in lines.iter().enumerate() {
         ui.text(l, sx + 8.0 * s, sy + 38.0 * s + (bfs + 4.0) * i as f32, bfs, theme::paper_dim());
