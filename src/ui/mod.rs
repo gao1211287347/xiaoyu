@@ -2588,7 +2588,7 @@ impl Ui {
         let by = ay.max(sy + 34.0 * ps);
 
         // 成就
-        let ach = format!("成就 {}/8", g.achievements.len());
+        let ach = format!("成就 {}/{}", g.achievements.len(), crate::game::Achievement::all().len());
         self.text(&ach, x + 20.0 * ps, by, 10.0 * ps, theme::gold());
         let last = g
             .achievements

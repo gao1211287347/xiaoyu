@@ -924,7 +924,7 @@ fn decode_slot(s: &str) -> Option<SaveData> {
         weapon_lv,
         gear_lv,
         kills,
-        achievements_count: achievements_count.min(8),
+        achievements_count: achievements_count.min(crate::game::Achievement::all().len() as u32),
         playtime: playtime.max(0.0),
         updated_at: updated_at.max(0.0),
         lodes_mined,

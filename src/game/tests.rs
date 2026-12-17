@@ -1952,3 +1952,66 @@ mod skill_cast_window_tests {
         assert!(n >= 7, "刚放完应该几乎满窗，实际 {n}");
     }
 }
+
+#[cfg(test)]
+mod achievement_tests {
+    use super::super::*;
+
+    /// 定义表：12 个成就、标题/描述全不重复（加成就时要一起更新 `all()`）
+    #[test]
+    fn all_achievements_are_distinct() {
+        let all = Achievement::all();
+        assert_eq!(all.len(), 12, "成就表应为 12 条（8 原有 + 4 新）");
+        let mut titles: Vec<&str> = all.iter().map(|a| a.title()).collect();
+        titles.sort_unstable();
+        titles.dedup();
+        assert_eq!(titles.len(), all.len(), "成就标题有重复");
+        let mut descs: Vec<&str> = all.iter().map(|a| a.desc()).collect();
+        descs.sort_unstable();
+        descs.dedup();
+        assert_eq!(descs.len(), all.len(), "成就描述有重复");
+    }
+
+    /// 新增的四条都能从**已存档字段**触发（不改存档段）
+    #[test]
+    fn new_achievements_unlock_from_saved_fields() {
+        // 连杀 25：靠 combo_max
+        let mut g = Game::new(0x5EED_2026);
+        g.combo_max = 25;
+        g.tick_achievements();
+        assert!(g.achievements.contains(&Achievement::Combo25), "连杀 25 应解锁");
+
+        // 三星：stars 里有 3
+        let mut g = Game::new(0x5EED_2026);
+        g.stars[2] = 3;
+        g.tick_achievements();
+        assert!(g.achievements.contains(&Achievement::ThreeStar), "3 星应解锁");
+
+        // 魂晶 100
+        let mut g = Game::new(0x5EED_2026);
+        g.player.shards = 100;
+        g.tick_achievements();
+        assert!(g.achievements.contains(&Achievement::Shard100), "100 魂晶应解锁");
+
+        // 全关通行：8 关全 ≥1 星
+        let mut g = Game::new(0x5EED_2026);
+        g.stars = [1; crate::game::levels::LEVEL_COUNT];
+        g.tick_achievements();
+        assert!(g.achievements.contains(&Achievement::AllClear), "全通应解锁");
+    }
+
+    /// 没达标时不该误发（负例：连 24、星 2、魂晶 99、差一关）
+    #[test]
+    fn new_achievements_do_not_fire_early() {
+        let mut g = Game::new(0x5EED_2026);
+        g.combo_max = 24;
+        g.stars[0] = 2;
+        g.player.shards = 99;
+        g.stars[1] = 1;
+        g.tick_achievements();
+        assert!(!g.achievements.contains(&Achievement::Combo25));
+        assert!(!g.achievements.contains(&Achievement::ThreeStar));
+        assert!(!g.achievements.contains(&Achievement::Shard100));
+        assert!(!g.achievements.contains(&Achievement::AllClear));
+    }
+}

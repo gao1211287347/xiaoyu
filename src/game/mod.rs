@@ -548,10 +548,18 @@ pub enum Achievement {
     Rich,
     BossSlay,
     Explorer,
+    /// 单局最高连杀达到 25（用已存档的 `best_combo` 判定，不新增存档字段）
+    Combo25,
+    /// 任意一关拿到 3 星
+    ThreeStar,
+    /// 持有魂晶达到 100
+    Shard100,
+    /// 8 关全部通关（各 ≥1 星）
+    AllClear,
 }
 
 impl Achievement {
-    pub fn all() -> [Achievement; 8] {
+    pub fn all() -> [Achievement; 12] {
         [
             Achievement::FirstBlood,
             Achievement::Kill10,
@@ -561,6 +569,10 @@ impl Achievement {
             Achievement::Rich,
             Achievement::BossSlay,
             Achievement::Explorer,
+            Achievement::Combo25,
+            Achievement::ThreeStar,
+            Achievement::Shard100,
+            Achievement::AllClear,
         ]
     }
     pub fn title(self) -> &'static str {
@@ -573,6 +585,10 @@ impl Achievement {
             Achievement::Rich => "小富",
             Achievement::BossSlay => "弑神者",
             Achievement::Explorer => "远行者",
+            Achievement::Combo25 => "连杀如潮",
+            Achievement::ThreeStar => "三星通",
+            Achievement::Shard100 => "魂晶满仓",
+            Achievement::AllClear => "全关通行",
         }
     }
     pub fn desc(self) -> &'static str {
@@ -585,6 +601,10 @@ impl Achievement {
             Achievement::Rich => "累计持有 500 金币",
             Achievement::BossSlay => "击败深渊领主",
             Achievement::Explorer => "穿过传送门",
+            Achievement::Combo25 => "单局最高连杀达到 25",
+            Achievement::ThreeStar => "任意一关拿到 3 星",
+            Achievement::Shard100 => "持有魂晶达到 100",
+            Achievement::AllClear => "8 关全部通关（各 1 星以上）",
         }
     }
 }
@@ -2653,6 +2673,19 @@ impl Game {
         }
         if self.player.gold >= 500 {
             self.unlock(Achievement::Rich);
+        }
+        // 以下四条是 2026-12-17 加的：全部能从**已存档字段**重建，不新增存档段
+        if self.combo_max >= 25 || self.best_combo >= 25 {
+            self.unlock(Achievement::Combo25);
+        }
+        if self.stars.iter().any(|&s| s >= 3) {
+            self.unlock(Achievement::ThreeStar);
+        }
+        if self.player.shards >= 100 {
+            self.unlock(Achievement::Shard100);
+        }
+        if crate::game::levels::cleared_count(&self.stars) as usize >= crate::game::levels::LEVEL_COUNT {
+            self.unlock(Achievement::AllClear);
         }
     }
 
