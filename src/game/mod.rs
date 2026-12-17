@@ -559,6 +559,11 @@ pub enum Achievement {
 }
 
 impl Achievement {
+    /// 下一个还没拿到的成就（`None` = 全部达成）。纯函数，单测可喂。
+    pub fn next(unlocked: &[Achievement]) -> Option<Achievement> {
+        Self::all().into_iter().find(|a| !unlocked.contains(a))
+    }
+
     pub fn all() -> [Achievement; 12] {
         [
             Achievement::FirstBlood,

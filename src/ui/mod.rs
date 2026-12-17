@@ -2592,16 +2592,19 @@ impl Ui {
         }
         let by = ay.max(sy + 34.0 * ps);
 
-        // 成就
-        let ach = format!("成就 {}/{}", g.achievements.len(), crate::game::Achievement::all().len());
+        // 成就：左边进度，右边给**下一个还没拿到的**（名字 + 条件）
+        // —— 原来右边只显示"最后解锁的那一个"，对还没拿到的玩家等于没信息。
+        let all = crate::game::Achievement::all();
+        let ach = format!("成就 {}/{}", g.achievements.len(), all.len());
         self.text(&ach, x + 20.0 * ps, by, 10.0 * ps, theme::gold());
-        let last = g
-            .achievements
-            .last()
-            .map(|a| a.title())
-            .unwrap_or("—");
-        let tw4 = self.text_w(last, 9.0 * ps);
-        self.text(last, x + pw - 20.0 * ps - tw4, by, 9.0 * ps, theme::mint());
+        let next = crate::game::Achievement::next(&g.achievements);
+        let right = match next {
+            Some(a) => format!("下一个 {}：{}", a.title(), a.desc()),
+            None => "全部达成".to_string(),
+        };
+        let right = run::fit_text(self, &right, 9.0 * ps, pw - 20.0 * ps - 90.0 * ps);
+        let tw4 = self.text_w(&right, 9.0 * ps);
+        self.text(&right, x + pw - 20.0 * ps - tw4, by, 9.0 * ps, theme::mint());
 
         // 任务
         let (qt, qd) = g.quest_text();

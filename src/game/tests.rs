@@ -2063,3 +2063,18 @@ mod run_summary_stars_tests {
         assert_eq!(g.run_summary().stars, 2, "结算后应带出本局星级");
     }
 }
+
+#[cfg(test)]
+mod next_achievement_tests {
+    use super::super::*;
+
+    /// 下一个成就：按 `all()` 顺序找第一个没拿的；全拿完 → None
+    #[test]
+    fn next_achievement_walks_all_in_order() {
+        let all = Achievement::all();
+        assert_eq!(Achievement::next(&[]), Some(all[0]), "一个都没有时给第一个");
+        let got: Vec<Achievement> = all[..3].to_vec();
+        assert_eq!(Achievement::next(&got), Some(all[3]), "跳过已拿的");
+        assert_eq!(Achievement::next(&all), None, "全拿完 → None");
+    }
+}
