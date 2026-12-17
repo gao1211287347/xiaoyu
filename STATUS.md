@@ -2005,3 +2005,12 @@ ok 页面无 JS 错误
 - 2 条单测：区间与 roll 公式一致 + 品质单调；文案三态（空 / 有装备 / 越界货位退回「随机词条」）。
 **取证**：`XSJ_CLICK_AT="177,644@60;200,346@90;365,385@120"` → 大厅点武器强化 → 装备铺页签 → 点第 1 行购买键 → `[shop-ui] preview gear slot=0（不扣钱）`，该行显示「强度 6~9（现 空）」（稀有武器 lo=3×1.9=5.7 → 6，hi≈9.1 → 9）。截图 `/root/preview/shop_preview_detail.png`。
 **巡检**：FRESH；站点中位 **1.15s**（仍慢）；baidu TLS 1.08s 同样慢 → 仍是本机出网。注意用户 NEVER 让我用 `mod combat` 私有 → 改成 `pub mod combat`。
+23:15 lead（本机时钟）: 【结算面板显示「本局收获：金币 +N · 魂晶 +M」 build 1217-231544】wasm 3,161,404B（FRESH）/ **395 passed**（+2）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**为什么**：结算面板只有用时 / 击杀 / 连杀，玩家**不知道自己这一局赚了多少**（"打完这局值不值"没有数字）。
+**做法**：
+- `Game.run_gold0 / run_shards0`：`start_run` 时快照当前金币/魂晶；`run_summary()` 给 `gold_gain = gold.saturating_sub(run_gold0)`（花掉的不算成负数）。
+- `RunSummary/RunEnd/RunView` 各加 `gold_gain / shards_gain`；读档 `apply_save` 后把快照对齐当前值（否则未开局时 summary 会把整份存档算成"本局收获"）。
+- 通关面板「三行成绩」下加一行 **收获**（`金币 +N · 魂晶 +M`，薄荷色右对齐），`units` 同步 +13ps；阵亡结束卡（EndCard）也在纪录行下加一行 `收获 金币 +N · 魂晶 +M`，同理 `units` +13。
+**测试**：2 条——快照净值（+30/+4）；花超了夹 0；`start_run` 换局重新取快照。
+**取证**：`XSJ_RUN_PROBE=panel` 截图面板无重叠（probe 里数据是合成的所以显示 +0）。截图 `/root/preview/run_panel_gain.png`。
+**巡检**：FRESH；站点中位 **1.15s**（连续多档仍慢，本机出网问题，不变）。

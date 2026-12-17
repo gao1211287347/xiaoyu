@@ -1561,6 +1561,9 @@ pub struct Game {
     pub bounty: Option<run::Bounty>,
     /// 本局已经续过几次悬赏（追赏最多 2 次；每局重置）
     pub bounty_chain: u8,
+    /// 本局开始时的金币 / 魂晶快照（结算显示「本局收获」= 现在 − 快照）
+    pub run_gold0: u32,
+    pub run_shards0: u32,
     /// **本机成绩榜**（会话内，不进存档）：每次通关往 `board::top_n` 里塞一条。
     /// 只读来源全在 `record_level_result` 那一处，UI 只负责画。
     pub board: Vec<board::BoardEntry>,
@@ -1725,6 +1728,8 @@ impl Game {
             auto_go: None,
             bounty: None,
             bounty_chain: 0,
+            run_gold0: 0,
+            run_shards0: 0,
             board: Vec::new(),
             monster_target: 22,
             atk_req: false,
@@ -3921,6 +3926,9 @@ impl Game {
         self.playtime = d.playtime.max(0.0);
         // 个人最佳：与装备/背包同一条「**无条件覆盖**」语义 ——
         // 老档没有第 18 段 → 读出全 0 → 这里覆盖成"还没记录"，绝不沿用上一槽的纪录。
+        // 读档后把「本局收获」快照对齐到当前金币/魂晶（否则未开局时 summary 会报成 整份存档）
+        self.run_gold0 = self.player.gold;
+        self.run_shards0 = self.player.shards;
         self.best_combo = d.best_combo;
         self.best_run_t = if d.best_run_t.is_finite() && d.best_run_t > 0.0 {
             d.best_run_t

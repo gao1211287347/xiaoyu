@@ -171,6 +171,9 @@ pub struct RunSummary {
     /// 各段用时（超时兜底/被全局兜底跳过的段记 0）
     pub seg_times: [f32; 3],
     pub loot: Vec<String>,
+    /// 本局净得金币 / 魂晶（开局快照到现在；花掉的不算进去 —— 用 saturating_sub）
+    pub gold_gain: u32,
+    pub shards_gain: u32,
     /// BOSS 阶段耗时（含接近时间）
     pub boss_t: f32,
     // ---- 历史最佳（跨会话；0 = 还没记录 → 面板显示 "—"）----
@@ -251,6 +254,9 @@ pub struct RunEnd {
     pub new_time_rec: bool,
     /// 本局拿到的星级（0..=3；0 = 没通关。已按 max 写进存档第 21 段）
     pub stars: u8,
+    /// 本局净得金币 / 魂晶（结算卡显示用）
+    pub gold_gain: u32,
+    pub shards_gain: u32,
 }
 
 impl RunEnd {
@@ -490,6 +496,8 @@ impl Game {
             combo_max: self.combo_max,
             seg_times: self.run.seg_times,
             loot: self.run.loot.clone(),
+            gold_gain: self.player.gold.saturating_sub(self.run_gold0),
+            shards_gain: self.player.shards.saturating_sub(self.run_shards0),
             boss_t: self.run.boss_t,
             best_combo: self.best_combo,
             best_run_t: self.best_run_t,
@@ -548,6 +556,9 @@ impl Game {
     /// 祭坛给的复活次数 = 祭坛等级（0~3）。设施等级本身由 `Game::village` 持有，进存档。
     pub fn start_run(&mut self) {
         self.run = RunTrack::default();
+        // 本局收获的基线（结算显示「金币 +N / 魂晶 +M」= 现在 − 这个快照）
+        self.run_gold0 = self.player.gold;
+        self.run_shards0 = self.player.shards;
         // E5：**本局补给一局一清**（新的一局必须重新买 —— 否则上一局的战意会白送过来）
         self.clear_run_buffs();
         // 本局复活次数 = 祭坛等级（每局重置；跨局买到的等级不清）
@@ -644,6 +655,8 @@ impl Game {
             new_kills_rec: s.new_kills_rec,
             new_time_rec: s.new_time_rec,
             stars,
+            gold_gain: s.gold_gain,
+            shards_gain: s.shards_gain,
         });
         let ev = self.last_run_end.clone().unwrap_or_default();
         self.log(ev.line());

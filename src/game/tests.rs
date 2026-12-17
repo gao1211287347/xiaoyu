@@ -2015,3 +2015,36 @@ mod achievement_tests {
         assert!(!g.achievements.contains(&Achievement::AllClear));
     }
 }
+
+#[cfg(test)]
+mod run_gain_tests {
+    use super::super::*;
+
+    /// 本局收获 = 现在 − 开局快照；花掉的钱不会变成负数（saturating_sub）
+    #[test]
+    fn run_summary_reports_net_gain_from_snapshot() {
+        let mut g = Game::new(0x5EED_2026);
+        g.player.gold = 100;
+        g.player.shards = 20;
+        g.start_run();
+        g.player.gold += 30;
+        g.player.shards += 4;
+        let s = g.run_summary();
+        assert_eq!(s.gold_gain, 30, "金币净得应为 30");
+        assert_eq!(s.shards_gain, 4, "魂晶净得应为 4");
+        // 在局内花掉钱 → 低于快照，净得夹回 0（不显示负数）
+        g.player.gold = 50;
+        assert_eq!(g.run_summary().gold_gain, 0, "花掉超过收入时净得应为 0");
+    }
+
+    /// 新开一局会重新取快照（上一局的收益不算进下一局）
+    #[test]
+    fn start_run_refreshes_gain_snapshot() {
+        let mut g = Game::new(0x5EED_2026);
+        g.start_run();
+        g.player.gold += 77;
+        assert_eq!(g.run_summary().gold_gain, 77);
+        g.start_run(); // 新的一局
+        assert_eq!(g.run_summary().gold_gain, 0, "新局应从 0 开始计");
+    }
+}

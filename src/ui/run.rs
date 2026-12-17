@@ -35,6 +35,9 @@ pub struct RunView {
     pub seg_times: [f32; 3],
     /// 悬赏快照 `(已杀, 需要, 剩余秒)`；`None` = 本局没有悬赏
     pub bounty: Option<(u32, u32, f32)>,
+    /// 本局净得金币 / 魂晶
+    pub gold_gain: u32,
+    pub shards_gain: u32,
     // ---- 历史最佳（跨会话；0 = 还没记录）。全部来自 `run_summary()`，UI 不自己算 ----
     pub best_combo: u32,
     pub best_run_t: f32,
@@ -64,6 +67,8 @@ impl RunView {
             loot: s.loot_names,
             seg_times: sum.seg_times,
             bounty: g.bounty.map(|b| (b.got, b.need, b.left)),
+            gold_gain: sum.gold_gain,
+            shards_gain: sum.shards_gain,
             best_combo: sum.best_combo,
             best_run_t: sum.best_run_t,
             best_kills: sum.best_kills,
@@ -155,6 +160,9 @@ pub struct EndCard {
     pub run_t: f32,
     pub kills: u32,
     pub combo_max: u32,
+    /// 本局净得金币 / 魂晶
+    pub gold_gain: u32,
+    pub shards_gain: u32,
 }
 
 impl EndCard {
@@ -166,6 +174,8 @@ impl EndCard {
             run_t: ev.run_t,
             kills: ev.kills,
             combo_max: ev.combo_max,
+            gold_gain: ev.gold_gain,
+            shards_gain: ev.shards_gain,
         }
     }
 }
@@ -740,6 +750,7 @@ fn draw_panel(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
     let units = 38.0          // 标题 + 通关次数
         + 8.0                 // 分隔线
         + 13.0 * 3.0          // 用时 / 击杀 / 连杀 各一行
+        + 13.0                // 本局收获（金币 +N · 魂晶 +M）
         + 8.0                 // 分隔线
         + 16.0                // 各段用时
         + 8.0                 // 分隔线
@@ -819,6 +830,17 @@ fn draw_panel(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
         ptext(ui, &tag, x + pw - 12.0 * ps - tagw, ry, 9.0 * ps, tc);
     }
     cy += 13.0 * ps * 3.0;
+
+    // 本局收获：金币 / 魂晶净得（开局快照到现在，花掉的不算）
+    {
+        let kc = theme::paper_dim();
+        ptext(ui, "收获", x + 12.0 * ps, cy, 9.0 * ps, kc);
+        let gain = format!("金币 +{}  ·  魂晶 +{}", v.gold_gain, v.shards_gain);
+        let gain = fit_text(ui, &gain, 10.0 * ps, pw - 60.0 * ps);
+        let gw = pwid(ui, &gain, 10.0 * ps);
+        ptext(ui, &gain, x + pw - 12.0 * ps - gw, cy, 10.0 * ps, theme::mint());
+        cy += 13.0 * ps;
+    }
 
     // 三段各自用时（官方账 `Game::run_summary().seg_times`，见 `seg_time`）
     draw_line(x + 12.0 * ps, cy, x + pw - 12.0 * ps, cy, 1.0 * ps, theme::night_soft());
@@ -906,7 +928,7 @@ fn draw_end_card(ui: &mut Ui, hud: &mut RunHud) {
     let has_rec = !card.records.is_empty();
     let body_n = lines.len();
     // 高度（ps 单位）：标题 20 + 分隔 12 + 正文 13/行 + 纪录 14 + 提示 12 + 按钮 22 + 底 8
-    let units = 20.0 + 12.0 + 13.0 * body_n as f32 + if has_rec { 14.0 } else { 0.0 } + 12.0 + 22.0 + 8.0;
+    let units = 20.0 + 12.0 + 13.0 * body_n as f32 + if has_rec { 14.0 } else { 0.0 } + 13.0 + 12.0 + 22.0 + 8.0;
     let ph = (units * ps).min(sh - 24.0);
     let x = (sw - pw) * 0.5;
     // 纵向上半屏居中（避开顶部的段进度条与 0.24h 的横幅），并兜住横屏不要顶出屏幕
@@ -945,6 +967,14 @@ fn draw_end_card(ui: &mut Ui, hud: &mut RunHud) {
     if has_rec {
         let rec = fit_text(ui, &card.records, 9.0 * ps, pw - pad * 2.0);
         ptext(ui, &rec, x + pad, cy + 2.0 * ps, 9.0 * ps, theme::mint());
+    }
+
+    // 本局收获（金币 / 魂晶净得；破纪录那行下面）
+    {
+        let gy = cy + if has_rec { 14.0 * ps } else { 0.0 };
+        let g = format!("收获 金币 +{} · 魂晶 +{}", card.gold_gain, card.shards_gain);
+        let g = fit_text(ui, &g, 9.0 * ps, pw - pad * 2.0);
+        ptext(ui, &g, x + pad, gy + 2.0 * ps, 9.0 * ps, theme::mint());
     }
 
     // 「知道了」按钮（整张卡片点哪儿都能关，按钮是给玩家一个明确抓手）
@@ -1127,6 +1157,8 @@ mod tests {
             loot: Vec::new(),
             seg_times,
             bounty: None,
+            gold_gain: 0,
+            shards_gain: 0,
             best_combo: 0,
             best_run_t: 0.0,
             best_kills: 0,
