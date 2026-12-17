@@ -89,8 +89,8 @@ pub struct LobbyLayout {
     pub stats: (f32, f32, f32, f32),
     /// 右侧装备/背包摘要
     pub gear: (f32, f32, f32, f32),
-    /// 底部按钮：开始游戏 / 背包 / 强化 / 排行榜 / 逛逛
-    pub buttons: [(f32, f32, f32, f32); 5],
+    /// 底部按钮：开始 / 背包 / 武器强化 / 排行榜 / 技能 / 在村里逛逛（6 个）
+    pub buttons: [(f32, f32, f32, f32); 6],
 }
 
 pub fn layout(sw: f32, sh: f32, s: f32) -> LobbyLayout {
@@ -113,11 +113,11 @@ pub fn layout(sw: f32, sh: f32, s: f32) -> LobbyLayout {
     let stats = (x + pad, top, side_w, mid_h);
     let gear = (x + w - pad - side_w, top, side_w, mid_h);
 
-    // 五个按钮等宽排一行
-    let n = 5.0;
+    // 六个按钮等宽排一行（2026-12-17 加了「技能」—— 之前大厅开不了技能面板）
+    let n = 6.0;
     let gap = 8.0 * s;
     let bw = ((w - pad * 2.0 - gap * (n - 1.0)) / n).max(40.0);
-    let mut buttons = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 5];
+    let mut buttons = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 6];
     for (i, b) in buttons.iter_mut().enumerate() {
         *b = (x + pad + (bw + gap) * i as f32, btn_y, bw, btn_h);
     }
@@ -132,6 +132,8 @@ pub enum LobbyHit {
     Bag,
     Forge,
     Board,
+    /// 打开技能换装面板（2026-12-17：大厅之前开不了技能）
+    Skills,
     Roam,
 }
 
@@ -145,6 +147,7 @@ pub fn hit(lay: &LobbyLayout, p: (f32, f32)) -> LobbyHit {
                 1 => LobbyHit::Bag,
                 2 => LobbyHit::Forge,
                 3 => LobbyHit::Board,
+                4 => LobbyHit::Skills,
                 _ => LobbyHit::Roam,
             };
         }
@@ -294,8 +297,8 @@ pub(super) fn draw(ui: &mut Ui, g: &Game, lay: &LobbyLayout) -> LobbyHit {
     }
 
     // 底部按钮
-    let start_label = format!("开始 · 第{}关", g.current_level().id);
-    let labels = [start_label.as_str(), "背包", "武器强化", "排行榜", "在村里逛逛"];
+    // 6 个按钮等宽后每格约 54px（414 宽），只能写短标签；关卡号在进度行里已经有了
+    let labels = ["开始", "背包", "武器强化", "排行榜", "技能", "逛逛"];
     let mut hitv = LobbyHit::None;
     for (i, b) in lay.buttons.iter().enumerate() {
         let (bx, by, bw2, bh2) = *b;
@@ -307,8 +310,10 @@ pub(super) fn draw(ui: &mut Ui, g: &Game, lay: &LobbyLayout) -> LobbyHit {
         };
         widgets::pixel_frame(bx, by, bw2, bh2, fill, edge, 1.5 * s);
         let fs = (11.0 * s).max(11.0);
-        let lw = ui.text_w(labels[i], fs);
-        ui.text(labels[i], bx + (bw2 - lw) * 0.5, by + bh2 * 0.62, fs, theme::paper());
+        // 兜底：万一将来又写长标签，用 fit_text 截断（"在村里逛逛" 就曾撑出按钮边框）
+        let label = super::run::fit_text(ui, labels[i], fs, bw2 - 4.0);
+        let lw = ui.text_w(&label, fs);
+        ui.text(&label, bx + (bw2 - lw) * 0.5, by + bh2 * 0.62, fs, theme::paper());
     }
     // 命中：优先级 = 点到的第一个（未命中时返回 None）
     if let Some(p) = super::run::click_point() {
@@ -355,12 +360,12 @@ mod lobby_tests {
             // 左栏 / 人物 / 右栏 横向不重叠
             assert!(l.stats.0 + l.stats.2 <= l.portrait.0 + 1e-3, "左栏压到人物");
             assert!(l.portrait.0 + l.portrait.2 <= l.gear.0 + 1e-3, "人物压到右栏");
-            // 五个按钮互不重叠且都在面板内
-            for i in 0..5 {
+            // 六个按钮互不重叠且都在面板内
+            for i in 0..6 {
                 let b = l.buttons[i];
                 assert!(b.2 >= 40.0, "按钮太窄（{}）", b.2);
                 assert!(b.0 >= x - 1e-3 && b.0 + b.2 <= x + w + 1e-3, "按钮 {i} 越界");
-                for j in (i + 1)..5 {
+                for j in (i + 1)..6 {
                     let c = l.buttons[j];
                     assert!(b.0 + b.2 <= c.0 + 1e-3, "按钮 {i} 与 {j} 重叠");
                 }
@@ -379,6 +384,7 @@ mod lobby_tests {
             LobbyHit::Bag,
             LobbyHit::Forge,
             LobbyHit::Board,
+            LobbyHit::Skills,
             LobbyHit::Roam,
         ];
         for (i, b) in l.buttons.iter().enumerate() {

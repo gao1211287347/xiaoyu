@@ -1219,6 +1219,11 @@ impl Ui {
                     self.shop_panel.set_tab(0);
                     cmd = UiCmd::ToggleShop;
                 }
+                lobby::LobbyHit::Skills => {
+                    self.lobby = false;
+                    self.from_lobby = true;
+                    cmd = UiCmd::ToggleSkills;
+                }
                 lobby::LobbyHit::Roam => self.lobby = false,
                 lobby::LobbyHit::Board => {
                     self.board_open = true;
