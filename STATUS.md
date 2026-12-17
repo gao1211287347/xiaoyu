@@ -1969,3 +1969,8 @@ ok 页面无 JS 错误
 1. clippy 从 **148 条 → 117 条**（清掉 31 条低风险机械类）：同型 cast 11 处（`px(6.0) as i32`、`phase as i32`、`x.to_bits() as u32`…）、多余借用 9 处（`toast(&format!())` → `toast(format!())`、`show_banner/x.log` 同理）、`map_or(true,..)` → `is_none_or` 5 处、可塌缩 if 3 处、clamp 模式 3 处。
 2. **render2d 每帧一个 `Vec<(f32, Who)>` 实体排序表 → 改成 `Art::entity_buf` 复用**（RefCell 缓冲，每帧 clear 复用；`Who` 提到模块级 `DrawWho`）。每帧少一次堆分配。
 3. 验证：386 passed 不变、warning 0、渲染截图正常、verify 99/99、stress PASS。
+20:05 lead（本机时钟）: 【推进·悬赏「追赏」 build 1217-200239】wasm 3,159,338B（FRESH）/ **387 passed**（+1）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**内容**：悬赏达成后有 **45%** 概率立刻给下一单「追赏」：需求 **×1.5**、奖励 **+50%+1**、时限 **60 秒**（比首单短），**最多连 2 单**（防止无限连）。
+**纯函数** `bounty_follow_up(prev, chain, roll)` + 1 条单测：L1 18 → 27 → 41（ceil）、奖励 4→7→11、chain=2 不再续、0.44 续 / 0.45 不续。
+**接线**：`Game.bounty_chain: u8`（每局 `start_run` 归 0）；达成时先发奖励再掷追赏，横幅「悬赏达成 · 追赏！」带下一单的数字；HUD 那行直接跟着 `g.bounty` 走，不用改。
+**不变的部分**：追赏同样**不刷怪**（只统计击杀）→ 血量池 +0%，par 不受影响。
