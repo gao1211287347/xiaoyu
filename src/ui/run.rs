@@ -38,6 +38,9 @@ pub struct RunView {
     /// 本局净得金币 / 魂晶
     pub gold_gain: u32,
     pub shards_gain: u32,
+    /// 本局拿到的星级（0..=3）与该关 ★★★ 的目标用时（说明用）
+    pub stars: u8,
+    pub par_time: f32,
     // ---- 历史最佳（跨会话；0 = 还没记录）。全部来自 `run_summary()`，UI 不自己算 ----
     pub best_combo: u32,
     pub best_run_t: f32,
@@ -69,6 +72,8 @@ impl RunView {
             bounty: g.bounty.map(|b| (b.got, b.need, b.left)),
             gold_gain: sum.gold_gain,
             shards_gain: sum.shards_gain,
+            stars: sum.stars,
+            par_time: g.current_level().par_time,
             best_combo: sum.best_combo,
             best_run_t: sum.best_run_t,
             best_kills: sum.best_kills,
@@ -749,7 +754,7 @@ fn draw_panel(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
     // 顺便把行距压到 13（原汇总块 26 → 39，面板总高只涨 7ps，896 高竖屏毫无压力）。
     let units = 38.0          // 标题 + 通关次数
         + 8.0                 // 分隔线
-        + 13.0 * 3.0          // 用时 / 击杀 / 连杀 各一行
+        + 13.0 * 4.0          // 用时 / 击杀 / 连杀 / 星级 各一行
         + 13.0                // 本局收获（金币 +N · 魂晶 +M）
         + 8.0                 // 分隔线
         + 16.0                // 各段用时
@@ -795,7 +800,7 @@ fn draw_panel(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
 
     // 三行：本局成绩 + **历史最佳**（审计结论：没有对比，玩家不知道自己打得好不好）
     // 刷新纪录的那一行整行换色 + 右侧挂「· 新纪录」；首次通关单独写「首次通关」。
-    let rows: [(&str, String, String, bool); 3] = [
+    let rows: [(&str, String, String, bool); 4] = [
         (
             "用时",
             clock(v.run_t),
@@ -814,6 +819,16 @@ fn draw_panel(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
             best_num_tag(v.best_combo, v.new_combo_rec),
             v.new_combo_rec,
         ),
+        (
+            "星级",
+            format!(
+                "{}{}",
+                "*".repeat(v.stars.min(3) as usize),
+                "-".repeat(3 - v.stars.min(3) as usize)
+            ),
+            format!("3星 用时<={:.0}s · 2星 血>=70%", v.par_time),
+            v.stars >= 3,
+        ),
     ];
     for (i, (k, val, tag, rec)) in rows.iter().enumerate() {
         let ry = cy + 13.0 * ps * i as f32;
@@ -829,7 +844,7 @@ fn draw_panel(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
         let tc = if *rec { theme::gold() } else { theme::paper_dim() };
         ptext(ui, &tag, x + pw - 12.0 * ps - tagw, ry, 9.0 * ps, tc);
     }
-    cy += 13.0 * ps * 3.0;
+    cy += 13.0 * ps * 4.0;
 
     // 本局收获：金币 / 魂晶净得（开局快照到现在，花掉的不算）
     {
@@ -1096,6 +1111,8 @@ fn probe_patch(v: &mut RunView, mode: &str) {
     v.run_t = 201.0;
     v.kills = 58;
     v.combo_max = 9;
+    v.stars = 2;                 // 截图取证：2 星（★ 通关 + ★★ 血量 ≥70%）
+    v.par_time = 90.0;
     // 故意与 UI 本地记账（62/74/65）**不一致**：第 3 段官方账是 0（被跳过/没进过），
     // 面板必须显示「3关 —」。这一条就是"④ 面板读的是 run_summary().seg_times"的可视证据。
     v.seg_times = [62.0, 74.0, 0.0];
@@ -1159,6 +1176,8 @@ mod tests {
             bounty: None,
             gold_gain: 0,
             shards_gain: 0,
+            stars: 0,
+            par_time: 90.0,
             best_combo: 0,
             best_run_t: 0.0,
             best_kills: 0,

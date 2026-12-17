@@ -2014,3 +2014,12 @@ ok 页面无 JS 错误
 **测试**：2 条——快照净值（+30/+4）；花超了夹 0；`start_run` 换局重新取快照。
 **取证**：`XSJ_RUN_PROBE=panel` 截图面板无重叠（probe 里数据是合成的所以显示 +0）。截图 `/root/preview/run_panel_gain.png`。
 **巡检**：FRESH；站点中位 **1.15s**（连续多档仍慢，本机出网问题，不变）。
+23:55 lead（本机时钟）: 【结算面板显示「本局星级 + 拿星条件」 build 1217-235551】wasm 3,162,293B（FRESH）/ **396 passed**（+1）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**发现的可见性缺口**：`RunEnd.stars` 早就有，但**通关结算面板从没显示过星级**（只在 log 里打一行 "第 N 关 ★★"），玩家也不知道星怎么拿（`2★ = 血量≥70% / 3★ = 用时≤par`）—— `levels_panel` 里只有 `杀 47/60/73`。
+**做法**：
+- `RunSummary` 加 `stars`（= `run.level_stars`）；`RunView` 加 `stars` + `par_time`（= `current_level().par_time`）。
+- 结算面板「三行成绩」扩成 **四行**：`星级 **-` + 右侧条件 `3星 用时<=90s · 2星 血>=70%`；3 星时整行金色高亮；`units` 与 `cy` 同步 13ps×4。
+- **踩坑**：第一版用了 `★` `≤` `≥`，截图发现字体里没这三个字形（变成空白：`3 用时 90s · 2 血 70%`）→ 改用 ASCII `<=` `>=` + 「星」字（与 `levels_panel` 用 `*` 躲豆腐块同一招）。
+- probe（`XSJ_RUN_PROBE=panel`）里补了 `v.stars=2; v.par_time=90.0` 以便截图看星级行。
+**取证**：`/root/preview/run_panel_stars_zoom2.png` → `星级 **-` / `3星 用时<=90s · 2星 血>=70%`。
+**巡检**：FRESH；站点中位 **1.14s**（仍慢，本机出网）。

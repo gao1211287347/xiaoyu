@@ -2048,3 +2048,18 @@ mod run_gain_tests {
         assert_eq!(g.run_summary().gold_gain, 0, "新局应从 0 开始计");
     }
 }
+
+#[cfg(test)]
+mod run_summary_stars_tests {
+    use super::super::*;
+
+    /// 本局星级要能从 `run_summary()` 读到（结算面板的星级行读它）
+    #[test]
+    fn run_summary_exposes_run_stars() {
+        let mut g = Game::new(0x5EED_2026);
+        g.start_run();
+        assert_eq!(g.run_summary().stars, 0, "开局还没结算 → 0 星");
+        g.run.level_stars = 2;
+        assert_eq!(g.run_summary().stars, 2, "结算后应带出本局星级");
+    }
+}

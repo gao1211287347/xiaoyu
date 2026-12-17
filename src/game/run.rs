@@ -174,6 +174,8 @@ pub struct RunSummary {
     /// 本局净得金币 / 魂晶（开局快照到现在；花掉的不算进去 —— 用 saturating_sub）
     pub gold_gain: u32,
     pub shards_gain: u32,
+    /// 本局拿到的星级（0..=3；未通关 = 0）
+    pub stars: u8,
     /// BOSS 阶段耗时（含接近时间）
     pub boss_t: f32,
     // ---- 历史最佳（跨会话；0 = 还没记录 → 面板显示 "—"）----
@@ -507,6 +509,7 @@ impl Game {
             new_time_rec: self.run.new_time_rec,
             new_kills_rec: self.run.new_kills_rec,
             first_clear: self.run.first_clear,
+            stars: self.run.level_stars,
         }
     }
 
