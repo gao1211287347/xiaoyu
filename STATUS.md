@@ -2023,3 +2023,9 @@ ok 页面无 JS 错误
 - probe（`XSJ_RUN_PROBE=panel`）里补了 `v.stars=2; v.par_time=90.0` 以便截图看星级行。
 **取证**：`/root/preview/run_panel_stars_zoom2.png` → `星级 **-` / `3星 用时<=90s · 2星 血>=70%`。
 **巡检**：FRESH；站点中位 **1.14s**（仍慢，本机出网）。
+00:20 lead（本机时钟）: 【3星目标进局内 & 选关可见 build 1218-001849】wasm 3,162,512B（FRESH）/ **396 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**接上一档**：结算面板已经告诉玩家"3星 用时<=90s"，但**打的时候看不到目标**（只有裸计时）。这一档让它全程可见：
+1. **跑条右侧**：原来只有 `0:07`，现在 **`0:07 / 1:30 3星`**；没超时用薄荷色，超了变灰（追三星一眼知道还来不来得及）。
+2. **选关面板行尾**：`杀 47/60/73` → **`杀 47/60/73 · 3星90s`**（玩家挑关时就知道目标）。
+**取证**：`/root/preview/run_bar_par.png`（跑条）、`/root/preview/levels_panel_tail.png`（选关；用 `XSJ_CLICK_AT="364,206@90"` 点开 HUD 的关卡按钮，坐标按 `levels_button_rect` 算出）。
+**巡检**：FRESH；站点中位 **1.12s**（连续多档仍慢，本机出网）。

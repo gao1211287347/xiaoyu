@@ -693,9 +693,12 @@ fn draw_bar(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
     let prog = format!("{}/{}", v.seg_kill, v.seg_need.max(v.seg_kill));
     let pw = pwid(ui, &prog, 11.0 * ps);
     ptext(ui, &prog, x + w * 0.5 - pw * 0.5, y + 12.0 * ps, 11.0 * ps, theme::paper());
-    let t = clock(v.run_t);
+    // 跑条右侧：已用时 / 3★ 目标（超时变色 —— 追三星的玩家一眼知道还来不来得及）
+    let t = format!("{} / {} {}", clock(v.run_t), clock(v.par_time), "3星");
     let tw = pwid(ui, &t, 11.0 * ps);
-    ptext(ui, &t, x + w - tw - 10.0 * ps, y + 12.0 * ps, 11.0 * ps, theme::paper_dim());
+    let on_pace = v.run_t <= v.par_time;
+    let tc = if on_pace { theme::mint() } else { theme::paper_dim() };
+    ptext(ui, &t, x + w - tw - 10.0 * ps, y + 12.0 * ps, 11.0 * ps, tc);
 
     let r = if v.seg_need > 0 {
         v.seg_kill as f32 / v.seg_need as f32

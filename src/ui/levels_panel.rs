@@ -432,7 +432,10 @@ pub fn draw(ui: &mut Ui, hud: &LevelsHud, g: &Game, lay: &LevelsLayout) {
             // 原先只写裸数字，玩家根本不知道那三个数是什么（2026-12-13 截图看出来的）。
             let tail = match st {
                 RowState::Locked => "需上一关 *".to_string(),
-                _ => format!("杀 {}/{}/{}", def.kills[0], def.kills[1], def.kills[2]),
+                _ => format!(
+                    "杀 {}/{}/{} · 3星{:.0}s",
+                    def.kills[0], def.kills[1], def.kills[2], def.par_time
+                ),
             };
             let tw = pwid(ui, &tail, 9.0 * ps);
             ptext(
