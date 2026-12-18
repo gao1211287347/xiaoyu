@@ -570,6 +570,15 @@ pub enum Achievement {
     Shard100,
     /// 8 关全部通关（各 ≥1 星）
     AllClear,
+    // ---- 2026-12-20 追加 4 条（仍从已存档字段判定）----
+    /// 累计击败 200 只
+    Kill200,
+    /// 单局最高连杀达到 50
+    Combo50,
+    /// 通关 5 次
+    Runs5,
+    /// 持有 2000 金币
+    Gold2000,
 }
 
 impl Achievement {
@@ -578,7 +587,7 @@ impl Achievement {
         Self::all().into_iter().find(|a| !unlocked.contains(a))
     }
 
-    pub fn all() -> [Achievement; 12] {
+    pub fn all() -> [Achievement; 16] {
         [
             Achievement::FirstBlood,
             Achievement::Kill10,
@@ -592,6 +601,10 @@ impl Achievement {
             Achievement::ThreeStar,
             Achievement::Shard100,
             Achievement::AllClear,
+            Achievement::Kill200,
+            Achievement::Combo50,
+            Achievement::Runs5,
+            Achievement::Gold2000,
         ]
     }
     pub fn title(self) -> &'static str {
@@ -608,6 +621,10 @@ impl Achievement {
             Achievement::ThreeStar => "三星通",
             Achievement::Shard100 => "魂晶满仓",
             Achievement::AllClear => "全关通行",
+            Achievement::Kill200 => "屠场",
+            Achievement::Combo50 => "连杀成灾",
+            Achievement::Runs5 => "常胜",
+            Achievement::Gold2000 => "富甲一方",
         }
     }
     pub fn desc(self) -> &'static str {
@@ -624,6 +641,10 @@ impl Achievement {
             Achievement::ThreeStar => "任意一关拿到 3 星",
             Achievement::Shard100 => "持有魂晶达到 100",
             Achievement::AllClear => "8 关全部通关（各 1 星以上）",
+            Achievement::Kill200 => "累计击败 200 只",
+            Achievement::Combo50 => "单局最高连杀达到 50",
+            Achievement::Runs5 => "通关 5 次",
+            Achievement::Gold2000 => "持有金币达到 2000",
         }
     }
 }
@@ -2743,6 +2764,19 @@ impl Game {
         }
         if crate::game::levels::cleared_count(&self.stars) as usize >= crate::game::levels::LEVEL_COUNT {
             self.unlock(Achievement::AllClear);
+        }
+        // ---- 2026-12-20 追加的 4 条（同样只读已存档字段）----
+        if self.kills >= 200 {
+            self.unlock(Achievement::Kill200);
+        }
+        if self.combo_max >= 50 || self.best_combo >= 50 {
+            self.unlock(Achievement::Combo50);
+        }
+        if self.runs_cleared >= 5 {
+            self.unlock(Achievement::Runs5);
+        }
+        if self.player.gold >= 2000 {
+            self.unlock(Achievement::Gold2000);
         }
     }
 

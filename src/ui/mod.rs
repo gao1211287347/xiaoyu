@@ -2643,8 +2643,10 @@ impl Ui {
         // 成就一览（2 列 × 6 行，小字）：拿到了 = 金色，没拿到 = 灰。
         // 面板下半截原来一直空着（2026-12-18 补的）；越到面板底就停，绝不顶出边框。
         {
-            let rows_n = all.len().div_ceil(2);
-            let col_w = (pw - 40.0 * ps) / 2.0;
+            // 3 列（16 条 → 6 行）；2 列会变 8 行撞到面板底被 break 截断
+            let cols_n = 3usize;
+            let rows_n = all.len().div_ceil(cols_n);
+            let col_w = (pw - 40.0 * ps) / cols_n as f32;
             let ly0 = by + 30.0 * ps + 16.0 * ps;
             let bottom = y + ph - 24.0 * ps;
             for (i, a) in all.iter().enumerate() {

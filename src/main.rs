@@ -2652,8 +2652,9 @@ async fn main() {
                 println!("[sim-clear] frame60 phase={} kills={}", app.game.run_state().phase, app.game.kills);
             }
             if fr % 30 == 0 {
-                println!("[sim-clear] fr={} phase={} run_t={:.2} dead={}", fr,
-                    app.game.run_state().phase, app.game.run_state().run_t, app.game.player.dead);
+                let rs = app.game.run_state();
+                println!("[sim-clear] fr={} phase={} run_t={:.2} dead={} lv={} seg_need={}", fr,
+                    rs.phase, rs.run_t, app.game.player.dead, app.game.level, rs.seg_need);
             }
         }
         // 输入层帧号：`click_point()` 的帧内粘性 + 原生注入探针的帧号比对都读它

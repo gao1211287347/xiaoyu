@@ -1961,7 +1961,7 @@ mod achievement_tests {
     #[test]
     fn all_achievements_are_distinct() {
         let all = Achievement::all();
-        assert_eq!(all.len(), 12, "成就表应为 12 条（8 原有 + 4 新）");
+        assert_eq!(all.len(), 16, "成就表应为 16 条（12 + 4 新：Kill200/Combo50/Runs5/Gold2000）");
         let mut titles: Vec<&str> = all.iter().map(|a| a.title()).collect();
         titles.sort_unstable();
         titles.dedup();
@@ -2231,5 +2231,32 @@ mod skill_dmg_affix_tests {
         // 存档码接在 DmgTaken(11) 后面
         assert_eq!(affix_kind_index(AffixKind::SkillDmg), 12);
         assert_eq!(affix_kind_from_index(12), AffixKind::SkillDmg);
+    }
+}
+
+#[cfg(test)]
+mod newest_achievement_tests {
+    use super::super::*;
+
+    /// 2026-12-20 追加的 4 条：都能从已存档字段触发，没达标不误发
+    #[test]
+    fn newest_achievements_unlock_and_do_not_fire_early() {
+        let mut g = Game::new(0x5EED_2026);
+        g.tick_achievements();
+        for a in [Achievement::Kill200, Achievement::Combo50, Achievement::Runs5, Achievement::Gold2000] {
+            assert!(!g.achievements.contains(&a), "刚开局不该有 {:?}", a.title());
+        }
+        g.kills = 200;
+        g.tick_achievements();
+        assert!(g.achievements.contains(&Achievement::Kill200));
+        g.combo_max = 50;
+        g.tick_achievements();
+        assert!(g.achievements.contains(&Achievement::Combo50));
+        g.runs_cleared = 5;
+        g.tick_achievements();
+        assert!(g.achievements.contains(&Achievement::Runs5));
+        g.player.gold = 2000;
+        g.tick_achievements();
+        assert!(g.achievements.contains(&Achievement::Gold2000));
     }
 }

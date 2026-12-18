@@ -2154,3 +2154,10 @@ ok 页面无 JS 错误
 - `save.rs` 镜像 `AFFIX_KIND_COUNT` 12→13（不加会红 `equipment_survives_roundtrip`）。
 **测试**：无词条=职业倍率；一条 +30% → ×1.30；三条 0.90 → 封顶 ×1.60 且文案带「技能伤害 +60%」；索引 12 ↔ 反查。
 **巡检**：FRESH；站点中位 **0.48s**；磁盘 32G（93%）/ 内存 6.4G。
+07:56 lead（本机时钟）: 【成就 12→16 + 角色面板成就一览改 3 列 build 1219-075529】wasm 3,166,325B（FRESH）/ **406 passed**（+1）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**内容**：新增 4 条成就（**仍只从已存档字段判定**，不加存档段，追加在 `all()` 末尾 → 老档前缀语义不变）：
+- `Kill200` 屠场（累计击败 200 只）· `Combo50` 连杀成灾（单局最高连杀 50）· `Runs5` 常胜（通关 5 次）· `Gold2000` 富甲一方（持有 2000 金币）
+**配套**：角色面板「成就一览」从 2 列改 **3 列**（16 条 = 6 行；2 列会变 8 行、底部 `break` 会截掉）。
+**测试**：`newest_achievements_unlock_and_do_not_fire_early`（刚开局都不该有 → 设字段后逐条解锁）；`all_achievements_are_distinct` 改成 16。
+**取证**：`/root/preview/stats_ach_16.png` → `成就 0/16` + 3 列 16 个标题（col3: 屠场 / 连杀成灾 / 常胜 / 富甲一方）。
+**巡检**：FRESH；站点中位 **0.41s**；磁盘 32G（93%）/ 内存 6.5G。
