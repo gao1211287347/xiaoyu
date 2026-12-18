@@ -29,7 +29,7 @@ use super::{Ui, UiCmd};
 use crate::game::{dialogue, levels, Game};
 
 /// 面板行数 = 8 关（UI 侧常量；`levels::LEVELS.len()` 变了这里也要改，单测会红）
-pub const ROWS: usize = 8;
+pub const ROWS: usize = crate::game::levels::LEVEL_COUNT;
 /// 底边永久留空（技能栏顶边在 sh-39，面板底绝不越过 sh-47 —— 与其它面板同一口径）
 const BOTTOM_RESERVE: f32 = 47.0;
 const TOP_MIN: f32 = 26.0;
@@ -64,7 +64,7 @@ pub enum RowState {
 /// 判据只有一条：**上一关至少 1 星**才解锁（第 1 关恒开），
 /// 与 `levels::unlocked_level` 同源 —— 但这里单独写一遍是为了 UI 逐行显示，
 /// 单测会断言两者对同一份星级表给出**同一组**可打关。
-pub fn row_state(stars: &[u8; 8], lv: u8) -> RowState {
+pub fn row_state(stars: &[u8; crate::game::levels::LEVEL_COUNT], lv: u8) -> RowState {
     if lv == 0 || lv as usize > ROWS {
         return RowState::Locked;
     }
@@ -86,7 +86,7 @@ pub fn row_state(stars: &[u8; 8], lv: u8) -> RowState {
 ///   · **同一个**已选中的可打关再点 → 开打：`(Some(lv), Some(lv))`
 ///   · 点了另一关 → 改选中，不开打：`(Some(其它), None)`
 ///   · 未解锁的关 → **永远只选中**，`pick` 恒为 `None`（`row_state` 判定不放松）
-pub fn click_row(sel: Option<u8>, stars: &[u8; 8], lv: u8) -> (Option<u8>, Option<u8>) {
+pub fn click_row(sel: Option<u8>, stars: &[u8; crate::game::levels::LEVEL_COUNT], lv: u8) -> (Option<u8>, Option<u8>) {
     if lv == 0 || lv as usize > ROWS {
         return (sel, None);
     }
@@ -303,7 +303,7 @@ impl LevelsHud {
 
     /// 处理点击：第一下 = 选中（未解锁的也能选中），同一个已选中的可打关第二下 = 发
     /// `PickLevel`；未解锁的关**永远不发指令**。
-    pub fn input(&mut self, lay: &LevelsLayout, stars: &[u8; 8], cmd: &mut UiCmd) {
+    pub fn input(&mut self, lay: &LevelsLayout, stars: &[u8; crate::game::levels::LEVEL_COUNT], cmd: &mut UiCmd) {
         if !self.open {
             return;
         }
@@ -492,7 +492,9 @@ pub fn draw(ui: &mut Ui, hud: &LevelsHud, g: &Game, lay: &LevelsLayout) {
     }
 
     let sum: u32 = g.stars.iter().map(|v| *v as u32).sum();
-    let foot = format!("共 *{}/24 · 下一关 {}", sum.min(24), g.next_level());
+    // 满星 = 关数 × 单关最高星（别再写死 24 —— 加关时这里跟着 LEVEL_COUNT 走）
+    let max_stars = (crate::game::levels::LEVEL_COUNT as u32) * (crate::game::levels::STAR_MAX as u32);
+    let foot = format!("共 *{}/{} · 下一关 {}", sum.min(max_stars), max_stars, g.next_level());
     ptext(ui, &foot, x + 10.0 * ps, y + h - 8.0 * ps, 9.0 * ps, theme::paper_dim());
 }
 
@@ -500,9 +502,9 @@ pub fn draw(ui: &mut Ui, hud: &LevelsHud, g: &Game, lay: &LevelsLayout) {
 mod levels_panel_tests {
     use super::*;
 
-    fn stars(s: &str) -> [u8; 8] {
-        let mut out = [0u8; 8];
-        for (i, ch) in s.bytes().take(8).enumerate() {
+    fn stars(s: &str) -> [u8; crate::game::levels::LEVEL_COUNT] {
+        let mut out = [0u8; crate::game::levels::LEVEL_COUNT];
+        for (i, ch) in s.bytes().take(crate::game::levels::LEVEL_COUNT).enumerate() {
             out[i] = ch.saturating_sub(b'0').min(3);
         }
         out

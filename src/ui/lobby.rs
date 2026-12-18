@@ -32,10 +32,11 @@ fn hint_text(is_touch: bool) -> &'static str {
 /// 大厅的进度摘要（**纯函数**，单测可喂）：
 /// `"已通 3/8 关 · 总星 7 · 下一关「黄沙荒径」"`；全通时给 `"8 关全通 · 总星 24"`。
 fn progress_text(cleared: u8, total_stars: u8, next_id: u8, next_name: &'static str) -> String {
-    if cleared >= crate::game::levels::LEVEL_COUNT as u8 {
+    let lc = crate::game::levels::LEVEL_COUNT;
+    if cleared >= lc as u8 {
         format!("{cleared} 关全通 · 总星 {total_stars}")
     } else {
-        format!("已通 {cleared}/8 关 · 总星 {total_stars} · 下一关「{next_name}」(第 {next_id} 关)")
+        format!("已通 {cleared}/{lc} 关 · 总星 {total_stars} · 下一关「{next_name}」(第 {next_id} 关)")
     }
 }
 
@@ -417,7 +418,7 @@ pub struct BoardLayout {
     /// 两个页签按钮：(本机, 全区)
     pub tabs: [(f32, f32, f32, f32); 2],
     /// 全区页签里的 8 个关卡切换按钮（第 i 个 = 第 i+1 关）
-    pub levels: [(f32, f32, f32, f32); 8],
+    pub levels: [(f32, f32, f32, f32); crate::game::levels::LEVEL_COUNT],
     /// 表头（"第 N 关 · 全区 X 条"）的 y —— **单独一行**，不许与关卡按钮重叠
     pub header_top: f32,
     /// 列表起点（表头下面）
@@ -449,8 +450,9 @@ pub fn board_layout(sw: f32, sh: f32, s: f32) -> BoardLayout {
     let lh = (20.0 * s).max(18.0);
     let gap = 4.0 * s;
     let avail = (close.0 - 6.0 * s) - (x + 12.0 * s);   // 横向可用的宽度（到关闭按钮左侧）
-    let lw = ((avail - gap * 7.0) / 8.0).max(22.0);
-    let mut levels = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 8];
+    let n_lv = crate::game::levels::LEVEL_COUNT as f32;
+    let lw = ((avail - gap * (n_lv - 1.0)) / n_lv).max(22.0);
+    let mut levels = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); crate::game::levels::LEVEL_COUNT];
     for (i, sl) in levels.iter_mut().enumerate() {
         *sl = (x + 12.0 * s + (lw + gap) * i as f32, ly, lw, lh);
     }

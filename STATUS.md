@@ -2075,3 +2075,8 @@ ok 页面无 JS 错误
 **教训**：UI 布局改动（按钮数 5→6）要顺手扫一遍 e2e/探针里写死的坐标 —— 这次是靠 e2e 自己发现的。
 08:10 lead（本机时钟）: 【定时已按用户要求暂停】`schedule-aa15cf60`「推进小雨世界内容批」→ `status=paused`（原下一档 08:20）。
 **当时线上**：`build 1218-062753`，FRESH，399 passed，warning 0，e2e PASS。恢复方式：把该任务 active=true 即可（rrule 不变：每 40 分钟）。
+19:58 lead（本机时钟）: 【去硬编码：8 关 / 24 星 改成 LEVEL_COUNT 派生 build 1218-195809】wasm 3,163,625B（FRESH）/ **399 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**为什么**：之前评估「第 9 关」时发现 UI 里一堆写死的 8 / 24（`[u8; 8]`、`已通 x/8 关`、`共 *x/24`、`pub levels: [...; 8]`、`ROWS = 8`）—— 真要加关会漏改。这一档先把它们统一成 `levels::LEVEL_COUNT` 派生（**行为不变**）。
+**改动**：`ui/levels_panel.rs` 的 `row_state/click_row/input` 签名 `&[u8; 8]` → `&[u8; LEVEL_COUNT]`、`ROWS` → `LEVEL_COUNT`、页脚 `共 *x/24` → `LEVEL_COUNT × STAR_MAX`；`ui/lobby.rs` 的 `progress_text` 用 `LEVEL_COUNT`、`BoardLayout.levels` 与 `lobby::layout` 的 8 格 → `LEVEL_COUNT`、`lw` 按 `n_lv` 分。
+**没改的**：剧情/成就里那句「8 关全部通关」「打通第 8 关」是**叙事文本**（不是计数），保持原样。
+**巡检**：FRESH；站点中位 **0.75s**；磁盘 36G（93%）/ 内存 3.0G。
