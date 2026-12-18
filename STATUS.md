@@ -2116,3 +2116,18 @@ ok 页面无 JS 错误
 - **`save.rs` 的镜像 `AFFIX_KIND_COUNT` 11→12**（不改的话存档往返测试会红 —— 确实红了：`equipment_survives_roundtrip`）。
 **测试 2 条**：汇总/封顶/文案/索引=11；真打一下：有 45% 减伤掉血 ≤0.66×、无减伤 ≥0.85×（随机区间不重叠）。
 **巡检**：FRESH；站点中位 **0.61s**；磁盘 35G（93%）/ 内存 4.2G。
+03:20 lead（本机时钟）: 【重大发现并修：通关后「一局结算」面板从来没被画出来（大厅当帧盖上来）build 1219-031318】wasm 3,165,435B（FRESH）/ **404 passed**（+1）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**怎么发现的**：审计 `maybe_return_to_lobby` 时怀疑「`1..=4 → 0/5` 都自动回大厅」→ 大厅那一帧 `if self.lobby {…return}` 提前返回 → `run_hud_update` 根本不跑 → 结算面板没法画。
+**实证**（新探针 `XSJ_SIM_CLEAR=1` + `Game::debug_force_clear()`：第 60 帧把关底 BOSS 打死，模拟真实通关）：
+```
+[sim-clear] frame60 phase=5
+[state] frame=60 lobby=true   ← 通关当帧 lobby 就变 true（结算面板被盖）
+```
+→ 意味着这几天做的「一局结算」四行成绩（星级 + 条件）/本局收获/下一关按钮 **在真实流程里看不到**（只有在 XSJ_NO_LOBBY / XSJ_RUN_PROBE 探针里看得到）。
+**修**：
+1. `maybe_return_to_lobby` 抽成纯函数 `should_auto_lobby(last, now, siege)`：**只认 `1..=4 → 0`**，通关(5)不自动回大厅（新增 1 条单测钉住）。
+2. 新规则：`phase==5 && !lobby && !run.modal_open()` → 回大厅（即：**先看结算面板，关掉面板再回大厅**）。
+3. 结算面板第三颗按钮文案 「继续逛逛」→ **「回大厅」**（点了确实回大厅）。
+**复验**：`XSJ_SIM_CLEAR=1` + `XSJ_CLICK_AT="315,520@150"`（点「回大厅」）→ frame60 `lobby=false`（面板显示，截图 `/root/preview/simclear3_mid.png`：`星级 ***`、`收获 金币 +180 · 魂晶 +157`、`下一关 2`）→ frame180 `lobby=true` ✓。
+**新增探针（留着做回归）**：`XSJ_SIM_CLEAR=1`（native）→ `Game::debug_force_clear()`：start_run → phase=Boss → spawn_boss_near → run_on_kill → Cleared。
+**巡检**：FRESH；站点中位 **0.48s**；磁盘 35G（93%）/ 内存 4.2G。

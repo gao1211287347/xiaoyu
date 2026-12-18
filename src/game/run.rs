@@ -619,6 +619,16 @@ impl Game {
     ///
     /// **C8**：收尾的同时把一份快照挂到 [`Game::last_run_end`]（一次性可观测事件），
     /// 因为死亡路径下一帧就 `start_run()` 把 `phase` 抹回 `Seg(1)`，UI 看不到 `5`。
+    /// **native 诊断探针用**：把当前局快进到「关底 BOSS 被打死」= 通关（只给 `XSJ_SIM_CLEAR` 用）。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn debug_force_clear(&mut self) {
+        self.start_run();
+        self.run.phase = RunPhase::Boss;
+        let Some(id) = monster::spawn_boss_near(self, 4.0, 8.0) else { return };
+        self.run.boss_id = Some(id);
+        self.run_on_kill(id);
+    }
+
     pub fn end_run(&mut self) {
         self.end_run_with(RunEndReason::Manual);
     }

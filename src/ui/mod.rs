@@ -800,6 +800,14 @@ pub fn minimap_rect(s: f32) -> (f32, f32, f32, f32) {
     (screen_width() - size - 18.0 * s, 16.0 * s, size, size)
 }
 
+/// 「打完一局自动回大厅」的判据（**纯函数**，单测可喂）：
+/// * 只有 `1..=4`（在打）→ `0`（Idle）才自动回大厅；
+/// * **`5`（Cleared=通关）不触发** —— 先让玩家看「一局结算」面板，关掉面板后再回（另一条规则）；
+/// * 守村模式不算（开守村会先把跑着那局收掉 → Idle，不能把守村画面盖住）。
+fn should_auto_lobby(last_phase: u8, now: u8, siege_active: bool) -> bool {
+    (1..=4).contains(&last_phase) && now == 0 && !siege_active
+}
+
 impl Ui {
     pub async fn new() -> Self {
         // 中文像素字体（zpix 子集，含 ASCII）：优先；退化到内置字体也不阻塞启动
@@ -1113,11 +1121,11 @@ impl Ui {
     /// 而不是被丢在草地上）。用**上一帧的 phase**判断，不新增状态。
     fn maybe_return_to_lobby(&mut self, g: &Game) {
         let now = g.run_state().phase;
-        let was_active = (1..=4).contains(&self.last_run_phase);
-        let now_idle = now == 0 || now == 5;
-        // **守村模式不算"打完一局"**：开守村会先把跑着的那局收掉（phase → Idle），
-        // 早先这里就把玩家弹回大厅、把守村画面盖住了（2026-12-13 注入扫按钮发现）。
-        if was_active && now_idle && !g.siege.active() {
+        // **通关（5）不在这里回大厅** —— 原来 `now == 0 || now == 5` 会让大厅在被打死 BOSS 的
+        // 那一帧就盖上来，`if self.lobby { … return }` 提前返回 → 「一局结算」面板永远画不出来
+        // （2026-12-19 用 `XSJ_SIM_CLEAR` 探针实测：frame60 phase=5 后 `lobby=true`）。
+        // 现在：通关先看结算面板；面板一关（`!run.modal_open()`）再回大厅（见下面那条）。
+        if should_auto_lobby(self.last_run_phase, now, g.siege.active()) {
             self.lobby = true;
         }
         // 从大厅开背包/商店 → 关掉就回大厅（否则玩家会莫名其妙被丢在草地上，
@@ -1285,6 +1293,11 @@ impl Ui {
         self.draw_banner(g);
         probe::sec("run");
         self.run_hud_update(g, &mut cmd);
+        // 通关的「一局结算」面板关掉（点「回大厅」/点面板外）→ 回大厅。
+        // 这就是"打完自动回大厅"的承诺：先让玩家看完结算，再回大厅。
+        if g.run_state().phase == 5 && !self.lobby && !self.run.modal_open() {
+            self.lobby = true;
+        }
         // 背包面板：按钮 + 模态（画在普通 HUD/一局面板之上，死亡遮罩仍压它）
         probe::sec("bag");
         self.bag_update_and_draw(g, &mut cmd);
@@ -2924,5 +2937,20 @@ mod bigmap_geometry_tests {
         for l in 0..6u8 {
             assert!(!theme::terrain_name(l).is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod auto_lobby_rule_tests {
+    use super::should_auto_lobby;
+
+    /// 打完一局回大厅：只认 1..=4 → 0；**通关（5）不触发**（要先看结算面板）
+    #[test]
+    fn auto_lobby_rule() {
+        assert!(should_auto_lobby(2, 0, false), "在打 → Idle 应回大厅");
+        assert!(!should_auto_lobby(4, 5, false), "通关(5)不自动回大厅（先看结算面板）");
+        assert!(!should_auto_lobby(2, 1, false), "还在打不回大厅");
+        assert!(!should_auto_lobby(2, 0, true), "守村时不许盖住守村画面");
+        assert!(!should_auto_lobby(0, 0, false), "本来就不在打");
     }
 }

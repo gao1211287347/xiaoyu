@@ -2372,6 +2372,15 @@ async fn main() {
             flash: 0.0,
         });
     }
+    // native 验收：`XSJ_SIM_CLEAR=1` 开局直接通关（模拟 boss 被打死）——
+    // 用来验证「通关后先看到的是结算面板，还是被自动回大厅盖掉」。
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("XSJ_SIM_CLEAR").is_ok() {
+        app.ui.lobby = false;
+        app.game.start_run();
+        println!("[sim-clear] init: start_run phase={}", app.game.run_state().phase);
+    }
+
     // 长跑/压测要直接在关卡里，不能停在菜单（菜单是 UI 密集但**世界时停**的状态，
     // 拿它测 fps 没有意义：`stress.sh` 全程停在 `lobby` 会把最低 fps 从 30+ 拉到 13）。
     // native 验收：`XSJ_TREASURE=1` 把玩家 14 格内 2 只怪强制变宝箱怪（验「宝」标记与逃跑）
@@ -2633,6 +2642,20 @@ async fn main() {
 
     loop {
         fr = fr.wrapping_add(1);
+        // `XSJ_SIM_CLEAR`：跑到第 60 帧再把这一局「打死 BOSS」→ 模拟真实通关（此时 UI 已观察过 Seg 阶段）
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var("XSJ_SIM_CLEAR").is_ok() {
+            if fr == 60 {
+                app.game.debug_force_clear();
+                // 别让残留小怪在截图窗口里把玩家打死（会叠死亡遮罩）
+                app.game.player.invuln_t = 30.0;
+                println!("[sim-clear] frame60 phase={} kills={}", app.game.run_state().phase, app.game.kills);
+            }
+            if fr % 30 == 0 {
+                println!("[sim-clear] fr={} phase={} run_t={:.2} dead={}", fr,
+                    app.game.run_state().phase, app.game.run_state().run_t, app.game.player.dead);
+            }
+        }
         // 输入层帧号：`click_point()` 的帧内粘性 + 原生注入探针的帧号比对都读它
         input::begin_frame();
         let real_dt = get_frame_time();

@@ -910,7 +910,7 @@ fn draw_panel(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
         }
     }
 
-    // 底部按钮：下一关已解锁时给三颗（下一关 / 再来一局 / 继续逛逛），否则两颗
+    // 底部按钮：下一关已解锁时给三颗（下一关 / 再来一局 / 回大厅），否则两颗
     let has_next = (v.level as usize) < crate::game::levels::LEVEL_COUNT && v.next_level > v.level;
     let by = y + ph - 36.0 * ps;
     let bh = 24.0 * ps;
@@ -935,7 +935,7 @@ fn draw_panel(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
     let fs = if has_next { 10.0 * ps } else { 11.0 * ps };
     let w1 = pwid(ui, t1, fs);
     ptext(ui, t1, bx_redo + (bw - w1) * 0.5, by + 16.0 * ps, fs, theme::paper());
-    let t2 = "继续逛逛";
+    let t2 = "回大厅";
     let w2 = pwid(ui, t2, fs);
     ptext(ui, t2, bx_close + (bw - w2) * 0.5, by + 16.0 * ps, fs, theme::gold());
     hud.redo_rect = Some((bx_redo, by, bw, bh));

@@ -1,5 +1,5 @@
-线上 https://iqiv.cn/sj/ 跑的是 `build 1219-015954-44631db`（wasm 3165351B，md5 0c09592c3703，本地=线上=留痕，`freshness FRESH`）。
-`cargo test` **403 passed** · 真 warning **0** · native/wasm32 双 0 error · `verify-page` 99/99 · `stress.sh` **PASS** · e2e-touch **PASS** · git 113 提交。
+线上 https://iqiv.cn/sj/ 跑的是 `build 1219-031318-53f92ee`（wasm 3165435B，md5 4c674b1a55f3，本地=线上=留痕，`freshness FRESH`）。
+`cargo test` **404 passed** · 真 warning **0** · native/wasm32 双 0 error · `verify-page` 99/99 · `stress.sh` **PASS** · e2e-touch **PASS** · git 113 提交。
 
 **界面 / 成长线**
 - **大厅**：6 个按钮（开始 / 背包 / 武器强化 / 排行榜 / 技能 / 逛逛）· 左栏攻击/生命/灵力/暴击/金币/魂晶 + **成就 x/12、技能 x/12** · 进度行（已通 x/8 · 总星 · 下一关）
