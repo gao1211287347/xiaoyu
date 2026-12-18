@@ -2131,3 +2131,13 @@ ok 页面无 JS 错误
 **复验**：`XSJ_SIM_CLEAR=1` + `XSJ_CLICK_AT="315,520@150"`（点「回大厅」）→ frame60 `lobby=false`（面板显示，截图 `/root/preview/simclear3_mid.png`：`星级 ***`、`收获 金币 +180 · 魂晶 +157`、`下一关 2`）→ frame180 `lobby=true` ✓。
 **新增探针（留着做回归）**：`XSJ_SIM_CLEAR=1`（native）→ `Game::debug_force_clear()`：start_run → phase=Boss → spawn_boss_near → run_on_kill → Cleared。
 **巡检**：FRESH；站点中位 **0.48s**；磁盘 35G（93%）/ 内存 4.2G。
+03:30 lead（本机时钟）: 【修上一档引入的回归：点「下一关/再来一局」被弹回大厅 build 1219-032702】wasm 3,165,447B（FRESH）/ **404 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**怎么发现的**：上一档加完「phase==5 && !modal_open → 回大厅」后，自己反问了一句"点下一关那一帧 phase 还是 5，会不会先被弹回大厅？"
+**实测**：`XSJ_SIM_CLEAR=1` + `XSJ_CLICK_AT="118,517@150"`（点「下一关 2」）→ frame180 `phase=1`（PickLevel 生效）但 **`lobby=true`**（大厅把新一局盖住了）→ 确认回归。
+**根因**：`update_and_draw` 里 cmd 是先返回、main 下一拍才处理 —— 判 lobby 时 phase 还是 5。
+**修**：给规则加 `&& matches!(cmd, UiCmd::None)`（这一帧发了命令就**不**回大厅）。
+**复验三个按钮**（`XSJ_SIM_CLEAR` + 点击）：
+- 下一关 → frame180 `lobby=false`（进新局）
+- 再来一局 → frame180 `phase=1 lobby=false`
+- 回大厅 → frame180 `lobby=true` ✓
+**巡检**：FRESH；站点中位 **0.54s**；磁盘 35G（93%）/ 内存 4.2G。

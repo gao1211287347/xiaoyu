@@ -1295,7 +1295,14 @@ impl Ui {
         self.run_hud_update(g, &mut cmd);
         // 通关的「一局结算」面板关掉（点「回大厅」/点面板外）→ 回大厅。
         // 这就是"打完自动回大厅"的承诺：先让玩家看完结算，再回大厅。
-        if g.run_state().phase == 5 && !self.lobby && !self.run.modal_open() {
+        // **`matches!(cmd, UiCmd::None)` 必要条件**：点「下一关」/「再来一局」也会把面板关掉，
+        // 但它们发了命令（PickLevel / StartRun）—— 命令要等这一帧之后才被 main 处理，
+        // 此时 phase 还是 5；不排除就会把玩家先弹回大厅（2026-12-19 实测：点下一关 → lobby=true）。
+        if g.run_state().phase == 5
+            && !self.lobby
+            && !self.run.modal_open()
+            && matches!(cmd, UiCmd::None)
+        {
             self.lobby = true;
         }
         // 背包面板：按钮 + 模态（画在普通 HUD/一局面板之上，死亡遮罩仍压它）
