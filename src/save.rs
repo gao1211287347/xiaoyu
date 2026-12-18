@@ -386,7 +386,7 @@ pub struct EquipSave {
 /// 词条种类总数（`game::AFFIX_POOL.len()` 的存档侧镜像，解码时用来夹紧脏数据）。
 /// **只在末尾追新词条时同步 +1**：存档里词条种类就是池子下标，追加新种类不动老档
 /// （2026-12-13：8 → 11，追加了 经验加成 / 金币加成 / 灵力上限）。
-const AFFIX_KIND_COUNT: u8 = 12;
+const AFFIX_KIND_COUNT: u8 = 13;
 /// 单件装备最多几条词条（`game::MAX_AFFIX` 的存档侧镜像）
 const EQUIP_AFFIX_MAX: usize = 3;
 /// 装备名字最多几个字符（读档截断，防脏档撑大 blob）

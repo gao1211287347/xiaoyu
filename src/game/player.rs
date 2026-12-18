@@ -580,7 +580,7 @@ fn try_cast(g: &mut Game, slot: u8) {
 
 /// 技能的"基准"单次伤害（职业技能倍率只在这里乘一次）。
 fn base_dmg(g: &Game, k: f32) -> f32 {
-    g.player.atk_power() * k * g.player.class.skill_dmg_mult()
+    g.player.atk_power() * k * g.player.skill_dmg_mult()
 }
 
 /// 收集 `center` 周围 `r` 内的活怪，按 `base`（±30% 抖动 + 暴击）算好伤害。
@@ -638,7 +638,7 @@ fn sweep(g: &mut Game, r: f32, k: f32, falloff: f32, knock: f32) -> (u32, f32) {
 fn skill_whirl(g: &mut Game) -> (u32, f32) {
     let pp = g.player.pos;
     // 技能伤害按职业：战士 1.2× / 法师 1.35× / 弓手 0.95× / 狂战士 1.15×…
-    let atk = g.player.atk_power() * 1.15 * g.player.class.skill_dmg_mult();
+    let atk = g.player.atk_power() * 1.15 * g.player.skill_dmg_mult();
     let crit_base = g.player.crit_chance(0.25);
     let mut hits: Vec<(usize, f32, bool)> = Vec::new();
     for (i, m) in g.monsters.iter().enumerate() {
@@ -698,7 +698,7 @@ fn skill_heal(g: &mut Game) -> (u32, f32) {
 
 fn skill_shock(g: &mut Game) -> (u32, f32) {
     let pp = g.player.pos;
-    let atk = g.player.atk_power() * 1.9 * g.player.class.skill_dmg_mult();
+    let atk = g.player.atk_power() * 1.9 * g.player.skill_dmg_mult();
     let mut hits: Vec<(usize, f32, bool)> = Vec::new();
     for (i, m) in g.monsters.iter().enumerate() {
         if m.state == AiState::Dead {

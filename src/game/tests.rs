@@ -2200,3 +2200,36 @@ mod dmg_taken_affix_tests {
         assert!(d2 >= 100.0 * 0.85 * mult - 1e-2, "d2={d2} 低于下界");
     }
 }
+
+#[cfg(test)]
+mod skill_dmg_affix_tests {
+    use super::super::*;
+
+    fn weapon_with(v: f32) -> Item {
+        Item {
+            kind: ItemKind::Weapon,
+            quality: 2,
+            power: 5.0,
+            name: "测试刃".to_string(),
+            affixes: [Some(Affix { kind: AffixKind::SkillDmg, value: v }), None, None],
+        }
+    }
+
+    /// 第 13 个词条「技能伤害」：乘职业技能倍率、封顶 60%、索引接在 DmgTaken(11) 后
+    #[test]
+    fn skill_dmg_affix_scales_class_multiplier() {
+        let mut g = Game::new(0x5EED_2026);
+        assert!((g.player.skill_dmg_mult() - g.player.class.skill_dmg_mult()).abs() < 1e-6, "无词条 = 职业倍率");
+        let base = g.player.skill_dmg_mult();
+        g.player.eq_weapon = Some(weapon_with(0.30));
+        assert!((g.player.skill_dmg_mult() - base * 1.30).abs() < 1e-4, "一条 +30% 应乘 1.30");
+        // 三件各 0.30 = 0.90 → 封顶 0.60
+        g.player.eq_armor = Some(weapon_with(0.30));
+        g.player.eq_trinket = Some(weapon_with(0.30));
+        assert!((g.player.skill_dmg_mult() - base * 1.60).abs() < 1e-4, "封顶 60%");
+        assert!(g.player.gear_affixes().text().contains("技能伤害 +60%"));
+        // 存档码接在 DmgTaken(11) 后面
+        assert_eq!(affix_kind_index(AffixKind::SkillDmg), 12);
+        assert_eq!(affix_kind_from_index(12), AffixKind::SkillDmg);
+    }
+}

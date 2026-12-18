@@ -2145,3 +2145,12 @@ ok 页面无 JS 错误
 **e2e**：通关流程改完后再跑真浏览器 e2e → **PASS**（14 断言：屏幕/坐标桥/ui-block/开局大厅/背包+时停/点外关/技能开+关回大厅/排行榜/无 JS 错）。
 **clippy 机械清理 6 处**（行为不变）：`(n + PAGE_CELLS - 1) / PAGE_CELLS` → `n.div_ceil(PAGE_CELLS)` ×2（bag）、`(all.len()+1)/2` → `div_ceil(2)`（角色面板成就一览）、`cell.0 >= vx1 + 1` → `cell.0 > vx1` ×2（render2d）、`z >= ez + 1` → `z > ez`（gen.rs）。119 → 113。
 **巡检**：FRESH；站点中位 **0.59s**；磁盘 35G（93%）/ 内存 4.6G。
+07:20 lead（本机时钟）: 【内容：第 13 个词条「技能伤害 +%」build 1219-071906】wasm 3,166,040B（FRESH）/ **405 passed**（+1）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**为什么**：12 个词条里**没有一条放大技能伤害**（攻击/暴击/爆伤/冷却… 普攻吃，技能只吃攻击和职业倍率）—— 补 `SkillDmg`，给技能流一点 build 方向；昨天加的 DmgTaken 是防御向，这条是第三条"新轴"。
+**做法（池尾追加，老档码不动）**：
+- `AffixKind::SkillDmg` → 索引 **12**（接 DmgTaken=11）；`AFFIX_POOL` 12→13；`name=技能伤害` / `short=skill` / `is_pct` / `base_value=0.05`（品质缩放 3%~10.5%/条）。
+- `AffixSum.skill_dmg` 累加**封顶 60%**；汇总文案 `技能伤害 +X%`。
+- **统一入口**：`Player::skill_dmg_mult()` = `class.skill_dmg_mult() × (1 + 词条)`；`player.rs` 三处（`base_dmg` / 旋风斩 / 震波）从 `class.skill_dmg_mult()` 改为 `player.skill_dmg_mult()`（普攻不经过它）。
+- `save.rs` 镜像 `AFFIX_KIND_COUNT` 12→13（不加会红 `equipment_survives_roundtrip`）。
+**测试**：无词条=职业倍率；一条 +30% → ×1.30；三条 0.90 → 封顶 ×1.60 且文案带「技能伤害 +60%」；索引 12 ↔ 反查。
+**巡检**：FRESH；站点中位 **0.48s**；磁盘 32G（93%）/ 内存 6.4G。

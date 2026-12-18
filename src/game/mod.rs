@@ -338,6 +338,7 @@ impl Player {
                     AffixKind::GoldGain => a.gold_gain += af.value,
                     AffixKind::MpMax => a.mp_max += af.value,
                     AffixKind::DmgTaken => a.dmg_taken += af.value,
+                    AffixKind::SkillDmg => a.skill_dmg += af.value,
                 }
             }
         }
@@ -348,6 +349,7 @@ impl Player {
         a.gold_gain = a.gold_gain.min(0.80);
         a.mp_max = a.mp_max.min(0.60);
         a.dmg_taken = a.dmg_taken.min(0.45);
+        a.skill_dmg = a.skill_dmg.min(0.60);
         a
     }
 
@@ -355,6 +357,14 @@ impl Player {
     pub fn gear_affix_summary(&self) -> (f32, f32, f32, f32) {
         let a = self.gear_affixes();
         (a.atk, a.crit, a.speed, a.cd)
+    }
+
+    /// **技能伤害总倍率** = 职业倍率 × (1 + 词条「技能伤害」)。
+    ///
+    /// 与 `class.skill_dmg_mult()` 分开：原来三处技能实现各自乘 `class.skill_dmg_mult()`，
+    /// 加词条后统一走这里（普攻不经过它）。
+    pub fn skill_dmg_mult(&self) -> f32 {
+        self.class.skill_dmg_mult() * (1.0 + self.gear_affixes().skill_dmg)
     }
 
     /// 当前暴击率（基础 + 职业 + 词条 + **商店锐目**）
@@ -728,6 +738,7 @@ pub fn affix_kind_index(k: AffixKind) -> u8 {
         AffixKind::GoldGain => 9,
         AffixKind::MpMax => 10,
         AffixKind::DmgTaken => 11,
+        AffixKind::SkillDmg => 12,
     }
 }
 
@@ -765,10 +776,13 @@ pub enum AffixKind {
     // ---- 2026-12-19 追加（仍只在末尾）----
     /// 受到伤害 −%（乘算，多条相加、封顶 45%）
     DmgTaken,
+    // ---- 2026-12-20 追加（仍只在末尾）----
+    /// 技能伤害 +%（乘算；只乘技能，普攻不吃）
+    SkillDmg,
 }
 
 /// 词条池（生成时用下标洗牌，保证同一件装备不出重复词条）
-pub const AFFIX_POOL: [AffixKind; 12] = [
+pub const AFFIX_POOL: [AffixKind; 13] = [
     AffixKind::Atk,
     AffixKind::Hp,
     AffixKind::Speed,
@@ -781,6 +795,7 @@ pub const AFFIX_POOL: [AffixKind; 12] = [
     AffixKind::GoldGain,
     AffixKind::MpMax,
     AffixKind::DmgTaken,
+    AffixKind::SkillDmg,
 ];
 
 impl AffixKind {
@@ -799,6 +814,7 @@ impl AffixKind {
             AffixKind::GoldGain => "金币加成",
             AffixKind::MpMax => "灵力上限",
             AffixKind::DmgTaken => "减伤",
+            AffixKind::SkillDmg => "技能伤害",
         }
     }
     /// 短标签（探针/紧凑显示用）
@@ -816,6 +832,7 @@ impl AffixKind {
             AffixKind::GoldGain => "gold",
             AffixKind::MpMax => "mp",
             AffixKind::DmgTaken => "dr",
+            AffixKind::SkillDmg => "skill",
         }
     }
     /// 是否百分比词条（显示用）
@@ -831,6 +848,7 @@ impl AffixKind {
                 | AffixKind::GoldGain
                 | AffixKind::MpMax
                 | AffixKind::DmgTaken
+                | AffixKind::SkillDmg
         )
     }
     /// 品质缩放后的基准值（scale 见 [`quality_affix_count`] / [`quality_scale`]）
@@ -850,6 +868,8 @@ impl AffixKind {
             AffixKind::MpMax => 0.090,
             // 减伤：基准 3.5%（品质缩放后 2.1% ~ 7.4%/条；3 条极限 ~22%，再加封顶 45%）
             AffixKind::DmgTaken => 0.035,
+            // 技能伤害：基准 5%（品质缩放后 3%~10.5%/条；3 条极限 ~31%，封顶 60%）
+            AffixKind::SkillDmg => 0.050,
         }
     }
 }
@@ -948,6 +968,8 @@ pub struct AffixSum {
     pub boss_dmg: f32,
     /// 受到伤害 −%（0.05 = −5%）
     pub dmg_taken: f32,
+    /// 技能伤害 +%（0.05 = +5%）
+    pub skill_dmg: f32,
 }
 
 impl AffixSum {
@@ -986,6 +1008,9 @@ impl AffixSum {
         }
         if self.dmg_taken > 0.001 {
             add(format!("减伤 {:.0}%", self.dmg_taken * 100.0));
+        }
+        if self.skill_dmg > 0.001 {
+            add(format!("技能伤害 +{:.0}%", self.skill_dmg * 100.0));
         }
         out
     }
