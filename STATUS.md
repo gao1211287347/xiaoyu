@@ -2090,3 +2090,8 @@ ok 页面无 JS 错误
 **踩坑**：`Game.shop` 与 `Player.shop` 是两份（后者是只读镜像），测试里改 `g.shop[1]` 后要 `sync_shop_bonus()` 才生效（第一版测试就是漏了这步）。
 **巡检**：FRESH；站点中位 **0.37s**；磁盘 36G（93%）/ 内存 3.1G。
 **小插曲**：deploy 后第一次 live-smoke 报 1 项失败（网络抖动），重跑 9/9 PASS。
+23:30 lead（本机时钟）: 【hp_max_eff 家族第 3 处：角色面板「气血/法力」上限显示错误 build 1218-232513】wasm 3,163,872B（FRESH）/ **401 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**问题**：角色面板（`XSJ_PANEL`）的两行 `气血 {hp}/{hp_max}`、`法力 {mp}/{mp_max}` 读的是**基础** `hp_max`/`mp_max` —— 买过商店「坚韧/灵泉」后 hp 能到 1.4×base → 面板会显示 **「252 / 180」这种上限比当前值小**的数字。HUD 的 `player_hud()` 早已用 eff（同一批修过），就这块没跟上。
+**修**：改为 `p.hp_max_eff()` / `p.mp_max_eff()`（一行两处）。
+**顺手复查**：`respawn`（用 eff ✓）、升级回满（eff ✓）、治疗（eff ✓）、狂战（上一档修 ✓）、`player_hud`（eff ✓）、boss/村血/怪血（各自 hp_max 本来就是对的口径 ✓）—— 这一族到此清零。
+**巡检**：FRESH；站点中位 **0.42s**；磁盘 35G（93%）/ 内存 3.7G。

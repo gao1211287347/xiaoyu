@@ -2525,8 +2525,9 @@ impl Ui {
         draw_line(x + 12.0 * ps, y + 32.0 * ps, x + pw - 12.0 * ps, y + 32.0 * ps, 1.5 * ps, theme::gold_dark());
 
         let rows: [(&str, String); 8] = [
-            ("气血", format!("{:.0} / {:.0}", p.hp.max(0.0), p.hp_max)),
-            ("法力", format!("{:.0} / {:.0}", p.mp.max(0.0), p.mp_max)),
+            // 上限读**真实上限**（含商店坚韧/灵泉与补给）—— 读基础 hp_max 时买了坚韧会显示「252 / 180」
+            ("气血", format!("{:.0} / {:.0}", p.hp.max(0.0), p.hp_max_eff())),
+            ("法力", format!("{:.0} / {:.0}", p.mp.max(0.0), p.mp_max_eff())),
             ("攻击", format!("{:.0}", p.atk_power())),
             ("武器", format!("+{}", p.weapon_lv)),
             ("护甲", format!("+{}", p.gear_lv)),
