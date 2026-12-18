@@ -4341,14 +4341,14 @@ impl Art {
                     // 与可见区的切比雪夫距离 → alpha
                     let dx = if cell.2 <= vx0 {
                         vx0 - cell.2
-                    } else if cell.0 >= vx1 + 1 {
+                    } else if cell.0 > vx1 {
                         cell.0 - (vx1 + 1)
                     } else {
                         0
                     };
                     let dz = if cell.3 <= vz0 {
                         vz0 - cell.3
-                    } else if cell.1 >= vz1 + 1 {
+                    } else if cell.1 > vz1 {
                         cell.1 - (vz1 + 1)
                     } else {
                         0

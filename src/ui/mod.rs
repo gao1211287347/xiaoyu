@@ -2643,7 +2643,7 @@ impl Ui {
         // 成就一览（2 列 × 6 行，小字）：拿到了 = 金色，没拿到 = 灰。
         // 面板下半截原来一直空着（2026-12-18 补的）；越到面板底就停，绝不顶出边框。
         {
-            let rows_n = (all.len() + 1) / 2;
+            let rows_n = all.len().div_ceil(2);
             let col_w = (pw - 40.0 * ps) / 2.0;
             let ly0 = by + 30.0 * ps + 16.0 * ps;
             let bottom = y + ph - 24.0 * ps;

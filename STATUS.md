@@ -2141,3 +2141,7 @@ ok 页面无 JS 错误
 - 再来一局 → frame180 `phase=1 lobby=false`
 - 回大厅 → frame180 `lobby=true` ✓
 **巡检**：FRESH；站点中位 **0.54s**；磁盘 35G（93%）/ 内存 4.2G。
+03:50 lead（本机时钟）: 【回归验证 e2e PASS + clippy 119→113 build 1219-035104】wasm 3,165,447B（FRESH，字节同前）/ **404 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**e2e**：通关流程改完后再跑真浏览器 e2e → **PASS**（14 断言：屏幕/坐标桥/ui-block/开局大厅/背包+时停/点外关/技能开+关回大厅/排行榜/无 JS 错）。
+**clippy 机械清理 6 处**（行为不变）：`(n + PAGE_CELLS - 1) / PAGE_CELLS` → `n.div_ceil(PAGE_CELLS)` ×2（bag）、`(all.len()+1)/2` → `div_ceil(2)`（角色面板成就一览）、`cell.0 >= vx1 + 1` → `cell.0 > vx1` ×2（render2d）、`z >= ez + 1` → `z > ez`（gen.rs）。119 → 113。
+**巡检**：FRESH；站点中位 **0.59s**；磁盘 35G（93%）/ 内存 4.6G。

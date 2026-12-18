@@ -1654,7 +1654,7 @@ impl Gen {
                 };
                 f.set(x, yf, z, floor);
                 // 顶盖：竖井开口（门后 2×2）必须是空的，否则会把井筒堵死
-                let shaft_hole = x >= ex && x <= ex + 1 && z >= ez + 1 && z <= ez + 2;
+                let shaft_hole = x >= ex && x <= ex + 1 && z > ez && z <= ez + 2;
                 if !shaft_hole {
                     f.set(x, yb + 1, z, Block::Stone);
                 }

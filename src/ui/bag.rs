@@ -133,7 +133,7 @@ fn layout_at(sw: f32, sh: f32, ps: f32, n_items: usize) -> BagLayout {
     let pages = if n_items == 0 {
         1
     } else {
-        (n_items + PAGE_CELLS - 1) / PAGE_CELLS
+        n_items.div_ceil(PAGE_CELLS)
     };
     // 「整理」按钮：标题行右端，尺寸由"文字宽 + 内边距"推出来（不写死常数）
     // 「整理」按钮放在**详情区右下角**：标题行右端太窄、又贴着面板边缘（试过，几乎看不见）。
@@ -441,7 +441,7 @@ impl BagHud {
         let pages = if n_items == 0 {
             1
         } else {
-            (n_items + PAGE_CELLS - 1) / PAGE_CELLS
+            n_items.div_ceil(PAGE_CELLS)
         };
         if pages > 1 {
             if let Some(r) = self.prev_rect {
