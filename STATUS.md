@@ -2080,3 +2080,13 @@ ok 页面无 JS 错误
 **改动**：`ui/levels_panel.rs` 的 `row_state/click_row/input` 签名 `&[u8; 8]` → `&[u8; LEVEL_COUNT]`、`ROWS` → `LEVEL_COUNT`、页脚 `共 *x/24` → `LEVEL_COUNT × STAR_MAX`；`ui/lobby.rs` 的 `progress_text` 用 `LEVEL_COUNT`、`BoardLayout.levels` 与 `lobby::layout` 的 8 格 → `LEVEL_COUNT`、`lw` 按 `n_lv` 分。
 **没改的**：剧情/成就里那句「8 关全部通关」「打通第 8 关」是**叙事文本**（不是计数），保持原样。
 **巡检**：FRESH；站点中位 **0.75s**；磁盘 36G（93%）/ 内存 3.0G。
+20:50 lead（本机时钟）: 【抓到并修同族 bug ×2：血量比例除的是基础 hp_max 而不是 hp_max_eff() build 1218-204557】wasm 3,163,731B（FRESH）/ **401 passed**（+2）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**问题**：`hp_max` 是**基础值**，真实上限是 `hp_max_eff()`（商店「坚韧」满级 ×1.4、局内补给也有加成）—— 买了这些之后 `hp` 能涨到 1.4×base。
+1. **星级的第 2 星**（血量 ≥70%）：`settle_level_stars` 用 `hp / hp_max` → 超 1 → clamp 成 1 → **2 星白送**（只要买过坚韧）。
+   修：抽出 `Game::star_hp_frac()`，除 `hp_max_eff()`。
+2. **狂战士「掉血越多攻击越高」**：`class_atk_mult` 同样除 `hp_max` → 买坚韧后 `missing` 恒 0 → 这个被动**整个失效**。
+   修：改除 `hp_max_eff()`。
+**测试 2 条**：`star_hp_fraction_uses_effective_max`（满血 1.0；买满坚毅后 hp=base×0.75 → 真实只有 ~54% < 0.7）、`berserker_rage_uses_effective_hp_max`（满血无加成、半血 >1.1）。
+**踩坑**：`Game.shop` 与 `Player.shop` 是两份（后者是只读镜像），测试里改 `g.shop[1]` 后要 `sync_shop_bonus()` 才生效（第一版测试就是漏了这步）。
+**巡检**：FRESH；站点中位 **0.37s**；磁盘 36G（93%）/ 内存 3.1G。
+**小插曲**：deploy 后第一次 live-smoke 报 1 项失败（网络抖动），重跑 9/9 PASS。

@@ -2100,3 +2100,50 @@ mod level_advance_tests {
         assert_eq!(g.run.seg_need, levels::level_def(2).unwrap().kills[0] as u32, "应进第 2 关的段目标");
     }
 }
+
+#[cfg(test)]
+mod star_hp_frac_tests {
+    use super::super::*;
+
+    /// 第 2 星的血量比例必须除 `hp_max_eff()`（含商店坚韧 ×1.4）—— 除基础 `hp_max` 会把 2 星白送
+    #[test]
+    fn star_hp_fraction_uses_effective_max() {
+        let mut g = Game::new(0x5EED_2026);
+        let base = g.player.hp_max;
+        // 先满血 = 100%
+        g.player.hp = g.player.hp_max_eff();
+        assert!((g.star_hp_frac() - 1.0).abs() < 1e-4, "满血应 1.0");
+        // 买满「坚韧」：真实上限变成 base×1.4（hp 不会自动变）
+        // 注意 Game.shop 与 Player.shop 是两份（Player 那份是只读镜像）→ 要 sync 一下
+        g.shop[1] = crate::game::shop::SHOP_MAX_LV;
+        g.sync_shop_bonus();
+        let eff = g.player.hp_max_eff();
+        assert!(eff > base * 1.3, "坚韧满级应把上限抬到 ~1.4×（实得 {eff} vs {base}）");
+        // 血量设为"基础的 75%"：按基础算 0.75（能拿 2 星），按真实上限只有 ~54%（拿不到）
+        g.player.hp = base * 0.75;
+        let f = g.star_hp_frac();
+        assert!(f < 0.7, "按真实上限应 <0.7（实得 {f:.3}）—— 原来除 hp_max 会得 0.75 白送 2 星");
+    }
+}
+
+#[cfg(test)]
+mod rage_mult_eff_max_tests {
+    use super::super::*;
+
+    /// 狂战士「掉血越多攻击越高」必须按真实上限（hp_max_eff）算：
+    /// 买了坚韧之后满血（对基础 hp_max 是 >1）不该有加成，掉到一半才有。
+    #[test]
+    fn berserker_rage_uses_effective_hp_max() {
+        let mut g = Game::new(0x5EED_2026);
+        g.player.class = Class::Berserker;
+        g.shop[1] = crate::game::shop::SHOP_MAX_LV; // 坚韧满级
+        g.sync_shop_bonus();
+        g.player.hp = g.player.hp_max_eff(); // 满血
+        let full = g.player.class_atk_mult();
+        assert!((full - 1.0).abs() < 1e-4, "满血不该有掉血加成（实得 {full}）");
+        // 掉到真实上限的一半 → 应明显 > 1
+        g.player.hp = g.player.hp_max_eff() * 0.5;
+        let half = g.player.class_atk_mult();
+        assert!(half > 1.1, "半血应吃到狂战加成（实得 {half}）");
+    }
+}

@@ -444,11 +444,7 @@ impl Game {
         }
         self.run.level_settled = true;
         let cleared = self.run.boss_down;
-        let hp_frac = if self.player.hp_max > 0.0 {
-            (self.player.hp / self.player.hp_max).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let hp_frac = self.star_hp_frac();
         // 用时取"通关定格值"（clear 之后 `run_t` 还会涨，不能拿它算第 3 星）
         let t = if self.run.cleared_t > 0.0 {
             self.run.cleared_t
@@ -461,6 +457,19 @@ impl Game {
             self.log(format!("第 {} 关 {}", self.level, "★".repeat(s as usize)));
         }
         s
+    }
+
+    /// 第 2 星用的血量比例：**按真实上限** `hp_max_eff()`（含商店「坚韧」/局内补给的血量加成）算。
+    ///
+    /// 原来除的是基础字段 `hp_max` —— 买了坚韧（上限 ×1.4）后 hp 可以涨到 1.4×base，
+    /// 于是 `hp/hp_max` 恒 >1 → clamp 成 1 → **2 星白送**（2026-12-18 抓到的）。
+    pub(crate) fn star_hp_frac(&self) -> f32 {
+        let max = self.player.hp_max_eff();
+        if max > 0.0 {
+            (self.player.hp / max).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
     }
 
     /// 契约：UI 只读这个。

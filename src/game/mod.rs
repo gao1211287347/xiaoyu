@@ -278,7 +278,9 @@ impl Player {
         if cap <= 0.0 {
             return 1.0;
         }
-        let missing = (1.0 - (self.hp / self.hp_max.max(1.0)).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        // 掉血比例按**真实上限** `hp_max_eff()` 算 —— 除基础 hp_max 的话，买了「坚韧」
+        // 以后 hp 恒 > hp_max → missing 恒 0 → 狂战士的"越残越猛"整个失效（2026-12-18 修）
+        let missing = (1.0 - (self.hp / self.hp_max_eff().max(1.0)).clamp(0.0, 1.0)).clamp(0.0, 1.0);
         1.0 + cap * missing + self.rage.clamp(0.0, 0.30)
     }
 

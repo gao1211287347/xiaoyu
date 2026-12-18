@@ -1,5 +1,5 @@
-线上 https://iqiv.cn/sj/ 跑的是 `build 1218-195809-5c1e3f1`（wasm 3163625B，md5 fa08731aeea3，本地=线上=留痕，`freshness FRESH`）。
-`cargo test` **399 passed** · 真 warning **0** · native/wasm32 双 0 error · `verify-page` 99/99 · `stress.sh` **PASS** · git 44 提交。
+线上 https://iqiv.cn/sj/ 跑的是 `build 1218-204557-00f7c0a`（wasm 3163731B，md5 14ba208c1936，本地=线上=留痕，`freshness FRESH`）。
+`cargo test` **401 passed** · 真 warning **0** · native/wasm32 双 0 error · `verify-page` 99/99 · `stress.sh` **PASS** · git 44 提交。
 
 **七颗按钮 / 四条成长线 + 一条剧情线**
 - **关卡 L**：8 关（三波杀数 ×1.15^id、par 90~148s、关底倍率 1.0~4.2）· 星级（通关 / 血量≥70% / 用时≤par）· 上一关 ≥1 星解锁 · **点一次选中看小传、再点开打；锁着的关也能看小传**
