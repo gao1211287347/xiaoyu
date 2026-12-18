@@ -2614,6 +2614,28 @@ impl Ui {
         let (qt, qd) = g.quest_text();
         self.text(&qt, x + 20.0 * ps, by + 16.0 * ps, 10.0 * ps, theme::gold());
         self.text(&qd, x + 20.0 * ps, by + 30.0 * ps, 9.0 * ps, theme::paper_dim());
+
+        // 成就一览（2 列 × 6 行，小字）：拿到了 = 金色，没拿到 = 灰。
+        // 面板下半截原来一直空着（2026-12-18 补的）；越到面板底就停，绝不顶出边框。
+        {
+            let rows_n = (all.len() + 1) / 2;
+            let col_w = (pw - 40.0 * ps) / 2.0;
+            let ly0 = by + 30.0 * ps + 16.0 * ps;
+            let bottom = y + ph - 24.0 * ps;
+            for (i, a) in all.iter().enumerate() {
+                let col = i / rows_n.max(1);
+                let row = i % rows_n.max(1);
+                let lx = x + 20.0 * ps + col_w * col as f32;
+                let ly = ly0 + 12.0 * ps * row as f32;
+                if ly > bottom {
+                    break;
+                }
+                let got = g.achievements.contains(a);
+                let c = if got { theme::gold() } else { theme::paper_dim() };
+                self.text(a.title(), lx, ly, 9.0 * ps, c);
+            }
+        }
+
         let tip = "点左上角头像关闭";
         let tw2 = self.text_w(tip, 9.0 * ps);
         self.text(tip, x + (pw - tw2) * 0.5, y + ph - 10.0 * ps, 9.0 * ps, theme::paper_dim());

@@ -9,7 +9,7 @@
 
 - **项目**：`/root/workspace/xsj` — Rust + macroquad 0.4.16 → wasm32 的 2D 俯视像素 ARPG《小雨世界》，从 3D 体素世界渲染而来。
 - **线上**：https://iqiv.cn/sj/ · 部署在 `ascv.cn` 的 `/www/wwwroot/ascv.cn/sj`。
-- **当前线上 build**：`1218-232513-b230b12`（wasm 3163872B，md5 200c6554ecf2，**本地=线上=留痕，FRESH**）。
+- **当前线上 build**：`1218-235156-e4ff66d`（wasm 3164196B，md5 8b8fcb018e21，**本地=线上=留痕，FRESH**）。
 - **测试**：`cargo test --release` → **401 passed**；真 warning **0**（基线）；native/wasm32 双 0 error；`verify-page.sh` 99/99；`stress.sh` **PASS**。
 - **规模**：41 个 `.rs` 文件 / 约 5.5 万行；git **44 提交**（2026-12-07 首次建仓）。
 - **最近一批（12-11）**：①洞内装饰**逐格化**（钟乳石/水洼/碎石/苔藓画在暗腔上，`decor_mark` 纯函数 + `[holes] deco=N`）②**关卡节奏修正**（par 原本数学不可达：可持续击杀率 1.05~2.73/s vs 要求 3.0~4.83/s → 波次 6.0→2.2s 改 2.4→1.1s、波量 4~8 改 6~10、杀数表 ÷1.5）。

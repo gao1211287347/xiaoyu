@@ -1,4 +1,4 @@
-线上 https://iqiv.cn/sj/ 跑的是 `build 1218-232513-b230b12`（wasm 3163872B，md5 200c6554ecf2，本地=线上=留痕，`freshness FRESH`）。
+线上 https://iqiv.cn/sj/ 跑的是 `build 1218-235156-e4ff66d`（wasm 3164196B，md5 8b8fcb018e21，本地=线上=留痕，`freshness FRESH`）。
 `cargo test` **401 passed** · 真 warning **0** · native/wasm32 双 0 error · `verify-page` 99/99 · `stress.sh` **PASS** · git 44 提交。
 
 **七颗按钮 / 四条成长线 + 一条剧情线**
