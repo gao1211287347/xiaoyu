@@ -2147,3 +2147,56 @@ mod rage_mult_eff_max_tests {
         assert!(half > 1.1, "半血应吃到狂战加成（实得 {half}）");
     }
 }
+
+#[cfg(test)]
+mod dmg_taken_affix_tests {
+    use super::super::*;
+
+    fn armor_with(v: f32) -> Item {
+        Item {
+            kind: ItemKind::Armor,
+            quality: 2,
+            power: 5.0,
+            name: "测试甲".to_string(),
+            affixes: [Some(Affix { kind: AffixKind::DmgTaken, value: v }), None, None],
+        }
+    }
+
+    /// 第 12 个词条「减伤」：汇总有值、文案对、三条叠满封顶 45%
+    #[test]
+    fn dmg_taken_affix_sums_caps_and_shows() {
+        let mut g = Game::new(0x5EED_2026);
+        g.player.eq_armor = Some(armor_with(0.30));
+        let a = g.player.gear_affixes();
+        assert!((a.dmg_taken - 0.30).abs() < 1e-6, "单条 0.30 应原样汇总");
+        assert!(a.text().contains("减伤 30%"), "汇总文案要带减伤：{}", a.text());
+        assert_eq!(armor_with(0.30).affixes[0].unwrap().text(), "减伤 30%");
+        // 三件各 0.30 = 0.90 → 封顶 0.45
+        g.player.eq_weapon = Some(armor_with(0.30));
+        g.player.eq_trinket = Some(armor_with(0.30));
+        assert!((g.player.gear_affixes().dmg_taken - 0.45).abs() < 1e-6, "要封顶 45%");
+        // 索引必须接在 MpMax(10) 后面（老档码不动）
+        assert_eq!(affix_kind_index(AffixKind::DmgTaken), 11);
+        assert_eq!(affix_kind_from_index(11), AffixKind::DmgTaken);
+    }
+
+    /// 减伤词条**真的**让怪打你掉血更少（不是只显示）
+    #[test]
+    fn dmg_taken_affix_reduces_incoming_damage() {
+        let mut g1 = Game::new(0x5EED_2026);
+        g1.player.eq_armor = Some(armor_with(0.45));
+        let mut g2 = Game::new(0x5EED_2026);
+        g1.player.hp = 1000.0;
+        g2.player.hp = 1000.0;
+        let from = g1.player.pos;
+        crate::game::combat::monster_hit_player(&mut g1, 100.0, from);
+        crate::game::combat::monster_hit_player(&mut g2, 100.0, from);
+        let d1 = 1000.0 - g1.player.hp;
+        let d2 = 1000.0 - g2.player.hp;
+        assert!(d1 < d2, "有减伤应掉更少：{d1} vs {d2}");
+        // 随机区间 [0.85,1.2] 下两段不重叠：有减伤 ≤ 0.66×，无减伤 ≥ 0.85×（乘职业受击倍率）
+        let mult = crate::game::stats::damage_taken_for(g1.player.class);
+        assert!(d1 <= 100.0 * 1.2 * mult * 0.55 + 1e-2, "d1={d1} 超过上界");
+        assert!(d2 >= 100.0 * 0.85 * mult - 1e-2, "d2={d2} 低于下界");
+    }
+}

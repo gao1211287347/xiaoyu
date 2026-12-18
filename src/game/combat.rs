@@ -214,8 +214,9 @@ pub fn monster_hit_player(g: &mut Game, dmg: f32, from: Vec3) {
         return;
     }
     let iv = fastrand::f32() * 0.35 + 0.85;
-    // 战士格挡：受击 -15%
-    let dmg = dmg * iv * damage_taken_for(g.player.class);
+    // 战士格挡：受击 -15%；再乘**词条减伤**（DmgTaken，封顶 45%，见 `gear_affixes`）
+    let dr = g.player.gear_affixes().dmg_taken.clamp(0.0, 0.45);
+    let dmg = dmg * iv * damage_taken_for(g.player.class) * (1.0 - dr);
     g.player.hp -= dmg;
     g.player.hurt = 0.22;
     crate::input::sfx(6);

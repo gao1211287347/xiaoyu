@@ -337,6 +337,7 @@ impl Player {
                     AffixKind::XpGain => a.xp_gain += af.value,
                     AffixKind::GoldGain => a.gold_gain += af.value,
                     AffixKind::MpMax => a.mp_max += af.value,
+                    AffixKind::DmgTaken => a.dmg_taken += af.value,
                 }
             }
         }
@@ -346,6 +347,7 @@ impl Player {
         a.xp_gain = a.xp_gain.min(0.60);
         a.gold_gain = a.gold_gain.min(0.80);
         a.mp_max = a.mp_max.min(0.60);
+        a.dmg_taken = a.dmg_taken.min(0.45);
         a
     }
 
@@ -725,6 +727,7 @@ pub fn affix_kind_index(k: AffixKind) -> u8 {
         AffixKind::XpGain => 8,
         AffixKind::GoldGain => 9,
         AffixKind::MpMax => 10,
+        AffixKind::DmgTaken => 11,
     }
 }
 
@@ -759,10 +762,13 @@ pub enum AffixKind {
     GoldGain,
     /// 灵力上限 +%（乘算）
     MpMax,
+    // ---- 2026-12-19 追加（仍只在末尾）----
+    /// 受到伤害 −%（乘算，多条相加、封顶 45%）
+    DmgTaken,
 }
 
 /// 词条池（生成时用下标洗牌，保证同一件装备不出重复词条）
-pub const AFFIX_POOL: [AffixKind; 11] = [
+pub const AFFIX_POOL: [AffixKind; 12] = [
     AffixKind::Atk,
     AffixKind::Hp,
     AffixKind::Speed,
@@ -774,6 +780,7 @@ pub const AFFIX_POOL: [AffixKind; 11] = [
     AffixKind::XpGain,
     AffixKind::GoldGain,
     AffixKind::MpMax,
+    AffixKind::DmgTaken,
 ];
 
 impl AffixKind {
@@ -791,6 +798,7 @@ impl AffixKind {
             AffixKind::XpGain => "经验加成",
             AffixKind::GoldGain => "金币加成",
             AffixKind::MpMax => "灵力上限",
+            AffixKind::DmgTaken => "减伤",
         }
     }
     /// 短标签（探针/紧凑显示用）
@@ -807,6 +815,7 @@ impl AffixKind {
             AffixKind::XpGain => "xp",
             AffixKind::GoldGain => "gold",
             AffixKind::MpMax => "mp",
+            AffixKind::DmgTaken => "dr",
         }
     }
     /// 是否百分比词条（显示用）
@@ -821,6 +830,7 @@ impl AffixKind {
                 | AffixKind::XpGain
                 | AffixKind::GoldGain
                 | AffixKind::MpMax
+                | AffixKind::DmgTaken
         )
     }
     /// 品质缩放后的基准值（scale 见 [`quality_affix_count`] / [`quality_scale`]）
@@ -838,6 +848,8 @@ impl AffixKind {
             AffixKind::XpGain => 0.080,
             AffixKind::GoldGain => 0.100,
             AffixKind::MpMax => 0.090,
+            // 减伤：基准 3.5%（品质缩放后 2.1% ~ 7.4%/条；3 条极限 ~22%，再加封顶 45%）
+            AffixKind::DmgTaken => 0.035,
         }
     }
 }
@@ -898,6 +910,9 @@ impl Affix {
 
     /// 面板文案：`暴击 +6%` / `攻击 +5`
     pub fn text(&self) -> String {
+        if self.kind == AffixKind::DmgTaken {
+            return format!("{} {:.0}%", self.kind.name(), self.value * 100.0);
+        }
         if self.kind.is_pct() {
             format!("{} +{:.0}%", self.kind.name(), self.value * 100.0)
         } else {
@@ -931,6 +946,8 @@ pub struct AffixSum {
     pub mp_max: f32,
     /// 对 BOSS 伤害 +%
     pub boss_dmg: f32,
+    /// 受到伤害 −%（0.05 = −5%）
+    pub dmg_taken: f32,
 }
 
 impl AffixSum {
@@ -966,6 +983,9 @@ impl AffixSum {
         }
         if self.boss_dmg > 0.001 {
             add(format!("对BOSS +{:.0}%", self.boss_dmg * 100.0));
+        }
+        if self.dmg_taken > 0.001 {
+            add(format!("减伤 {:.0}%", self.dmg_taken * 100.0));
         }
         out
     }
