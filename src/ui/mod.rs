@@ -1615,7 +1615,7 @@ impl Ui {
         let s = self.s();
         let x = 18.0 * s;
         let y = screen_height() - 212.0 * s;
-        let items = [
+        let mut items: Vec<(String, Color)> = vec![
             (format!("ATK {:.0}", g.player.atk_power()), theme::blood()),
             (format!("魂晶 {}", g.player.shards), theme::mint()),
             (
@@ -1624,13 +1624,18 @@ impl Ui {
             ),
             (format!("击杀 {}", g.kills), theme::gold()),
         ];
+        // 当前连杀：≥2 才出现（连击本身带伤害加成 `combo_bonus`，原来只有 10/25/50/100 的门槛横幅，
+        // 中间那些连击数玩家根本看不到 —— 2026-12-19 补）。
+        if g.combo() >= 2 {
+            items.push((format!("连杀 {}", g.combo()), theme::blood()));
+        }
         // 先算位置（measure_text 是纯计算），再一次画底、一次画字：
         // 原来 4 组"底-字"交替 = 每帧 8 次纹理切换，现在 2 次。
         let mut cx = x;
-        let mut geo = [(0.0f32, 0.0f32); 4];
-        for (i, (t, _)) in items.iter().enumerate() {
+        let mut geo: Vec<(f32, f32)> = Vec::with_capacity(items.len());
+        for (t, _) in items.iter() {
             let w = self.text_w(t, 10.0 * s) + 12.0 * s;
-            geo[i] = (cx, w);
+            geo.push((cx, w));
             cx += w + 6.0 * s;
         }
         for (i, (_, c)) in items.iter().enumerate() {
