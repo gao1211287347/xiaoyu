@@ -538,7 +538,7 @@ mod quest_chain_tests {
         assert_eq!(progress(&g).0, 3, "脏星级不该影响步数");
         assert_eq!(star(&g, 1), levels::STAR_MAX, "星级要夹到 STAR_MAX");
         assert_eq!(star(&g, 0), 0);
-        assert_eq!(star(&g, 9), 0);
+        assert_eq!(star(&g, levels::LEVEL_COUNT as u8 + 1), 0, "越界关卡 → 0");
         // 补齐剩下的 5 步
         let g2 = all_done_game();
         assert_eq!(progress(&g2).0, 8);

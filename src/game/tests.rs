@@ -373,7 +373,7 @@ mod save_slot_tests {
                 s.equipped = [5, 2, 3, 4];
                 s
             },
-            stars: [3, 1, 0, 0, 0, 0, 0, 0],
+            stars: [3, 1, 0, 0, 0, 0, 0, 0, 0],
             shop: [1, 2, 0, 0],
         }
     }
@@ -581,7 +581,7 @@ mod save_slot_tests {
         g.start_run();
         g.save_to_slot(1);
         let disk = save::load_slot(1).expect("1 号槽应有档");
-        assert_eq!(disk.stars, [3, 2, 1, 0, 0, 0, 0, 0], "前置：星级应先落进 1 号槽");
+        assert_eq!(disk.stars, [3, 2, 1, 0, 0, 0, 0, 0, 0], "前置：星级应先落进 1 号槽");
         assert_eq!(disk.shop, [2, 1, 0, 0], "前置：商店应先落进 1 号槽");
         assert!(disk.skills.is_unlocked(9), "前置：解锁位图应先落进 1 号槽");
         assert_eq!(g.total_stars(), 6);
@@ -593,7 +593,7 @@ mod save_slot_tests {
         prof2.class = Class::Mage;
         g.new_game_in_slot(1, prof2);
 
-        assert_eq!(g.stars, [0u8; 8], "开新档必须把 8 关星级清零");
+        assert_eq!(g.stars, [0u8; crate::game::levels::LEVEL_COUNT], "开新档必须把全部关卡星级清零");
         assert_eq!(g.shop, [0u8; crate::save::SHOP_SLOTS], "开新档必须把商店清零");
         assert_eq!(
             g.skills,
@@ -603,14 +603,14 @@ mod save_slot_tests {
         assert_eq!(g.total_stars(), 0, "新角色 0 星");
         assert_eq!(g.unlocked_level(), 1, "新角色只能进第 1 关");
         let now = save::load_slot(1).expect("1 号槽应有档");
-        assert_eq!(now.stars, [0u8; 8], "落盘的新档不许把旧槽星级带下去");
+        assert_eq!(now.stars, [0u8; crate::game::levels::LEVEL_COUNT], "落盘的新档不许把旧槽星级带下去");
         assert_eq!(now.shop, [0u8; crate::save::SHOP_SLOTS], "落盘的新档不许带商店");
         assert_eq!(now.skills, skills::Skills::default(), "落盘的新档技能树要默认");
 
         // 再从该槽 load 回来也不能把这三样捞回来
         let mut g2 = Game::new(0x5EED_2026);
         assert!(g2.load_from_slot(1), "1 号槽应能载入");
-        assert_eq!(g2.stars, [0u8; 8], "读回新档不该有星级");
+        assert_eq!(g2.stars, [0u8; crate::game::levels::LEVEL_COUNT], "读回新档不该有星级");
         assert_eq!(g2.shop, [0u8; crate::save::SHOP_SLOTS], "读回新档不该有商店强化");
         assert_eq!(g2.skills, skills::Skills::default(), "读回新档技能树要默认");
     }
@@ -655,7 +655,7 @@ mod save_slot_tests {
         let total: u32 = (1..=levels::LEVEL_COUNT as u8)
             .map(levels::first_clear_shards)
             .sum();
-        assert_eq!(total, 3270, "8 关首通奖励合计变了 → 请同步更新 TODO 的经济账");
+        assert_eq!(total, 4070, "9 关首通奖励合计变了 → 请同步更新 TODO 的经济账");
         // 与实测一关掉落（kills×14% + 1，首轮约 525）相加后，要能摸到商店满级的一半
         assert!(total + 525 > 4050 / 2, "首通奖励没让经济账改善");
     }
@@ -668,7 +668,7 @@ mod save_slot_tests {
         assert_eq!(g.set_level_stars(1, 1), 3, "打得差也不许把 3 星降成 1 星");
         assert_eq!(g.set_level_stars(1, 9), 3, "脏星级夹到 3");
         assert_eq!(g.set_level_stars(0, 3), 0, "0 关不存在 → 0，不许 panic");
-        assert_eq!(g.set_level_stars(9, 3), 0, "第 9 关不存在 → 0，不许 panic");
+        assert_eq!(g.set_level_stars(10, 3), 0, "第 10 关不存在 → 0，不许 panic");
         // 解锁链：1 星第 1 关 → 第 2 关开
         assert_eq!(g.unlocked_level(), 2);
         assert_eq!(g.current_level().id, 2, "当前关 = 最高可玩关");
@@ -685,7 +685,7 @@ mod save_slot_tests {
         let line = g.level_probe_line();
         assert_eq!(
             line,
-            "[level] cur=1 next=3 stars=33000000 skills=5/12 shop=0,0,0,0 kills=[47,60,73] par=90",
+            "[level] cur=1 next=3 stars=330000000 skills=5/12 shop=0,0,0,0 kills=[47,60,73] par=90",
             "探针行格式与列义不许漂（B2：cur/星级明细/kills/par）"
         );
         assert!(line.starts_with("[level] "), "探针前缀");

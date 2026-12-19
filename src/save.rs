@@ -1409,7 +1409,7 @@ mod tests {
         // 第 20~22 段也塞"可区分"的内容：段序歪了这几条立刻红
         d.skills.unlocked_mask |= 1 << (5 - 1);
         d.skills.equipped = [5, 2, 3, 4];
-        d.stars = [3, 3, 0, 2, 1, 0, 0, 0];
+        d.stars = [3, 3, 0, 2, 1, 0, 0, 0, 0];
         d.shop = [3, 1, 0, 2];
         let line = encode_slot(&d);
         let f: Vec<&str> = line.split('|').collect();
@@ -1442,10 +1442,10 @@ mod tests {
             encode_skills_seg(&d.skills),
             "第 20 段 = 技能树（段内分隔符是 `~`）"
         );
-        assert_eq!(f[SEG_STARS], "33021000", "第 21 段 = 8 关星级（一位一关）");
+        assert_eq!(f[SEG_STARS], "330210000", "第 21 段 = 9 关星级（一位一关）");
         assert_eq!(f[SEG_SHOP], "3,1,0,2", "第 22 段 = 商店强化");
         assert_eq!(back.skills, d.skills, "技能树回读一致");
-        assert_eq!(back.stars, [3, 3, 0, 2, 1, 0, 0, 0], "星级回读一致");
+        assert_eq!(back.stars, [3, 3, 0, 2, 1, 0, 0, 0, 0], "星级回读一致");
         assert_eq!(back.shop, [3, 1, 0, 2], "商店回读一致");
         // 前面 19 段一个都没动（追加段的唯一合法形态）
         assert_eq!(f.len(), SEG_TOTAL);
@@ -1468,7 +1468,7 @@ mod tests {
         // 解锁 id 5 / 7，并装到槽 1 / 槽 3（解码会校验"槽位对 + 已解锁"）
         d.skills.unlocked_mask |= 1 << (5 - 1) | 1 << (7 - 1);
         d.skills.equipped = [5, 2, 7, 4];
-        d.stars = [3, 3, 0, 2, 1, 0, 0, 0];
+        d.stars = [3, 3, 0, 2, 1, 0, 0, 0, 0];
         d.shop = [2, 0, 1, 3];
         let line = encode_slot(&d);
         let f: Vec<&str> = line.split('|').collect();
@@ -1482,7 +1482,7 @@ mod tests {
             !f[SEG_SKILLS].contains('|'),
             "第 20 段里不许再有 `|`（那会把整行切成 23 段）"
         );
-        assert_eq!(f[SEG_STARS], "33021000", "第 21 段 = 一位一关");
+        assert_eq!(f[SEG_STARS], "330210000", "第 21 段 = 一位一关");
         assert_eq!(f[SEG_SHOP], "2,0,1,3", "第 22 段 = a,b,c,d");
 
         // 取证据：`--nocapture` 时打出这三段的实际编码（报告/回归对照用）

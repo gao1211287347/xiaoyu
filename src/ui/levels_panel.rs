@@ -636,7 +636,7 @@ mod levels_panel_tests {
         assert_eq!(click_row(Some(2), &st1, 2), (Some(2), Some(2)));
         // 越界 id 既不改选中也不发指令
         assert_eq!(click_row(Some(1), &st, 0), (Some(1), None));
-        assert_eq!(click_row(Some(1), &st, 9), (Some(1), None));
+        assert_eq!(click_row(Some(1), &st, 10), (Some(1), None));
     }
 
     #[test]

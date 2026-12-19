@@ -2184,3 +2184,13 @@ ok 页面无 JS 错误
 第一版拿 `0.0` 当 NaN 的回落值 → 0.0 本身是「夜」→ 返回 12 被测试抓到；已改成直接 `return 0.0`。
 **取证**：`XSJ_NIGHT=1` 截图裁剪 `/root/preview/hud_strip_night_zoom.png` → 蓝条 chip「夜 0:51」。
 **巡检**：FRESH；站点中位 **0.63s**；磁盘 33G（93%）/ 内存 3.6G。
+11:25 lead（本机时钟）: 【用户要求暂停 —— 定时已停（status=paused，原下一档 11:40）】
+**在做的活：第 9 关「灯下深渊」——WIP 已存 git，尚未部署**（本地源码比线上新，`check-deploy-freshness` 报 STALE_SOURCE）。
+已改（**cargo test 408 passed**，临时探针已删）：
+- `levels.rs`: `LEVEL_COUNT` 8→9；新增 `LevelDef { id: 9, "灯下深渊", kills [141,183,224], par 166.0, boss_hp_mul 5.0, first_clear_shards 800 }`；新增 `ENDING_LEVEL: u8 = 8`。
+- `dialogue.rs`: `STORY_OPENINGS / STORY_LEVEL_LORE / STORY_CLEARS` 三张表 8→9（第 9 关开场/小传/过关各一句）。
+- `run.rs`: 叙事门从 `level < 8` / `>= 8` 改为 `!= ENDING_LEVEL` / `== ENDING_LEVEL`（第 8 关走 `STORY_WIN`，第 9 关走 `STORY_CLEARS[8]`）。
+- `save.rs` 等测试字面量 `[u8;8]`→9 位、合计 3270→4070、`总星 24→27` 等测试同步；成就 AllClear 文案改「全部关卡通关」。
+- 截图验证（临时探针已删）：选关面板 9 行、第 9 关小传显示、页脚 `共 *0/27` ✓。
+**未做（恢复后接着做）**：verify-page / stress / deploy / freshness / live-smoke / 文档（HANDOFF·README·TODO 里 8 关/3270 的旧数）/ commit+push。
+**线上仍是 `build 1219-103434`（FRESH 的那个）**。

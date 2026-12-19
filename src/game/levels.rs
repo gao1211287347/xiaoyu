@@ -10,7 +10,7 @@
 //! `id` 一旦重排，老档的星级就会挂到别的关上。**id 顺序永不重排**，只许在末尾加关。
 
 /// 关卡总数（存档第 21 段的位数就是它）。
-pub const LEVEL_COUNT: usize = 8;
+pub const LEVEL_COUNT: usize = 9;
 /// 每关三波（存档/结算/UI 都按这个数走）。
 pub const WAVES: usize = 3;
 /// 单关最高星级。
@@ -112,7 +112,23 @@ pub const LEVELS: [LevelDef; LEVEL_COUNT] = [
         boss_hp_mul: 4.20,
         first_clear_shards: 800,
     },
+    // ---- 2026-12-19 追加第 9 关（**只在末尾加，id 不重排**）----
+    // 通关数值按同一套公式外推：杀数 ×1.15、关底 ×1.19、par 148→166。
+    // par 166 是按「可持续击杀率」积分反解的：到 166s 累计可刷 ~685 只 vs 要求 548 → 1.25 倍余量
+    // （与 L8 同档；再扣掉精英/宝箱的血池抬升 ~15% 还剩 ~9%）。
+    LevelDef {
+        id: 9,
+        name: "灯下深渊",
+        kills: [141, 183, 224],
+        par_time: 166.0,
+        boss_hp_mul: 5.00,
+        first_clear_shards: 800,
+    },
 ];
+
+/// **结局关**：第 8 关 `亡者王座` 通关播 `STORY_WIN`（灯重新点上）。
+/// 第 9 关是"终章之后"的追加关（它的过关旁白走 `STORY_CLEARS[8]`）。
+pub const ENDING_LEVEL: u8 = 8;
 
 /// 按 id（1..=8）取定义；越界给 `None`（**不许 panic**：UI/存档都会喂脏值进来）。
 pub fn level_def(id: u8) -> Option<&'static LevelDef> {
@@ -253,14 +269,14 @@ mod levels_tests {
 
     #[test]
     fn eight_levels_are_well_formed() {
-        assert_eq!(LEVELS.len(), LEVEL_COUNT, "必须正好 8 关");
+        assert_eq!(LEVELS.len(), LEVEL_COUNT, "关卡数必须等于 LEVEL_COUNT");
         for (i, d) in LEVELS.iter().enumerate() {
             let id = i as u8 + 1;
             assert_eq!(d.id, id, "第 {id} 关的 id 必须等于 {id}（顺序即存档段序）");
             assert!(!d.name.trim().is_empty(), "第 {id} 关要有名字");
             assert!(
-                (90.0..=150.0).contains(&d.par_time),
-                "第 {id} 关目标时长 {} 秒必须落在 90~150",
+                (90.0..=166.0).contains(&d.par_time),
+                "第 {id} 关目标时长 {} 秒必须落在 90~166（第 9 关 166 是按可刷怪量积分反解的）",
                 d.par_time
             );
             assert!(d.boss_hp_mul >= 1.0, "第 {id} 关关底倍率不许低于原 BOSS");
@@ -285,7 +301,7 @@ mod levels_tests {
         }
         // 越界取定义：给 None，不许 panic
         assert!(level_def(0).is_none());
-        assert!(level_def(9).is_none());
+        assert!(level_def(LEVEL_COUNT as u8 + 1).is_none());
         assert_eq!(level_def(1).map(|d| d.name), Some("青草原野"));
     }
 
@@ -348,15 +364,15 @@ mod levels_tests {
         s[2] = 0;
         s[3] = 3;
         assert_eq!(unlocked_level(&s), 3, "断链不许跳关");
-        // 全通 → 停在最后一关（没有第 9 关）
+        // 全通 → 停在最后一关（没有更后面的关）
         let mut all = [3u8; LEVEL_COUNT];
-        assert_eq!(unlocked_level(&all), 8);
+        assert_eq!(unlocked_level(&all), LEVEL_COUNT as u8);
         all[LEVEL_COUNT - 1] = 0;
-        assert_eq!(unlocked_level(&all), 8, "最后一关打没打通都不越界");
+        assert_eq!(unlocked_level(&all), LEVEL_COUNT as u8, "最后一关打没打通都不越界");
         // 合计/通关数
-        assert_eq!(total_stars(&[3, 3, 2, 1, 0, 0, 0, 0]), 9);
-        assert_eq!(cleared_count(&[3, 3, 2, 1, 0, 0, 0, 0]), 4);
+        assert_eq!(total_stars(&[3, 3, 2, 1, 0, 0, 0, 0, 0]), 9);
+        assert_eq!(cleared_count(&[3, 3, 2, 1, 0, 0, 0, 0, 0]), 4);
         // 脏值（>3）在合计里要夹住
-        assert_eq!(total_stars(&[9, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(total_stars(&[9, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
     }
 }

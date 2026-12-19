@@ -743,12 +743,12 @@ mod hero_grid_tests {
     #[test]
     fn progress_text_has_two_shapes() {
         let t = progress_text(3, 7, 4, "风蚀沙原");
-        assert!(t.contains("已通 3/8"), "实际：{t}");
+        assert!(t.contains("已通 3/9"), "实际：{t}");
         assert!(t.contains("总星 7"), "实际：{t}");
         assert!(t.contains("风蚀沙原"), "实际：{t}");
-        let all = progress_text(8, 24, 8, "亡者王座");
+        let all = progress_text(9, 27, 9, "灯下深渊");
         assert!(all.contains("全通"), "实际：{all}");
-        assert!(all.contains("总星 24"), "实际：{all}");
+        assert!(all.contains("总星 27"), "实际：{all}");
         assert!(!all.contains("下一关"), "全通后不该再说下一关：{all}");
     }
 

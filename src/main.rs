@@ -1857,7 +1857,7 @@ impl App {
             self.game.player.level
         );
         // 垫资源：三条门槛都满足才能验"成功解锁"那条分支
-        self.game.stars = [3u8; 8];
+        self.game.stars = [3u8; crate::game::levels::LEVEL_COUNT];
         self.game.player.shards = self.game.player.shards.max(d.unlock.shards);
         self.game.player.level = self.game.player.level.max(d.unlock.level as u32);
         self.apply_cmd(UiCmd::UnlockSkill(id));

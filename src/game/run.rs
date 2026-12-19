@@ -688,7 +688,7 @@ impl Game {
 
         // 过关旁白：第 1~7 关通关各一句（第 8 关走结局旁白，见下）。
         // 与开局旁白成对：进门一句、出门一句，关卡之间不再只剩数字。
-        if ev.cleared && self.level < 8 {
+        if ev.cleared && self.level != levels::ENDING_LEVEL {
             let line = dialogue::STORY_CLEARS
                 .get((self.level as usize).saturating_sub(1))
                 .copied()
@@ -699,7 +699,7 @@ impl Game {
         }
         // 结局旁白：**第 8 关通关**这一次才播（一次性，靠 `story_end_shown` 记住）。
         // 文案唯一源 `dialogue::STORY_WIN`；没打通只记 log，不打断玩家。
-        if ev.cleared && self.level >= 8 && !self.story_end_shown {
+        if ev.cleared && self.level == levels::ENDING_LEVEL && !self.story_end_shown {
             self.story_end_shown = true;
             self.show_banner("镇魂灯 · 重燃", dialogue::STORY_WIN);
         }

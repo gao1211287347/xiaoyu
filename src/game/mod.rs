@@ -568,7 +568,7 @@ pub enum Achievement {
     ThreeStar,
     /// 持有魂晶达到 100
     Shard100,
-    /// 8 关全部通关（各 ≥1 星）
+    /// 全部关卡通关（各 ≥1 星）
     AllClear,
     // ---- 2026-12-20 追加 4 条（仍从已存档字段判定）----
     /// 累计击败 200 只
@@ -640,7 +640,7 @@ impl Achievement {
             Achievement::Combo25 => "单局最高连杀达到 25",
             Achievement::ThreeStar => "任意一关拿到 3 星",
             Achievement::Shard100 => "持有魂晶达到 100",
-            Achievement::AllClear => "8 关全部通关（各 1 星以上）",
+            Achievement::AllClear => "全部关卡通关（各 1 星以上）",
             Achievement::Kill200 => "累计击败 200 只",
             Achievement::Combo50 => "单局最高连杀达到 50",
             Achievement::Runs5 => "通关 5 次",
