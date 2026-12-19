@@ -2260,3 +2260,22 @@ mod newest_achievement_tests {
         assert!(g.achievements.contains(&Achievement::Gold2000));
     }
 }
+
+#[cfg(test)]
+mod night_left_tests {
+    use super::super::*;
+
+    /// 夜晚剩余时间：与 is_night 同口径（>0.72 或 <0.04），白天 0
+    #[test]
+    fn night_left_matches_is_night_windows() {
+        assert!((Game::night_left_secs(0.73) - 93.0).abs() < 0.01);
+        assert!((Game::night_left_secs(0.0) - 12.0).abs() < 0.01);
+        assert!((Game::night_left_secs(0.99) - 15.0).abs() < 0.01);
+        assert_eq!(Game::night_left_secs(0.04), 0.0);
+        assert_eq!(Game::night_left_secs(0.5), 0.0);
+        assert_eq!(Game::night_left_secs(0.72), 0.0, "边界不算夜（与 is_night 的 > 一致）");
+        // 脏值不 panic
+        assert_eq!(Game::night_left_secs(f32::NAN), 0.0);
+        assert!(Game::night_left_secs(-0.5) >= 0.0);
+    }
+}

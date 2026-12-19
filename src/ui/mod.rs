@@ -1654,6 +1654,11 @@ impl Ui {
         if rev > 0 {
             items.push((format!("复活 {}", rev), theme::mint()));
         }
+        // 夜里显示「夜 mm:ss」= 距天亮还剩多久（夜里怪更密更快，原来只能靠屏幕变黑猜）
+        let nl = crate::game::Game::night_left_secs(g.day);
+        if nl > 0.0 {
+            items.push((format!("夜 {}", crate::ui::lobby::fmt_playtime(nl)), theme::mana()));
+        }
         // 先算位置（measure_text 是纯计算），再一次画底、一次画字：
         // 原来 4 组"底-字"交替 = 每帧 8 次纹理切换，现在 2 次。
         let mut cx = x;

@@ -2177,3 +2177,10 @@ ok 页面无 JS 错误
 **改**：boss 分支改成同一口径 `{clock(run_t)} / {clock(par_time)} 3星`，`run_t > par_time` 变灰（同普通段）。
 **取证**：`XSJ_RUN_PROBE=boss` 截图 `/root/preview/boss_bar_3star.png` → `关底 BOSS … 3:21 / 1:30 3星`（灰色，超时）。
 **巡检**：FRESH；站点中位 **0.29s**；磁盘 33G（93%）/ 内存 4.0G。
+10:35 lead（本机时钟）: 【HUD 统计条补「夜 mm:ss」= 距天亮 build 1219-103434】wasm 3,167,546B（FRESH）/ **408 passed**（+1）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**为什么**：昼夜是有玩法效果的（夜里怪更密 `NIGHT_CROWD_MUL`、更快 ×1.3），但 HUD 上**没有任何昼夜提示**（只能靠屏幕变暗猜）。
+**改**：新纯函数 `Game::night_left_secs(day)`（与 `is_night` 同口径：`day>0.72 || day<0.04`；返回距天亮的秒数，白天 0）；`draw_stats_strip` 在 `>0` 时多一块 **`夜 0:51`**（mana 蓝）。
+**测试**（含抓到的一个 bug）：`night_left_matches_is_night_windows` — 0.73→93s、0→12s、0.99→15s、0.04/0.5/0.72→0、NaN→0。
+第一版拿 `0.0` 当 NaN 的回落值 → 0.0 本身是「夜」→ 返回 12 被测试抓到；已改成直接 `return 0.0`。
+**取证**：`XSJ_NIGHT=1` 截图裁剪 `/root/preview/hud_strip_night_zoom.png` → 蓝条 chip「夜 0:51」。
+**巡检**：FRESH；站点中位 **0.63s**；磁盘 33G（93%）/ 内存 3.6G。

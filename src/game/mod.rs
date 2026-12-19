@@ -4268,6 +4268,22 @@ impl Game {
         self.day > 0.72 || self.day < 0.04
     }
 
+    /// 距离天亮还有多少秒（**纯函数**，0 = 现在是白天）。
+    ///
+    /// 口径与 [`is_night`](Self::is_night) 同一套：`day > 0.72 || day < 0.04` 是夜。
+    /// 夜晚怪更密更快（`NIGHT_CROWD_MUL` / ×1.3），HUD 拿它显示「夜 0:37」。
+    pub fn night_left_secs(day: f32) -> f32 {
+        // NaN/Inf → 直接当白天（0.0 本身是"夜"，不能拿它做回落值 —— 测试抓到的）
+        let d = if day.is_finite() { day.rem_euclid(1.0) } else { return 0.0 };
+        if d > 0.72 {
+            (1.0 - d + 0.04) * DAY_LEN
+        } else if d < 0.04 {
+            (0.04 - d) * DAY_LEN
+        } else {
+            0.0
+        }
+    }
+
     /// UI 的 UiCmd::Respawn 可以直接调这个
     pub fn respawn(&mut self) {
         player::respawn(self);
