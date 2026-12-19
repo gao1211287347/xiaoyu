@@ -2172,3 +2172,8 @@ ok 页面无 JS 错误
 **改**：`draw_stats_strip`（ATK/魂晶/武+甲/击杀/连杀）在 `revives_left() > 0` 时多一块 **`复活 N`**（mint 色）。没有祭坛就是 0 → 不显示（不占位）。
 **取证**：临时探针把祭坛升到 3 级开一局 → 截图 `/root/preview/hud_strip_revive3.png` 看到第 5 块 chip「复活 3」→ 探针已删。
 **巡检**：FRESH；站点中位 **0.49s**；磁盘 33G（93%）/ 内存 4.7G。
+10:00 lead（本机时钟）: 【BOSS 阶段进度条补「用时 / 3★ 目标」build 1219-095950】wasm 3,167,327B（FRESH）/ **407 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**缺口**：普通段的跑条右侧是 `0:07 / 1:30 3星`（超时变灰），但 **BOSS 段只显示已用时**（`关底 BOSS … 3:21`）—— 关底这段同样吃时间，追三星的人看不到目标。
+**改**：boss 分支改成同一口径 `{clock(run_t)} / {clock(par_time)} 3星`，`run_t > par_time` 变灰（同普通段）。
+**取证**：`XSJ_RUN_PROBE=boss` 截图 `/root/preview/boss_bar_3star.png` → `关底 BOSS … 3:21 / 1:30 3星`（灰色，超时）。
+**巡检**：FRESH；站点中位 **0.29s**；磁盘 33G（93%）/ 内存 4.0G。

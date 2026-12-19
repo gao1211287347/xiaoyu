@@ -1,7 +1,7 @@
 # 待办清单（小雨世界）— 更新 2026-12-19
 
 ## 当前线上
-`build 1219-091024-e141283` / wasm 3167148B（本地=线上=留痕）/ `cargo test --release` **407 passed** / 真 warning **0** / `verify-page` 99/99 / `stress.sh` **PASS** / freshness FRESH。
+`build 1219-095950-863eadf` / wasm 3167327B（本地=线上=留痕）/ `cargo test --release` **407 passed** / 真 warning **0** / `verify-page` 99/99 / `stress.sh` **PASS** / freshness FRESH。
 git：**112 提交**（2026-12-07 首次建仓；测试 97 → 401）。
 
 ## 2026-12-10 夜（迁移后第一批）新增，别重做

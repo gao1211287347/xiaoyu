@@ -691,9 +691,15 @@ fn draw_bar(ui: &mut Ui, hud: &mut RunHud, v: &RunView) {
             Color::new(0.85, 0.16, 0.12, 0.55),
         );
         ptext(ui, "关底 BOSS", x + 8.0 * ps, y + 17.0 * ps, 13.0 * ps, theme::paper());
-        let t = clock(v.run_t);
+        // 和普通段同一口径：已用时 / 3★ 目标 —— 关底这一段也在吃时间（超时变灰）
+        let t = format!("{} / {} {}", clock(v.run_t), clock(v.par_time), "3星");
         let tw = pwid(ui, &t, 11.0 * ps);
-        ptext(ui, &t, x + w - tw - 8.0 * ps, y + 17.0 * ps, 11.0 * ps, Color::new(1.0, 0.9, 0.82, 1.0));
+        let tc = if v.run_t <= v.par_time {
+            Color::new(1.0, 0.9, 0.82, 1.0)
+        } else {
+            theme::paper_dim()
+        };
+        ptext(ui, &t, x + w - tw - 8.0 * ps, y + 17.0 * ps, 11.0 * ps, tc);
         return;
     }
 
