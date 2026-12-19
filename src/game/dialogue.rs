@@ -150,7 +150,7 @@ pub fn npc_lines(kind: NpcKind) -> &'static [&'static str] {
 /// 每位 NPC 的台词条数（扩充后 = 8；老表 `LINES_PER_NPC` 仍是 4，语义是"基础 4 句"）
 pub const NPC_LINES_EXT: usize = 12;
 
-/// 8 句台词表：**前 4 句 = [`npc_lines`] 原样**，后 4 句是新增（同一人设往下讲）。
+/// 12 句台词表：**前 4 句 = [`npc_lines`] 原样**，后 8 句是新增（同一人设往下讲）。
 pub fn npc_lines_ext(kind: NpcKind) -> &'static [&'static str] {
     match kind {
         NpcKind::Smith => &[

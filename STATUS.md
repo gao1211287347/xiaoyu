@@ -2161,3 +2161,9 @@ ok 页面无 JS 错误
 **测试**：`newest_achievements_unlock_and_do_not_fire_early`（刚开局都不该有 → 设字段后逐条解锁）；`all_achievements_are_distinct` 改成 16。
 **取证**：`/root/preview/stats_ach_16.png` → `成就 0/16` + 3 列 16 个标题（col3: 屠场 / 连杀成灾 / 常胜 / 富甲一方）。
 **巡检**：FRESH；站点中位 **0.41s**；磁盘 32G（93%）/ 内存 6.5G。
+08:35 lead（本机时钟）: 【大厅左栏补「游玩 0:00」build 1219-083519】wasm 3,166,945B（FRESH）/ **407 passed**（+1）/ warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**内容**：左栏第 9 行「游玩 mm:ss / h:mm:ss」——`Game::playtime`（时停不涨）一直存在存档里却**从没显示过**；新纯函数 `lobby::fmt_playtime(sec)`（<1h 用 `M:SS`，≥1h 用 `H:MM:SS`，NaN/负数回落 0）。
+**顺手**：`dialogue.rs` 一处过时注释「8 句台词表」→「12 句」（实际 `npc_lines_ext` 12 句）。
+**取证**：`/root/preview/lobby_stats_playtime.png` → 左栏 攻击/生命/灵力/暴击/金币/魂晶/**成就 0/16**/**技能 4/12**/**游玩 0:00**，不越界。
+**插曲**：上一拍「gates+deploy」被 Harness 重启**打断**（wasm 已建未部署 → `check-deploy-freshness` 报 `STALE_LOCAL`）→ 重跑 test/verify/stress → deploy → FRESH。
+**巡检**：FRESH；站点中位 **0.48s**；磁盘 33G（93%）/ 内存 4.9G。

@@ -17,6 +17,16 @@ use macroquad::prelude::*;
 use super::{theme, widgets, Ui};
 use crate::game::Game;
 
+/// 累计游玩时长的紧凑文案：`0:07` / `12:34` / `1:02:03`（纯函数，单测可喂）。
+pub fn fmt_playtime(sec: f32) -> String {
+    let t = if sec.is_finite() { sec.max(0.0) as u32 } else { 0 };
+    if t >= 3600 {
+        format!("{}:{:02}:{:02}", t / 3600, (t % 3600) / 60, t % 60)
+    } else {
+        format!("{}:{:02}", t / 60, t % 60)
+    }
+}
+
 /// 大厅底部的操作提示（**纯函数**：随平台给不同按键说明）。
 ///
 /// 用户 2026-12-11 的原话是"点了不知道能干嘛/看不明白"，所以在大厅底部常驻一行：
@@ -240,6 +250,8 @@ pub(super) fn draw(ui: &mut Ui, g: &Game, lay: &LobbyLayout) -> LobbyHit {
             g.skills.unlocked_count(),
             crate::game::skills::SKILLS.len()
         ),
+        // 累计游玩时长（`Game.playtime`，时停时不涨）—— 之前只存在存档里，从没显示过
+        format!("游玩 {}", fmt_playtime(g.playtime)),
     ];
     for (i, l) in lines.iter().enumerate() {
         ui.text(l, sx + 8.0 * s, sy + 38.0 * s + (bfs + 4.0) * i as f32, bfs, theme::paper_dim());
@@ -807,5 +819,20 @@ mod board_level_chips_tests {
             // 列表起点必须在关卡按钮下面（别压住）
             assert!(l.list_top > l.levels[0].1 + l.levels[0].3, "列表起点压到关卡按钮");
         }
+    }
+}
+
+#[cfg(test)]
+mod playtime_fmt_tests {
+    use super::fmt_playtime;
+
+    #[test]
+    fn playtime_formats_under_and_over_an_hour() {
+        assert_eq!(fmt_playtime(0.0), "0:00");
+        assert_eq!(fmt_playtime(7.9), "0:07");
+        assert_eq!(fmt_playtime(754.0), "12:34");
+        assert_eq!(fmt_playtime(3723.0), "1:02:03");
+        assert_eq!(fmt_playtime(-5.0), "0:00", "负数/脏值不 panic");
+        assert_eq!(fmt_playtime(f32::NAN), "0:00");
     }
 }
