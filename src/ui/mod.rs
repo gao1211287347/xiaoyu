@@ -1649,6 +1649,11 @@ impl Ui {
         if g.combo() >= 2 {
             items.push((format!("连杀 {}", g.combo()), theme::blood()));
         }
+        // 祭坛给的「本局还剩几次复活」（>0 才显示）—— 原来只在用掉的那一秒的 log 里能看到。
+        let rev = g.revives_left();
+        if rev > 0 {
+            items.push((format!("复活 {}", rev), theme::mint()));
+        }
         // 先算位置（measure_text 是纯计算），再一次画底、一次画字：
         // 原来 4 组"底-字"交替 = 每帧 8 次纹理切换，现在 2 次。
         let mut cx = x;

@@ -2167,3 +2167,8 @@ ok 页面无 JS 错误
 **取证**：`/root/preview/lobby_stats_playtime.png` → 左栏 攻击/生命/灵力/暴击/金币/魂晶/**成就 0/16**/**技能 4/12**/**游玩 0:00**，不越界。
 **插曲**：上一拍「gates+deploy」被 Harness 重启**打断**（wasm 已建未部署 → `check-deploy-freshness` 报 `STALE_LOCAL`）→ 重跑 test/verify/stress → deploy → FRESH。
 **巡检**：FRESH；站点中位 **0.48s**；磁盘 33G（93%）/ 内存 4.9G。
+09:10 lead（本机时钟）: 【HUD 左下统计条补「复活 N」build 1219-091024】wasm 3,167,148B（FRESH）/ **407 passed** / warning 0 / verify 99/99 / stress PASS / live-smoke 9/9。
+**缺口**：祭坛（村设施）每级给「本局复活 +1」，但 HUD 上**看不到还剩几次** —— 只有在用掉那一次时 log 里出现一行。
+**改**：`draw_stats_strip`（ATK/魂晶/武+甲/击杀/连杀）在 `revives_left() > 0` 时多一块 **`复活 N`**（mint 色）。没有祭坛就是 0 → 不显示（不占位）。
+**取证**：临时探针把祭坛升到 3 级开一局 → 截图 `/root/preview/hud_strip_revive3.png` 看到第 5 块 chip「复活 3」→ 探针已删。
+**巡检**：FRESH；站点中位 **0.49s**；磁盘 33G（93%）/ 内存 4.7G。
